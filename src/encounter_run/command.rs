@@ -182,6 +182,9 @@ impl Run {
         }
         let moved = next.phase == Phase::Running && step::turn(&before) != step::turn(&next);
         let starts_turn = pressed || moved;
+        if starts_turn {
+            self.committed.restore_turn(&mut next);
+        }
         let turns = (!starts_turn).then(|| turn_words(&before, &next, ties));
         let turns = turns.unwrap_or_default();
         line.push_str(&turns);

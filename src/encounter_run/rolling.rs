@@ -12,7 +12,7 @@ use splat::content::Entry;
 use splat::content::dice_text::{self, D20, DamagePart, OnSave, RollLink, When};
 use splat::content::inspiration::Inspiration;
 use splat::dice::Random;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Debug)]
 pub struct Armed {
@@ -53,20 +53,27 @@ pub(super) struct Usage {
     legendary: Option<usize>,
 }
 
+impl Allowance {
+    fn turn(state: &super::State) -> Option<Self> {
+        Some(Self::Turn {
+            round: state.round,
+            current: state.participants[state.current()?].key.clone(),
+        })
+    }
+}
+
 impl Usage {
     /// A delayed ruling still belongs to its original turn. A daily attack is always a new use.
     fn this_turn(&self, state: &super::State) -> Option<(String, String)> {
-        let Allowance::Turn { round, current } = &self.allowance else {
-            return None;
-        };
-        if state.round != *round || state.participants[state.current()?].key != *current {
-            return None;
-        }
+        (self.allowance == Allowance::turn(state)?).then(|| self.key())
+    }
+
+    fn key(&self) -> (String, String) {
         let source = match self.occurrence {
             Occurrence::Action(place) => place.source(),
             Occurrence::Spell(at) => format!("spells {}.{}.{}", at.paragraph, at.line, at.item),
         };
-        Some((self.actor.clone(), source))
+        (self.actor.clone(), source)
     }
 }
 
@@ -95,13 +102,29 @@ impl FirstUse {
 #[derive(Default)]
 pub(super) struct Committed {
     spells: BTreeSet<u64>,
-    used: HashSet<Usage>,
+    used: HashMap<Allowance, BTreeSet<(String, String)>>,
 }
 
 impl Committed {
     pub fn keep(&mut self, step: &mut super::Step) {
         self.spells.extend(step.spells.drain(..));
-        self.used.extend(step.used.drain(..));
+        for usage in step.used.drain(..) {
+            let key = usage.key();
+            self.used.entry(usage.allowance).or_default().insert(key);
+        }
+    }
+
+    /// A turn can return through Next or history. Its snapshot predates later sheet updates.
+    pub fn restore_turn(&self, state: &mut super::State) {
+        if let Some(turn) = Allowance::turn(state)
+            && let Some(paid) = self.used.get(&turn)
+        {
+            state
+                .turn_counters
+                .get_or_insert_default()
+                .paid
+                .extend(paid.iter().cloned());
+        }
     }
 }
 
@@ -835,7 +858,11 @@ impl Run {
         self.steps
             .iter()
             .any(|step| step.applied() && step.used.contains(usage))
-            || self.committed.used.contains(usage)
+            || self
+                .committed
+                .used
+                .get(&usage.allowance)
+                .is_some_and(|paid| paid.contains(&usage.key()))
     }
 
     /// Both a live roll and a later ruling can be the first decision on this action.
@@ -4689,6 +4716,9 @@ mod tests {
         let full = ["Legendary actions 4 of 4", "Gaze ready"];
         let spent = ["Legendary actions 2 of 4", "Gaze spent"];
         run.fixture_row(1).name = "Mira".into();
+        run.play(Command::Next);
+        assert_eq!(run.current(), Some(1));
+        run.select(ACTOR);
         run.arm_by_number(1);
         for row in [1, 2] {
             run.fixture_row(row).side = "party".into();
@@ -4716,6 +4746,20 @@ mod tests {
         assert_eq!(run.unruled(2).as_deref(), Some("6 damage"));
         assert_eq!(limits(&run), spent);
 
+        // Undo of Next changes the turn, but Mira’s ruling still stands when that turn returns.
+        run.undo();
+        assert_eq!(run.current(), Some(ACTOR));
+        assert_eq!(run.row(1).temporary_hp, 0);
+        assert_eq!(limits(&run), spent);
+        run.redo();
+        assert_eq!(run.current(), Some(1));
+        assert_eq!(run.unruled(2).as_deref(), Some("6 damage"));
+        run.choose(2, "Full: apply 6 damage");
+        assert_eq!(run.row(2).hp(), Some(14));
+        assert_eq!(limits(&run), spent, "Redo of Next must keep the paid use");
+        run.undo();
+        assert_eq!(run.unruled(2).as_deref(), Some("6 damage"));
+
         // Re-arming in the same turn and a remaining share after a restart are both free.
         run.select(ACTOR);
         run.arm_by_number(1);
@@ -4733,6 +4777,14 @@ mod tests {
         reopened.choose(2, "Full: apply 6 damage");
         assert_eq!(reopened.row(2).hp(), Some(14));
         assert_eq!(limits(&reopened), spent);
+        reopened.select(ACTOR);
+        reopened.arm_by_number(1);
+        reopened.row_choice(1, RowChoice::Save(true));
+        assert_eq!(
+            limits(&reopened),
+            spent,
+            "the saved turn keeps the paid use"
+        );
     }
 
     #[test]

@@ -56,7 +56,7 @@ impl Step {
         rows.find(|(_, both)| both[0].is_none()).map(|(at, _)| *at)
     }
 
-    fn turned(&self) -> bool {
+    pub(super) fn turned(&self) -> bool {
         turn(&self.rest[0]) != turn(&self.rest[1])
     }
 

@@ -481,6 +481,9 @@ impl Run {
         let forward = !step.applied();
         let mut state = self.state.clone();
         step.travel(&mut state, forward);
+        if step.turned() {
+            self.committed.restore_turn(&mut state);
+        }
         let file = self.file_now();
         let act = if forward { "redone" } else { "undone" };
         let waits = self.still_waits(&state);
