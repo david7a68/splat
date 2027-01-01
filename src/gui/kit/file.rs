@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 pub const EDIT_IN_OBSIDIAN: &str = "Edit in Obsidian";
 pub const SHOW_FILE: &str = "Show file";
 pub const OPEN_FOLDER: &str = "Open folder";
+pub const EARLIER: &str = "Earlier versions";
 
 /// Obsidian reads each byte outside this set as `%XX`.
 pub fn obsidian_url(path: &Path) -> String {
@@ -29,12 +30,14 @@ pub enum OpenFile {
     Show(PathBuf),
     Edit(PathBuf),
     Folder(PathBuf),
+    /// What Splat replaced in this file. It opens in Settings.
+    Earlier(PathBuf),
 }
 
 impl OpenFile {
     pub fn path(&self) -> &Path {
         match self {
-            Self::Show(path) | Self::Edit(path) | Self::Folder(path) => path,
+            Self::Show(path) | Self::Edit(path) | Self::Folder(path) | Self::Earlier(path) => path,
         }
     }
 
@@ -43,6 +46,7 @@ impl OpenFile {
             Self::Show(_) => SHOW_FILE,
             Self::Edit(_) => EDIT_IN_OBSIDIAN,
             Self::Folder(_) => OPEN_FOLDER,
+            Self::Earlier(_) => EARLIER,
         }
     }
 
@@ -73,8 +77,13 @@ impl OpenFile {
     }
 
     /// The menu of a row keeps these together, after its link.
-    pub fn commands<V: 'static>(path: PathBuf) -> [super::RowCommand<V>; 2] {
-        [Self::Edit(path.clone()), Self::Show(path)].map(|file| {
+    pub fn commands<V: 'static>(path: PathBuf) -> [super::RowCommand<V>; 3] {
+        [
+            Self::Edit(path.clone()),
+            Self::Show(path.clone()),
+            Self::Earlier(path),
+        ]
+        .map(|file| {
             super::RowCommand::menu(file.label(), move |_, window, cx| {
                 window.dispatch_action(Box::new(file.clone()), cx)
             })
@@ -94,14 +103,16 @@ impl OpenFile {
         }
         let kind = match self {
             Self::Folder(_) => "folder",
-            Self::Show(_) | Self::Edit(_) => "file",
+            Self::Show(_) | Self::Edit(_) | Self::Earlier(_) => "file",
         };
         match path.metadata() {
             Ok(info) if info.is_dir() == (kind == "folder") => match self {
                 Self::Edit(_) => Ok(obsidian_url(path)),
-                Self::Show(_) | Self::Folder(_) => file_url(path).ok_or_else(|| {
-                    "Splat cannot open this path. Check the folder and file name.".to_owned()
-                }),
+                Self::Show(_) | Self::Folder(_) | Self::Earlier(_) => {
+                    file_url(path).ok_or_else(|| {
+                        "Splat cannot open this path. Check the folder and file name.".to_owned()
+                    })
+                }
             },
             Ok(_) => Err(format!("This path no longer points to a {kind}.")),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

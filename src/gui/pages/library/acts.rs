@@ -574,11 +574,11 @@ pub(super) fn commands(
         } else {
             matches!(note.owner, Owner::Campaign(_))
         };
-        let [edit, show] = kit::OpenFile::commands(folder.join(&note.path));
+        let [edit, show, earlier] = kit::OpenFile::commands(folder.join(&note.path));
         if obsidian && note.fault.is_none() {
             common.push(edit);
         }
-        common.push(show);
+        common.extend([show, earlier]);
     }
     let command = |offer: Offer| {
         let (act, target) = (offer.act, target.clone());

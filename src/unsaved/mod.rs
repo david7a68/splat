@@ -760,6 +760,18 @@ impl Splat {
             let status = status(icons::ERROR, "Switch failed", c.result.error);
             lines.push((status, Some(hint), Open::Work(Rc::new(open))));
         }
+        let history = self.recovery.history.as_ref();
+        if let Some(fault) = history.and_then(|history| history.fault()) {
+            let hint = format!(
+                "{} Saves go on without an earlier version.",
+                fault.message()
+            );
+            let status = status(icons::WARN, "Earlier versions not kept", c.result.warning);
+            let open = |root: &mut SplatRoot| {
+                root.app.open_tab(PageTab::Settings(SettingsTab::Earlier));
+            };
+            lines.push((status, Some(hint), Open::Work(Rc::new(open))));
+        }
         let trackers = &self.trackers;
         let ledger = trackers.unreadable.as_ref();
         let ledger = ledger.map(|_| format!("{} cannot be read.", crate::trackers::ledger::FILE));

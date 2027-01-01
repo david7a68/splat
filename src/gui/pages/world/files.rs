@@ -197,7 +197,10 @@ pub(super) fn title_menu(
         let path = campaign.path.join(&item.entry.path);
         let edit = kit::OpenFile::Edit(path.clone()).menu_item();
         items.push((Order::File, edit.detail(item.entry.path.clone())));
-        items.push((Order::File, kit::OpenFile::Show(path).menu_item()));
+        let show = kit::OpenFile::Show(path.clone()).menu_item();
+        items.push((Order::File, show));
+        let earlier = kit::OpenFile::Earlier(path).menu_item();
+        items.push((Order::File, earlier));
     }
     for command in commands.into_iter().flatten().filter(|_| own) {
         let (label, reason) = (command.label, command.reason);

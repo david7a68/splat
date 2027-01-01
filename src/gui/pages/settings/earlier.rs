@@ -180,6 +180,15 @@ impl State {
     }
 }
 
+/// The versions of one file, from a menu of that file.
+pub(crate) fn open_file(root: &mut SplatRoot, path: &Path) {
+    root.app
+        .open_tab(crate::PageTab::Settings(SettingsTab::Earlier));
+    let state = &mut root.pages.settings.earlier;
+    state.scope(Some(path.to_owned()));
+    (state.reads, state.focus) = (true, true);
+}
+
 pub(super) fn poll(root: &mut SplatRoot) {
     let here =
         root.app.page == crate::Page::Settings && root.app.settings_tab == SettingsTab::Earlier;
@@ -195,12 +204,17 @@ pub(super) fn poll(root: &mut SplatRoot) {
     if asked.or(state.answered.as_ref()) != Some(&question) {
         let (history, only, owners) = (history.clone(), question.1.clone(), question.3.clone());
         let terms: Vec<_> = terms(&state.search).collect();
+        let index = root.app.lookup.index();
         let found = root.ctx.background(move || {
             let find = |path: &str, lost: &str| data::find(&terms, path, lost);
             let find: Option<Find<'_>> = (!terms.is_empty()).then_some(&find);
             let only = only.as_deref();
             let same = |other: &Path| only.is_some_and(|file| owners.one_note(file, other));
-            let found = history.list(only.map(|file| (file, &same as _)), find)?;
+            let mut found = history.list(only.map(|file| (file, &same as _)), find)?;
+            if let Some((file, index)) = only.zip(index) {
+                let now = |note| index.checked()?.find_on_disk(note, file);
+                data::drop_moved(&mut found, file, |note| now(note).ok().flatten());
+            }
             Ok(data::places(found, &owners))
         });
         state.finding = Some((question, found));

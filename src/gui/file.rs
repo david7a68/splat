@@ -134,12 +134,16 @@ impl SplatRoot {
     }
 
     pub(crate) fn open_file(&mut self, file: &OpenFile, cx: &mut Context<Self>) {
+        if let OpenFile::Earlier(path) = file {
+            super::pages::settings::earlier::open_file(self, path);
+            return cx.notify();
+        }
         let issue = match file.url() {
             Ok(url) => {
                 // The note's unsaved words go to the file before another editor opens it.
                 let unsaved = match file {
                     OpenFile::Edit(path) => self.app.world_notes.prepare_external_edit(path),
-                    OpenFile::Show(_) | OpenFile::Folder(_) => None,
+                    OpenFile::Show(_) | OpenFile::Folder(_) | OpenFile::Earlier(_) => None,
                 };
                 #[cfg(not(test))]
                 cx.open_url(&url);

@@ -54,13 +54,20 @@ to them, and to no stricter bar.
   choice) need not survive a close. Recovery never submits an action.
   Keep credentials out of drafts. Searches and temporary commands can wait for the DM to act.
   Ask before closing only when the DM could lose work or an operation needs a decision.
+- **Words that go can come back.** Before Splat replaces or removes a file or a draft, it keeps the old
+  version for 30 days in the [history](docs/data-integrity.md#the-history) on this computer. The DM finds it in
+  **Settings**, **Earlier versions**. When the history has a fault, an ordinary save goes on and the rail says
+  so. A delete for good, an Undo and a chosen overwrite of an outside edit stop. A recording and a file
+  larger than 32 MB have only the Trash.
+- **Accepted limits.** A crash can take about one second of typing in a field that has a draft. A mistake in
+  Splat can take nothing for good within 30 days. A change that makes either limit worse needs the owner’s yes.
 - **Not guaranteed:** an operation over several files that is whole after a kill (it needs no journal and
   no recovery); two people in one campaign at the same time; a file made to mislead Splat; a kill together
   with an outside change; a folder change that the system cannot confirm after a write. A review finding
   needs a path that one DM, an editor and a sync tool can take.
-- **Sort an edge case by what it costs the DM.** A: it can lose the DM's words. Make it impossible by
-  structure, else handle and test it. B: it gives a wrong result. Use the one shared answer: stop, keep
-  both versions, name the file. C: it needs two faults at once, a race of milliseconds, or input that no
+- **Sort an edge case by what it costs the DM.** A: it can lose the DM's words, and the history cannot give
+  them back. Make it impossible by structure, else handle and test it. B: it gives a wrong result, or it takes
+  words that the history has. Use the one shared answer: stop, keep both versions, name the file. C: it needs two faults at once, a race of milliseconds, or input that no
   DM types. Write no code and no test for it, and remove such code when you find it.
 
 ## Risk-based defect triage
@@ -71,6 +78,8 @@ State the mode and cutoff. Combine reports of the same effect on the same task. 
 ratings for different effects of a shared control.
 
 - **A** always blocks. Protect the DM’s words even if the fault is rare or predates the change.
+  Words that the DM can take from **Earlier versions** are B, and the cutoff applies. A fault in the
+  history itself, or a way around it, is A.
 - **B** covers wrong results and friction the DM can encounter. In a review apply the cutoff
   to faults the change introduces, makes worse or claims to fix. Report unrelated existing
   faults separately. In an audit include existing faults across the requested workflows.
