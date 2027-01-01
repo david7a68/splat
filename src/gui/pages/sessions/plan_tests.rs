@@ -847,7 +847,7 @@ fn a_saved_run_is_deleted_from_its_row() {
     shell.open_session(mine);
     // Recent actions leaves the keyboard where it was. Give the plan the key
     // before Undo so the new session’s note cannot take Redo.
-    let menu = "More actions for Bridge Ambush";
+    let menu = "Add a fight";
     shell.click(menu);
     shell.press("escape");
     shell.click_through(&["Recent actions", &undo]);
