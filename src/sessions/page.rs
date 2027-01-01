@@ -4997,9 +4997,9 @@ mod tests {
             let found = offers.find(|(label, _)| label == "Use the rest as sessions");
             found.map(|(_, run)| run.clone())
         };
-        for action in ["repair", "remove", "change", "rename"] {
+        for action in ["repair", "remove", "change", "rename", "rename after retry"] {
             let (_dirs, [campaign, _]) = two_campaigns();
-            if action == "rename" {
+            if action.starts_with("rename") {
                 super::super::save_folder(&campaign, "Vault").unwrap();
             }
             let (mut sessions, mut book) = opened(&campaign);
@@ -5007,15 +5007,28 @@ mod tests {
             // Splat cannot add its properties to a list, so this note is left over.
             let left = folder.join("Session 2 - Mill.md");
             let bell = folder.join("Session 3 - Bell.md");
+            let ford = folder.join("Session 1 - Ford.md");
+            let retry = action == "rename after retry";
+            if retry {
+                fs::write(&ford, "---\n- a list\n---\nWe crossed.\n").unwrap();
+            }
             fs::write(&left, "---\n- a list\n---\nThe wheel stopped.\n").unwrap();
             fs::write(&bell, "The bell rang.\n").unwrap();
             sessions.refresh();
             sessions.use_old_notes();
-            assert!(offer(&sessions).is_some(), "one note is left");
+            assert!(offer(&sessions).is_some(), "notes are left");
             let first = fs::read_to_string(&bell).unwrap();
             assert!(first.contains("session_id: "));
 
-            if action == "rename" {
+            if action.starts_with("rename") {
+                let original_import = sessions.acts.next(false).unwrap().id;
+                let other = folder.join("Weather.md");
+                fs::write(&other, "Rain all night.\n").unwrap();
+                if retry {
+                    fs::write(&ford, "We crossed.\n").unwrap();
+                    offer(&sessions).unwrap()(&mut sessions);
+                    assert!(fs::read_to_string(&ford).unwrap().contains("session_id: "));
+                }
                 let renamed = folder.join("Session 4 - Mill.md");
                 let words = "The wheel stopped.\n";
                 fs::write(&left, words).unwrap();
@@ -5024,6 +5037,10 @@ mod tests {
                 let why = sessions.acts.refusal().unwrap();
                 assert!(why.contains("No reviewed note remains"), "{why}");
                 assert!(why.contains("Undo use as sessions"), "{why}");
+                if retry {
+                    assert!(why.contains("undo each import"), "{why}");
+                    assert!(why.contains("changes made between imports"), "{why}");
+                }
                 assert!(offer(&sessions).is_none());
                 assert_eq!(fs::read_to_string(&renamed).unwrap(), words);
                 assert_eq!(fs::read_to_string(&bell).unwrap(), first);
@@ -5031,8 +5048,24 @@ mod tests {
                     undo_identity(&mut sessions, &mut book, "Undo use as sessions"),
                     None
                 );
+                if retry {
+                    assert!(!sessions.gv_none_yet());
+                    assert_eq!(fs::read_to_string(&ford).unwrap(), "We crossed.\n");
+                    assert_eq!(fs::read_to_string(&bell).unwrap(), first);
+                    // The earlier import is still a separate keyboard step.
+                    let step = sessions.acts.next(false).unwrap();
+                    assert_eq!(step.id, original_import);
+                    assert_eq!(
+                        design::acts::undo(&mut sessions, |s| &mut s.acts, step.id),
+                        None
+                    );
+                    sessions.answer_identity_undo(&mut book, SavedRuns::default);
+                }
                 assert!(sessions.gv_none_yet());
-                assert_eq!(sessions.old_notes().count(), 2);
+                assert_eq!(sessions.old_notes().count(), if retry { 3 } else { 2 });
+                assert_eq!(fs::read_to_string(&bell).unwrap(), "The bell rang.\n");
+                assert_eq!(fs::read_to_string(&other).unwrap(), "Rain all night.\n");
+                assert_eq!(fs::read_to_string(&renamed).unwrap(), words);
                 continue;
             }
 

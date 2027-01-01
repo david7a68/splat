@@ -4785,8 +4785,9 @@ even after they scroll out of view (`Use 2 numbered notes as sessions`). Splat w
   before it goes along. A file that changed after that read takes no part: Splat says why, and offers
   `Use the rest as sessions`. This retries only files left from that review. If a repair changes a number,
   title or date, show the file and the new values before the DM tries again. Keep the button after another
-  failed attempt while files remain. If only new or renamed numbered notes remain, explain how to use
-  `Undo use as sessions` before editing to review them. Never include a new path in a retry.
+  failed attempt while files remain. If only new or renamed numbered notes remain, explain that
+  reviewing them takes one Undo per import before editing. Name `Undo use as sessions` and warn
+  that Ctrl+Z also takes back intervening changes. Never include a new path in a retry.
   When a file stops the change, a retry, Undo or Redo, name it with its path in the session folder.
 - Undo gives all the exact files back. If a file changed or a new session has work that needs its ID,
   keep all the files and say why. Redo gives the same IDs. Unsaved words stay in their draft, including
