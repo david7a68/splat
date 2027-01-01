@@ -174,6 +174,12 @@ impl Store {
         Some(self.path.as_ref()?.with_file_name(name))
     }
 
+    /// The campaign of a draft file, or none for Settings.
+    pub fn draft_owner(path: &Path) -> Option<Uuid> {
+        let name = path.file_stem()?.to_str()?;
+        name.strip_prefix("drafts-")?.parse().ok()
+    }
+
     pub fn load(&mut self) -> UiState {
         let bytes = self.path.as_deref().and_then(|path| fs::read(path).ok());
         self.saved = bytes

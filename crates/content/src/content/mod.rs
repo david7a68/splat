@@ -1686,6 +1686,23 @@ impl Folder {
         self.visible_text(path)?.as_str()
     }
 
+    /// The file that claims the id, also when the rest of its properties cannot be read.
+    pub fn holder(&self, id: Uuid) -> Option<&str> {
+        let read = self.entries.iter().find(|entry| entry.id == id);
+        read.map(|entry| &*entry.path).or_else(|| {
+            let unread = self.texts.iter().filter(|(path, ..)| {
+                !self.entry_at.contains_key(path) && !self.other_campaigns.contains(path)
+            });
+            let claims = |text: &Text| match text {
+                Text::Kept(text) => claimed_id(text) == Some(id),
+                // A session outside the session folder is a plain note here.
+                Text::Plain(.., front) => front.as_deref().and_then(claimed_id) == Some(id),
+            };
+            let mut holds = unread.filter(|(_, text, _)| claims(text));
+            holds.next().map(|(path, ..)| &**path)
+        })
+    }
+
     /// A plain note occupies its path even though `shared_text` has no text for it.
     pub fn is_plain_note(&self, path: &str) -> bool {
         matches!(self.visible_text(path), Some(Text::Plain(..)))

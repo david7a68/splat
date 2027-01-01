@@ -17,6 +17,8 @@ pub mod auth {
 mod commands;
 #[cfg(test)]
 mod content_integration_tests;
+#[allow(dead_code, reason = "the page in the next change shows it")]
+mod earlier;
 #[cfg(test)]
 mod fixtures;
 mod gui;

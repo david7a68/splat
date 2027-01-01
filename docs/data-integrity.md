@@ -39,6 +39,9 @@ write of `file_batch` takes away. A mistake in Splat then takes no words for goo
 - **One note, one history.** A note keeps its versions through each new file name. The history stores its
   `splat_id` or `session_id`. A rename or a move by Splat, also to another disk, takes the versions of a
   file to its new path, because a plain note from Obsidian, a canvas and a fight have no such id.
+- **An ID counts in one place.** A copied campaign has the same IDs. `Owners` in `src/earlier.rs` gives each
+  path its campaign, its package or its folder, and two paths are one note only when that is the same.
+  A folder that is gone is an exception: it can be the old place of a campaign that the DM moved.
 - **A search does not stop a save.** A list and a search read the file on their own connection. They go
   through each version of the last 30 days: about 6 ms for 10,000 versions. No index is necessary.
 - **A fault of the history.** An ordinary save goes on. The rail shows **Earlier versions not kept** until the
