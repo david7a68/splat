@@ -601,9 +601,10 @@ fn preparing_the_session_folder_keeps_undo_for_a_new_campaign_file() {
             .unwrap()
             .contains("splat_session_folder")
     );
-    shell.expect_unclipped("Undo write Campaign.md");
+    shell.expect_words("Created Campaign.md with the default packages.");
+    shell.expect_unclipped("Undo create Campaign.md");
     shell.capture_step("new-campaign-file__01-undo");
-    shell.click("Undo write Campaign.md");
+    shell.click("Undo create Campaign.md");
     shell.expect_campaign_content();
     assert!(!file.exists(), "Undo still recognizes the file Splat wrote");
     assert!(campaign.path.join("Old sessions").is_dir());

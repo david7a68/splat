@@ -609,10 +609,10 @@ fn settings_recognizes_a_plain_note_before_opening_packages() {
         shell.capture_step(&format!("folder-plain-{case}__03-ready"));
         shell.click("id:content-write-campaign");
         shell.expect_campaign_content();
-        shell.expect_words(&format!("{name} was written again."));
+        shell.expect_words(&format!("Restored {name} from the last copy."));
         shell.capture_step(&format!("folder-plain-{case}__04-restored"));
         assert_eq!(fs::read(&held).unwrap(), kept);
-        shell.click(&format!("Undo write {name}"));
+        shell.click(&format!("Undo restore {name}"));
         shell.expect_campaign_content();
         assert!(!held.exists());
         assert_eq!(fs::read_to_string(&note).unwrap(), plain);

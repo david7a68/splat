@@ -156,6 +156,12 @@ impl Fault {
     }
 }
 
+/// What the missing-file action actually put back.
+pub enum CampaignWrite {
+    Restored(ManifestWrite),
+    Created(ManifestWrite),
+}
+
 #[derive(Default)]
 pub struct Campaigns {
     store: Option<Store>,
@@ -1387,9 +1393,10 @@ impl Campaigns {
     }
 
     /// Write a missing Campaign.md: the words Splat last read, or a new one.
-    pub fn write_campaign_again(&mut self, campaign: &Campaign) -> Result<ManifestWrite, String> {
+    pub fn write_campaign_again(&mut self, campaign: &Campaign) -> Result<CampaignWrite, String> {
         self.check_manifest_target(campaign)?;
         let held = self.held_manifests.get_mut().get(&campaign.id).cloned();
+        let from_copy = held.is_some();
         let (path, text) = match held {
             Some(held) => held,
             None => {
@@ -1408,15 +1415,16 @@ impl Campaigns {
         }
         let write = ManifestWrite::restore_campaign(campaign, &path, &text)?;
         self.reload_from_disk();
-        Ok(write)
+        Ok(if from_copy { CampaignWrite::Restored(write) } else { CampaignWrite::Created(write) })
     }
 
     pub fn undo_campaign_write(
         &mut self,
         campaign: &Campaign,
-        write: &ManifestWrite,
+        write: &CampaignWrite,
     ) -> Result<(), String> {
         self.check_manifest_target(campaign)?;
+        let (CampaignWrite::Restored(write) | CampaignWrite::Created(write)) = write;
         write.undo()?;
         self.reload_from_disk();
         Ok(())

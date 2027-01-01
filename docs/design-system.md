@@ -2702,7 +2702,7 @@ alone. Any draft stays open.
 With more than one `Campaign.md` that fits, or one in the chosen
 folder that Splat cannot read, Splat names them and changes nothing. For a missing campaign file,
 `Write <file> again` writes the copy that Splat last read at its last path. With no copy,
-`Write a new Campaign.md` makes one with the default packages. Both have Undo. If a note uses
+`Write a new Campaign.md` makes one with the default packages. The result and Undo name the file and say whether Splat restored or created it. If a note uses
 the destination, ask the DM to move or rename the note and offer `Try again`. If another note also
 blocks the restore, keep the destination in view and name the other note separately. When the campaign
 file is damaged, offer `Try again`. If Splat can identify
