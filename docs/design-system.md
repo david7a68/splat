@@ -2840,6 +2840,10 @@ known package folders. One match gets `Use this folder` first, and a package tha
 again`. `Find the folder…` starts beside the old folder and checks the ID: `The folder <folder>/ holds a
 different package. Choose the folder that holds Ashen Marches.` `Remove from this campaign` comes last and
 waits while choices are unsaved. Recovery and removal have Undo. Only Technical details shows the ID.
+Before writing an entry or undoing a change, check that the folder still holds the registered package.
+If a different package has taken its place, name both packages and keep the draft or Undo.
+Do not list the other package’s entries as part of this one. Undo of a recovery can restore a missing
+location. If a different package is there, keep the working location until the DM moves it.
 Check the namespace before adding or recovering a package. Moving the same package keeps its namespace.
 If two packages use the same namespace, name both manifests. Explain how to remove one registration
 in Library’s Manage packages without deleting its files.

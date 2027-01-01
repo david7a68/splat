@@ -841,13 +841,12 @@ impl Library {
                 self.write(true);
             }
             [] => self.set_disk(
-                note.owner
-                    .checked_file(&note.path)
+                note.checked_file()
                     .map(|file| Some(DiskChange::in_place(file))),
             ),
             [file] => {
                 let Note { owner, path, .. } = new.notes[file].clone();
-                if let Err(why) = owner.checked_file(&path) {
+                if let Err(why) = new.notes[file].checked_file() {
                     return self.set_disk(Err(why));
                 }
                 // The old list can lack a known copy. Carry the check to both
@@ -976,8 +975,7 @@ impl Library {
         let then = self.looking().unwrap_or(Then::Ask);
         let baseline = (!note.manifest_gone).then_some(note.text.as_str());
         let disk = note
-            .owner
-            .checked_file(&note.path)
+            .checked_file()
             .map(|file| match file.read() {
                 Err(fault) => Some(DiskChange::Unreadable(fault)),
                 Ok(text) if text.as_deref() == baseline => None,
@@ -1098,11 +1096,11 @@ impl Library {
         let note = self.note(at)?;
         let change = self.disk.as_ref()?;
         change.choices()?;
-        let (owner, path) = match change {
-            DiskChange::Moved { owner, path, .. } => (owner, path),
-            _ => (&note.owner, &note.path),
+        let checked = match change {
+            DiskChange::Moved { owner, path, .. } => owner.checked_file(path),
+            _ => note.checked_file(),
         };
-        if let Err(why) = owner.checked_file(path) {
+        if let Err(why) = checked {
             self.set_disk(Err(why));
             return None;
         }
@@ -1273,7 +1271,7 @@ impl Library {
         if self.refusal().is_some() {
             return;
         }
-        let file = match note.owner.checked_file(&note.path) {
+        let file = match note.checked_file() {
             Ok(file) => file,
             Err(why) => return self.check_move(Err(why), Then::Save),
         };

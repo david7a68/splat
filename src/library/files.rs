@@ -339,18 +339,75 @@ impl OwnerKey {
     }
 }
 
+impl Module {
+    /// The registration names the expected package even after sync reuses its folder.
+    pub(crate) fn check_manifest(&self, manifest: &Entry) -> Result<(), String> {
+        if manifest.id != self.id {
+            let why = crate::content_workspace::OTHER_ID;
+            return Err(format!(
+                "{} {why}. It belongs to “{}”. Restore the folder of “{}” and try again.",
+                self.path.join(&manifest.path).display(), manifest.name, self.name
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn check_identity(&self) -> Result<(), String> {
+        let file = content::package_names::current_manifest(&self.path)
+            .map_err(|why| format!("{} for “{}”.", why, self.name))?
+            .ok_or_else(|| format!("Repair Package.md for “{}” in Library first.", self.name))?;
+        self.check_manifest(&file)
+    }
+
+    /// Never index a replacement package as the registered one.
+    pub(crate) fn replacement(&self, folder: &content::Folder) -> Option<String> {
+        let mut manifests = folder.entries.iter().filter(|e| e.kind == "package");
+        let first = manifests.next()?;
+        if manifests.any(|entry| entry.id == self.id) {
+            return None;
+        }
+        self.check_manifest(first).err()
+    }
+}
+
 impl Owner {
     pub fn checked_file<'a>(&'a self, relative: &'a str) -> Result<CheckedFile<'a>, String> {
         let root = self.root().ok_or("Built-in entries have no file.")?;
-        CheckedFile::new(root, self.key().campaign_id(), relative)
+        let file = CheckedFile::new(root, self.key().campaign_id(), relative)?;
+        if let Self::Package(module) = self {
+            module.check_identity()?;
+        }
+        Ok(file)
     }
 
     pub fn check_files(&self, files: &[PathBuf]) -> Result<(), String> {
         let Some(root) = self.root() else {
             return Ok(());
         };
-        let paths = files.iter().filter_map(|path| path.strip_prefix(root).ok());
-        content::check_file_owners(root, self.key().campaign_id(), paths)
+        let mut paths = files.iter().filter_map(|path| path.strip_prefix(root).ok()).peekable();
+        if paths.peek().is_none() {
+            return Ok(());
+        }
+        content::check_file_owners(root, self.key().campaign_id(), paths)?;
+        if let Self::Package(module) = self {
+            module.check_identity()?;
+        }
+        Ok(())
+    }
+}
+
+impl Note {
+    /// A damaged manifest can be repaired without a readable ID. No other
+    /// file can use this exception, even if it occupies the usual path.
+    pub fn checked_file(&self) -> Result<CheckedFile<'_>, String> {
+        if let Owner::Package(module) = &self.owner
+            && self.is_manifest() && self.entry.is_none()
+        {
+            let folder = content::read_folder(&module.path)?;
+            module.check_repair(&folder, &self.path)?;
+            return CheckedFile::new(&module.path, None, &self.path);
+        }
+        self.owner.checked_file(&self.path)
     }
 }
 
@@ -481,8 +538,12 @@ fn package_folder(module: &Module) -> Result<std::sync::Arc<content::Folder>, St
 fn package_notes(module: &Module, folder: &content::Folder) -> Result<Vec<Note>, String> {
     let owner = Owner::Package(module.clone());
     let mut notes = Vec::new();
-    let mut errors = folder.errors.clone();
     let path = crate::content_workspace::manifest_path_in(folder, module);
+    if let Some(message) = module.replacement(folder) {
+        let error = content::Diagnostic { path, message };
+        return Ok(vec![problem_note(&module.path, folder, error, owner)?]);
+    }
+    let mut errors = folder.errors.clone();
     if !folder.entries.iter().any(|entry| entry.kind == "package") {
         if !module.path.join(&path).exists() {
             notes.push(Note {

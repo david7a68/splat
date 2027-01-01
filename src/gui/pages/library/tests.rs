@@ -5389,6 +5389,19 @@ fn package_rename() {
     shell.expect_contains("Recovered “Ashen Marches” in modules/watch-package/.");
     shell.expect_target(undo, "the package moved");
     assert_eq!(package_folder(&mut shell), moved);
+    let other = crate::library::create_module(&package, "Northern Watch", "north").unwrap();
+    let old_file = package.join("Package.md");
+    let before = read(&old_file);
+    shell.click(undo);
+    shell.expect_contains("Northern Watch");
+    shell.expect_contains("watch-package");
+    assert_eq!(package_folder(&mut shell), moved);
+    assert_eq!(read(&old_file), before);
+    // A missing old location is safe to restore after the DM moves the other package.
+    std::fs::rename(&other.path, package.with_file_name("north")).unwrap();
+    shell.click_through(&["Recent actions", undo]);
+    shell.expect_campaign_content();
+    assert_eq!(package_folder(&mut shell), package);
 }
 
 /// A closed Library row must follow World file commands even before the next disk scan.

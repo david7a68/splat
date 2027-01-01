@@ -130,7 +130,7 @@ fn note_property(text: &str, property: &str) -> Option<String> {
         .find_map(|line| serde_yaml_ng::from_str(line.strip_prefix(property)?).ok())
 }
 
-const OTHER_ID: &str = "has another splat_id than the one that Splat knows";
+pub(crate) const OTHER_ID: &str = "has another splat_id than the one that Splat knows";
 pub const DELETED_MANIFEST: &str = "The package manifest was deleted. Entries are still available. Write it again, or restore it from a backup.";
 pub fn manifest_fault_tone(on_disk: bool) -> crate::design::Tone {
     if on_disk {
@@ -179,13 +179,11 @@ impl RepairKey {
     ) -> Result<(), String> {
         let mut files = files.peekable();
         if let Some(path) = files.peek()
-            && matches!(self.owner, OwnerKey::Package(_))
-            && !self.current(campaigns)
+            && let OwnerKey::Package(id) = self.owner
         {
-            return Err(format!(
-                "Add the package with {} to Splat again, then undo.",
-                path.display()
-            ));
+            let module = campaigns.registered_module(id).filter(|m| m.path == self.root)
+                .ok_or_else(|| format!("Add the package with {} to Splat again, then undo.", path.display()))?;
+            module.check_identity()?;
         }
         content::check_file_owners(&self.root, self.owner.campaign_id(), files)
     }
@@ -1110,6 +1108,19 @@ pub struct ManifestRepair {
     pub problem: String,
 }
 
+impl Module {
+    pub(crate) fn check_repair(&self, folder: &content::Folder, path: &str) -> Result<(), String> {
+        if let Some(why) = self.replacement(folder) {
+            return Err(why);
+        }
+        if manifest_path_in(folder, self) != path {
+            let reload = crate::design::RELOAD;
+            return Err(format!("The package files changed. {reload}, then write the manifest."));
+        }
+        Ok(())
+    }
+}
+
 impl ManifestRepair {
     /// A note's properties, and the words below them.
     fn parts(text: &str) -> (String, String) {
@@ -1160,12 +1171,7 @@ impl ManifestRepair {
     pub fn write(&self) -> Result<ManifestWrite, String> {
         let Self { module, path, .. } = self;
         let folder = content::read_folder(&module.path)?;
-        if manifest_path_in(&folder, module) != *path {
-            let reload = crate::design::RELOAD;
-            return Err(format!(
-                "The package files changed. {reload}, then write the manifest."
-            ));
-        }
+        module.check_repair(&folder, path)?;
         let seen = self.seen.as_deref();
         let text = seen.unwrap_or_default();
         if Entry::parse(path, text).is_ok_and(|entry| entry.kind != "package") {
@@ -2459,14 +2465,16 @@ impl Catalogue {
     fn add_package(&mut self, module: &Module, folder: &content::Folder) -> Result<(), String> {
         let mut entries = folder.entries.clone();
         let path = manifest_path_in(folder, module);
+        let replaced = module.replacement(folder);
         let own = |entry: &Entry| entry.kind == "package" && entry.id == module.id;
         if !entries.iter().any(own) && module.path.is_dir() {
             let text = folder.text(&path).map(str::to_owned);
             let text = text.or_else(|| fs::read_to_string(module.path.join(&path)).ok());
             let exists = module.path.join(&path).exists();
-            let problem = match &text {
+            let problem = match (&replaced, &text) {
+                (Some(why), _) => why.clone(),
                 _ if !exists => DELETED_MANIFEST.to_owned(),
-                Some(text) if Entry::parse(&path, text).is_ok() => {
+                (_, Some(text)) if Entry::parse(&path, text).is_ok() => {
                     format!("{path} {OTHER_ID}")
                 }
                 _ => {
@@ -2474,7 +2482,10 @@ impl Catalogue {
                     format!("{path} cannot be read{}", in_line(line))
                 }
             };
-            let rest = if exists {
+            let rest = if replaced.is_some() {
+                entries.clear();
+                ""
+            } else if exists {
                 ". Entries are still available."
             } else {
                 ""
@@ -2500,7 +2511,9 @@ impl Catalogue {
             entries.retain(|entry| entry.kind != "package");
             entries.push(manifest);
         }
-        self.name_errors(&module.path, folder, &format!("{} / ", module.name));
+        if replaced.is_none() {
+            self.name_errors(&module.path, folder, &format!("{} / ", module.name));
+        }
         let manifest = entries.iter().filter(|entry| own(entry));
         let manifest = manifest.min_by_key(|entry| entry.path != "Package.md");
         let mut others = entries.iter().filter(|entry| {
@@ -5010,13 +5023,17 @@ mod tests {
             );
         }
         let other = before.replace(&module.id.to_string(), &Uuid::new_v4().to_string());
-        fs::write(&manifest, other).unwrap();
+        fs::write(&manifest, &other).unwrap();
         let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
         assert!(
             catalogue.manifest_problems[&module.id]
                 .problem
                 .contains(OTHER_ID)
         );
+        assert!(!catalogue.entries.contains_key(&id), "a replacement supplied its entries under the registered ID");
+        let repair = &catalogue.manifest_problems[&module.id];
+        assert!(repair.write().is_err());
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), other);
         fs::write(&manifest, &before).unwrap();
         for (path, kind, words) in [
             (

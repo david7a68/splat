@@ -53,7 +53,10 @@ impl Source {
         if note.is_none() && self.unique_id.is_some() {
             return Ok(Some(DiskChange::Looking(entry::Then::Ask)));
         }
-        let file = owner.checked_file(&self.file.1)?;
+        let file = match note {
+            Some(note) => note.checked_file()?,
+            None => owner.checked_file(&self.file.1)?,
+        };
         Ok(match note {
             Some(Note {
                 fault: Some(fault), ..
@@ -526,7 +529,7 @@ impl Library {
             let note = self.file_at(saved.file.0, &saved.file.1);
             let note = note.and_then(|at| self.note(at));
             if note.is_some_and(|note| {
-                saved.is_saved(note) && note.owner.checked_file(&note.path).is_ok()
+                saved.is_saved(note) && note.checked_file().is_ok()
             }) {
                 waiting.resolved(drafts);
                 continue;

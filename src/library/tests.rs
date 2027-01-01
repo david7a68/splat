@@ -2898,6 +2898,59 @@ fn choosing_a_new_package_entry_again_changes_only_the_campaign() {
 }
 
 #[test]
+fn a_replacement_package_cannot_receive_an_entry_or_its_undo() {
+    let mut bench = Bench::new(&["Ash"]);
+    bench.campaigns.choose(None);
+    bench.frame();
+    assert_eq!(bench.campaigns.active_id(), None);
+    let original = bench.read("Package.md");
+    let other = note_text("Winter", "package", Some("winter"));
+    let owner = OwnerKey::Package(bench.module.id);
+    bench.library.open_new_entry();
+    bench.library.edit_new_entry(|form| {
+        form.set_kind("rule");
+        form.name = "Oath".into();
+        form.destination = Some(owner);
+    });
+    let path = "Rules/Oath.md";
+    assert_eq!(bench.library.new_entry.path(), path);
+    assert_eq!(bench.library.create_blocked(&bench.campaigns), None);
+    bench.write("Package.md", &other);
+    let before = bench.files();
+    bench.library.create_entry(&bench.campaigns);
+    assert_eq!(bench.files(), before, "Create wrote into Winter");
+    let why = bench.refusal().unwrap();
+    assert!(why.contains("Test") && why.contains("Winter") && why.contains("Package.md"), "{why}");
+    assert_eq!(bench.library.new_entry.name, "Oath");
+    assert!(bench.library.form == Form::Entry);
+    bench.write("Package.md", &original);
+    bench.library.create_entry(&bench.campaigns);
+    bench.frame();
+    assert!(bench.file(path).exists());
+    let label = "Undo create Oath in Test/Rules";
+    bench.write("Package.md", &other);
+    let before = bench.files();
+    assert!(bench.undo(label).is_some_and(|why| why.contains("Winter")));
+    assert_eq!(bench.files(), before);
+    assert!(bench.library.plan_delete(bench.at("Ash.md")).is_err_and(|why| why.contains("Winter")));
+    let words = bench.draft("Ash.md", "My revision.");
+    bench.library.save();
+    assert_eq!(bench.library.draft_text(), words);
+    assert!(bench.library.failure().is_some_and(|why| why.contains("Winter")));
+    assert_eq!(bench.files(), before);
+    bench.write("Package.md", &original);
+    bench.library.save();
+    bench.frame();
+    assert_eq!(bench.read("Ash.md"), words);
+    assert_eq!(bench.undo(label), None);
+    assert!(!bench.file(path).exists());
+    assert_eq!(bench.read("Ash.md"), words);
+    bench.write("Package.md", &other);
+    bench.watch();
+    assert_eq!(bench.library.loaded.as_ref().unwrap().file(owner, "Ash.md"), None);
+}
+
+#[test]
 fn a_package_entry_and_its_undo_stay_out_of_a_synced_campaign() {
     let mut bench = Bench::new(&[]);
     let destination = OwnerKey::Package(bench.module.id);

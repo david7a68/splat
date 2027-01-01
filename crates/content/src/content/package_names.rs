@@ -85,20 +85,26 @@ fn packages(entries: &[Entry]) -> impl Iterator<Item = Entry> + '_ {
 
 /// The one package file of the folder, or what the DM must do first.
 fn manifest(package: &Registered) -> Result<Entry, &'static str> {
-    if !package.path.is_dir() {
+    current_manifest(&package.path)?
+        .filter(|manifest| manifest.id == package.id)
+        .ok_or("Repair its Package.md")
+}
+
+/// Read the current package identity without walking a whole package for each edit.
+pub fn current_manifest(root: &Path) -> Result<Option<Entry>, &'static str> {
+    if !root.is_dir() {
         return Err("Bring the folder back");
     }
-    let mut found = package_files(&package.path);
-    if found.is_empty() && !unreadable(&package.path.join("Package.md")) {
+    let mut found = package_files(root);
+    if found.is_empty() && !unreadable(&root.join("Package.md")) {
         // The file can have another name. Only this rare case reads all the notes.
-        let folder = super::read_folder(&package.path).ok();
+        let folder = super::read_folder(root).ok();
         found.extend(folder.iter().flat_map(|folder| packages(&folder.entries)));
     }
     if found.len() > 1 {
         return Err("Keep one package file in its folder");
     }
-    let own = found.pop().filter(|manifest| manifest.id == package.id);
-    own.ok_or("Repair its Package.md")
+    Ok(found.pop())
 }
 
 /// The file is there, and Splat cannot tell what it is. A note of another kind is no fault.

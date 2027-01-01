@@ -159,7 +159,8 @@ impl Copied {
     fn check(&self, campaigns: &Campaigns) -> Result<(), String> {
         campaigns.still_open(&self.campaign)?;
         let module = &self.copy.module;
-        campaigns.still_registered(module.id, Some(module))
+        campaigns.still_registered(module.id, Some(module))?;
+        module.check_identity()
     }
 }
 
@@ -838,9 +839,8 @@ impl Library {
                 {
                     return Err("Your list of packages changed. Nothing was undone.".into());
                 }
-                if local_module(&module.path)?.id != module.id {
-                    return Err("That folder now holds a different package.".into());
-                }
+                // Registration verifies identity. Undo also needs a present, usable folder.
+                local_module(&module.path)?;
                 campaigns.register_module(module.clone())?;
                 library.stale = true;
                 Ok(())
