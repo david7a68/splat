@@ -607,8 +607,11 @@ fn narrow(room: Pixels) -> bool {
     room < px(720.)
 }
 
+/// Enough for the full ability names and the skills with their marks.
+const STATS_MAX: Pixels = px(608.);
+
 fn stats_width(room: Pixels) -> Pixels {
-    (room * 0.45).clamp(px(384.), px(608.))
+    (room * 0.45).clamp(px(384.), STATS_MAX)
 }
 
 const NO_CHARACTERS: &str = "No characters yet";

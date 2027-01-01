@@ -7,6 +7,31 @@ use gpui::{
 use gpui_component::scroll::{ScrollableElement, ScrollableMask, ScrollbarHandle};
 use std::{cell::Cell, rc::Rc};
 
+/// Grow a prose field into the spare height of its scrolling form. The caller
+/// chooses the rows up to the current limit and puts the probe on the entire
+/// form, excluding its scroll foot. Keep the usual limit when the form scrolls.
+pub(crate) fn prose_rows(
+    id: impl Into<ElementId>,
+    usual: usize,
+    count: impl FnOnce(usize) -> usize,
+    (view, foot): (&ScrollHandle, Pixels),
+    window: &mut Window,
+    cx: &mut App,
+) -> (usize, gpui::Canvas<()>) {
+    let capacity = window.use_keyed_state(id.into(), cx, |_, _| Cell::new(usual));
+    let rows = count(capacity.read(cx).get().max(usual));
+    let view = view.clone();
+    let fit = super::on_prepaint(move |bounds, window, cx| {
+        let spare = view.bounds().size.height - bounds.size.height - foot;
+        let extra = (spare / crate::gui::theme::Type::Prose.line_px()).floor() as isize;
+        let limit = rows.saturating_add_signed(extra).max(usual);
+        if capacity.read(cx).replace(limit) != limit {
+            super::refresh_next_frame(window);
+        }
+    });
+    (rows, fit)
+}
+
 /// A column and a list cut what goes past their edge. So they start this far before the text edge:
 /// a quiet button starts `S` before its words, and a link `XS`.
 pub(super) const EDGE_ROOM: Pixels = S;

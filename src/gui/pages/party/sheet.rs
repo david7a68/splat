@@ -845,7 +845,9 @@ fn entry_row(
         .on_toggle(toggle(key, None, cx));
     let text = open.then(|| prose(None, entry.body.words()));
     let text = text.map(|text| div().pl(ICON_SLOT).pb(S).child(text));
+    // Keep the full heading and quantity together. The open description can use more room.
     let row = kit::h_flex()
+        .max_w(stat_block::COLUMN)
         .gap(S)
         .child(div().flex_1().min_w_0().child(row))
         .children(count);

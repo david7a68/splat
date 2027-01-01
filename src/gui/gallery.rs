@@ -55,6 +55,8 @@ pub(crate) struct Gallery {
     receipt: Option<gpui::SharedString>,
     pub name: String,
     sample_code: Option<String>,
+    directions: String,
+    directions_scroll: gpui::ScrollHandle,
     level: String,
     pub remember: bool,
     pub sync: bool,
@@ -1009,6 +1011,32 @@ fn controls<V: Host>(
             .child(kit::h_flex().gap(S).child(thumbnail).child(error))
             .child(skipped),
     );
+    let (rows, fit) = kit::scroll::prose_rows(
+        "g-directions-space",
+        2,
+        |limit| gallery.directions.split('\n').take(limit).count().max(2),
+        (&gallery.directions_scroll, gpui::Pixels::ZERO),
+        window,
+        cx,
+    );
+    let directions = kit::TextEditor::new("g-directions", gallery.directions.clone())
+        .name("Directions")
+        .text_type(theme::Type::Prose)
+        .rows(rows)
+        .on_change(kit::on_edit(cx, |root, words: &str| {
+            words.clone_into(&mut root.gallery_mut().directions);
+        }));
+    let form = v_flex()
+        .relative()
+        .child(kit::field(
+            "Directions",
+            Some("Add a line for each turn.".into()),
+            None,
+            directions,
+        ))
+        .child(fit);
+    let sample = kit::scroll_column("g-directions-form", form).tracked(&gallery.directions_scroll);
+    let page = page.child(div().max_w(theme::READER_MEASURE).h(px(240.)).child(sample));
     let dialog = if gallery.dialog {
         let close = |word: &'static str| {
             kit::clicked(cx, move |root| {

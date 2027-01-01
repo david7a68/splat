@@ -475,6 +475,8 @@ window to clear the samples. You can leave Splat running.
   Below Ash, **At the pier** starts the section without an extra gap. Hover over the task or use Tab to see why it waits.
   Below **Find “key”**, check that the Level table has no roll button. The image warning
   names `Keep.png` and says how to try again.
+  Type six lines in **Directions**. The field grows while its help stays in view.
+  Add more lines to scroll inside the field.
   Open **Fight**. Type a name. **Fight for Session 3** stays above the search.
   Press Escape to clear the name. Press Escape again to close the picker and return to **Fight**.
   Open **Add fight**. Type `Bridge` to see why **Create** is missing above the two matches.

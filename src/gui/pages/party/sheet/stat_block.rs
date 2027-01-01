@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashSet};
 
 const SPELL: &str = "spell";
 /// Two attack tiles or two spell tiles fit in the narrowest column.
-const COLUMN: Pixels = px(360.);
+pub(super) const COLUMN: Pixels = px(360.);
 
 /// How many columns the stat block fills in this room.
 pub(super) fn columns(room: Pixels) -> usize {
