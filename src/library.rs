@@ -206,8 +206,8 @@ pub struct Library {
     pub draft: TextDraft,
     parsed: RefCell<Option<(Revision, Arc<Parsed>)>>,
     pub disk: Option<DiskChange>,
-    /// The last failed check or save of this draft.
-    failed: Option<entry::Failure>,
+    /// What the open editor knows about the last file check or save.
+    draft_check: Option<entry::DraftCheck>,
     just_saved: bool,
     repairs: Kept<(usize, Revision), Arc<Vec<Repair>>>,
     broken_lines: Kept<(Revision, u64), Vec<usize>>,

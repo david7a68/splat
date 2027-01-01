@@ -8445,6 +8445,15 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     );
     shell.expect_contains("Resume editing leaves the file unchanged.");
     shell.click("Resume editing");
+    shell.update_app(|app| app.lookup.files_changed = true);
+    shell.expect_no_target("Resume editing", "the same file lets the DM keep editing");
+    let disk = format!("{disk}Another change while fixing the fields.\n");
+    std::fs::write(&file, &disk).unwrap();
+    shell.focus_window_again();
+    shell.expect_unclipped("Resume editing");
+    shell.click("Copy my draft");
+    shell.expect_clipboard(&whole, "another file change kept both unfinished fields");
+    shell.click("Resume editing");
     assert_eq!(mode(&mut shell), Mode::Form);
     assert_eq!(read(&file), disk);
     assert_eq!(shell.library_draft(), draft);

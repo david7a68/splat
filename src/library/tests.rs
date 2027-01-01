@@ -4205,6 +4205,27 @@ fn a_draft_comes_back_after_a_crash_over_the_file_as_it_is_now() {
         assert_eq!(bench.library.draft_text(), words, "{name}");
         assert_eq!(bench.disk(), disk, "{name}");
         assert_eq!(bench.files(), files, "{name}: recovery writes nothing");
+        if matches!(disk, "changed" | "missing" | "moved") {
+            assert!(bench.library.edit_before_save().is_some(), "{name}");
+            bench.library.keep_draft();
+            assert_eq!(bench.disk(), "none", "{name}: the editor reopened");
+            bench.library.refresh_destination(&bench.module.path);
+            assert_eq!(
+                bench.disk(),
+                "none",
+                "{name}: still editing during the check"
+            );
+            bench.frame();
+            assert_eq!(bench.disk(), "none", "{name}: the same conflict can wait");
+            assert_eq!(bench.library.draft_text(), words);
+            assert_eq!(bench.files(), files);
+            let corrected = words.replace("kind: [", "kind: rule");
+            bench.library.edit_draft(&corrected);
+            bench.library.save();
+            bench.frame();
+            assert_eq!(bench.disk(), disk, "{name}: Save asks again");
+            assert_eq!(bench.files(), files);
+        }
         match bench.library.disk.is_some() {
             true => bench.library.lose_draft(),
             false => bench.library.discard(),
