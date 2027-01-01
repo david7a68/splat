@@ -667,6 +667,17 @@ impl<W: ?Sized> Acts<W> {
         });
     }
 
+    /// This identity cannot return. The first Redo still explains the refusal,
+    /// but even an earlier refusal can now offer only the saved words.
+    pub fn object_gone(&mut self, object: &str) {
+        self.changed(object);
+        for act in self.here.iter_mut().filter(|act| act.object == object) {
+            if let Some(RedoWords::Retry(text)) = &act.redo_words {
+                act.redo_words = Some(RedoWords::Copy(text.clone()));
+            }
+        }
+    }
+
     /// The object has other words now, so no act on it can be undone or made again.
     pub fn end(&mut self, object: impl ToString) {
         let object = object.to_string();

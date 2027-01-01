@@ -818,7 +818,7 @@ impl State {
         }
         let names = &self.names;
         for (_, tab) in self.active.open.extract_if(|name, _| !names.contains(name)) {
-            self.active.acts.changed(tab.key());
+            self.active.acts.object_gone(&tab.key());
         }
     }
 
@@ -836,7 +836,7 @@ impl State {
     fn put_tab(&mut self, tab: Tab) {
         let name = tab.board.name().to_owned();
         if let Some(gone) = self.active.open.insert(name.clone(), tab) {
-            self.active.acts.changed(gone.key());
+            self.active.acts.object_gone(&gone.key());
         }
         let mut names = std::mem::take(&mut self.names);
         names.push(name.clone());
