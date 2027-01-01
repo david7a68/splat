@@ -1012,6 +1012,10 @@ pub struct Encounter {
     pub doc: Doc<Plan>,
     #[serde(serialize_with = "changed_groups")]
     pub groups: Vec<Doc<Team>>,
+    /// Clean cards leave the draft while it is parked. Keep their places, including
+    /// those of deleted cards that can still come back with Undo.
+    #[serde(default)]
+    pub(super) group_order: Vec<Uuid>,
     /// Their files go with the next save.
     pub(super) deleted: Vec<Doc<Team>>,
     #[serde(skip)]
@@ -1087,6 +1091,7 @@ impl Encounter {
     pub(super) fn with_doc(doc: Doc<Plan>) -> Self {
         Self {
             groups: Vec::new(),
+            group_order: Vec::new(),
             deleted: Vec::new(),
             groups_read: doc.baseline.is_none(),
             doc,
@@ -1149,6 +1154,35 @@ impl Encounter {
             || self.deleted.iter().any(|group| group.baseline.is_some())
     }
 
+    pub(super) fn restore_order(&mut self, id: Uuid, prior: &[Uuid]) {
+        // A reopened editor can be missing several deleted cards. Restore
+        // all their places, even when the DM takes the Undos out of order.
+        if !prior.is_empty() && !self.group_order.contains(&id) {
+            let known: HashSet<_> = prior.iter().copied().collect();
+            self.group_order.retain(|id| !known.contains(id));
+            self.group_order.splice(..0, prior.iter().copied());
+        }
+    }
+
+    pub(super) fn restore_card(&mut self, group: Doc<Team>, prior: &[Uuid]) {
+        self.restore_order(group.id, prior);
+        self.groups.push(group);
+        self.order_groups();
+    }
+
+    /// The order of the cards belongs to the editor. Files found since come last.
+    pub(super) fn order_groups(&mut self) {
+        let places: HashMap<_, _> = self.group_order.iter().copied().zip(0..).collect();
+        self.groups
+            .sort_by_key(|group| places.get(&group.id).copied().unwrap_or(usize::MAX));
+        self.group_order.extend(
+            self.groups
+                .iter()
+                .map(|group| group.id)
+                .filter(|id| !places.contains_key(id)),
+        );
+    }
+
     pub(super) fn read_groups(
         &mut self,
         root: &std::path::Path,
@@ -1177,6 +1211,7 @@ impl Encounter {
                 Err(error) => self.group_faults.push(error),
             }
         }
+        self.order_groups();
     }
 
     pub fn target(&self) -> Option<&Doc<Team>> {

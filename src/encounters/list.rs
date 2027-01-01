@@ -1081,7 +1081,13 @@ impl Encounters {
 
     /// Only this group comes back. The file gets its original bytes and the
     /// editor gets the exact draft, including inputs that cannot be saved yet.
-    pub(super) fn deleted_group(&mut self, owner: Uuid, group: Doc<Team>, note: DeletedNote) {
+    pub(super) fn deleted_group(
+        &mut self,
+        owner: Uuid,
+        group: Doc<Team>,
+        note: DeletedNote,
+        order: Arc<[Uuid]>,
+    ) {
         let id = group.id;
         let name = shown_name(&group.name);
         let words = format!("Deleted group “{name}”.");
@@ -1099,7 +1105,7 @@ impl Encounters {
                 let mut group = held.take().unwrap();
                 group.disk = Default::default();
                 world.read_after_write();
-                world.restore_deleted_group(owner, group);
+                world.restore_deleted_group(owner, group, &order);
                 Ok(())
             });
         self.acts.owned_by(format!("note:{owner}"));

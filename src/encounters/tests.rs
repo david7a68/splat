@@ -1617,6 +1617,10 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
                 Editor::Owned => {
                     assert!(desk.draft().groups.is_empty());
                     desk.draft().name = "Pit".into();
+                    if !returned {
+                        desk.page.start_owned_group(None);
+                        desk.group().name = "Later".into();
+                    }
                 }
                 _ => assert!(!desk.page.editor_open()),
             }
@@ -1624,6 +1628,9 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
                 desk.write(path, &original);
             }
             assert_eq!(desk.undo(&format!("Undo remove {name}")), None);
+            if editor == Editor::Owned && !returned {
+                assert_eq!(desk.group_names(), ["Rivals", "Later"]);
+            }
             assert_eq!(editor.words(&mut desk), "My words");
             if editor == Editor::Owned {
                 assert_eq!(desk.draft().name, "Pit", "the other edit stays");
@@ -1634,6 +1641,95 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
                 assert!(!desk.holds(path), "Undo writes nothing");
             }
         }
+    }
+}
+
+#[test]
+fn a_removed_middle_group_keeps_its_place_through_save_and_recovery() {
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+    enum Return {
+        Restart,
+        Open,
+        Reopen,
+        ParkClean,
+        ParkEdited,
+    }
+    use Return::*;
+    for route in [Restart, Open, Reopen, ParkClean, ParkEdited] {
+        let mut desk = Desk::arena();
+        for name in ["Second", "Third"] {
+            desk.page.start_owned_group(None);
+            desk.page.add_creature(Roster::Encounter, desk.scout, true);
+            desk.draft().groups.last_mut().unwrap().name = name.into();
+        }
+        desk.saves();
+        let middle = &mut desk.draft().groups[1];
+        let edited = !matches!(route, ParkClean);
+        let original = middle.notes.as_str().to_owned();
+        if edited {
+            middle.notes.loaded("Wait for the signal.");
+        }
+        let id = middle.id;
+        desk.page.delete_owned(id);
+        if matches!(route, Reopen) {
+            let first = desk.group().id;
+            desk.page.delete_owned(first);
+        }
+        desk.draft().notes.loaded("Watch the west gate.");
+        if !matches!(route, Restart) {
+            let home = tempfile::tempdir().unwrap();
+            set_test_trash(TestTrash {
+                data: Some(home.path().into()),
+                top: None,
+            });
+            desk.saves();
+            set_test_trash(Default::default());
+            if matches!(route, Reopen) {
+                desk.page.new_group();
+                desk.read();
+                desk.open(ARENA);
+                assert_eq!(desk.group_names(), ["Third"]);
+            } else {
+                assert_eq!(desk.group_names(), ["Rivals", "Third"]);
+            }
+            let parked = matches!(route, ParkClean | ParkEdited);
+            if parked {
+                desk.page.leave();
+                desk.read();
+                desk.open(ARENA);
+                assert_eq!(desk.group_names(), ["Rivals", "Third"]);
+                desk.draft().notes.loaded("The west gate is locked.");
+                desk.page.leave();
+            }
+            assert_eq!(desk.undo("Undo delete group Second"), None);
+            if parked {
+                assert!(!desk.page.editor_open());
+                desk.read();
+                desk.open(ARENA);
+            }
+            if matches!(route, Reopen) {
+                assert_eq!(desk.group_names(), ["Second", "Third"]);
+                assert_eq!(desk.undo("Undo delete group Rivals"), None);
+            }
+        } else {
+            let mut drafts = Drafts::new(Some(desk.active.id));
+            desk.restart(&mut drafts);
+            desk.page.read_owned_groups();
+        }
+        assert_eq!(desk.group_names(), ["Rivals", "Second", "Third"]);
+        assert_eq!(
+            desk.page.group(id).unwrap().notes.as_str(),
+            if edited {
+                "Wait for the signal."
+            } else {
+                &original
+            }
+        );
+        let notes = match route {
+            ParkClean | ParkEdited => "The west gate is locked.",
+            _ => "Watch the west gate.",
+        };
+        assert_eq!(desk.draft().notes.as_str(), notes);
     }
 }
 
@@ -3004,6 +3100,9 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
         desk.page.set_count(&member, &Err("2d".into()));
         desk.group().notes.loaded("The reserve hides here.");
         desk.draft().notes.loaded("The party arrives.");
+        desk.page.start_owned_group(None);
+        let new = desk.draft().target().unwrap().id;
+        desk.page.delete_owned(new);
         desk.page.delete_owned(id);
         if parked {
             desk.page.new_group();
