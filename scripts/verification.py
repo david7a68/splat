@@ -94,11 +94,28 @@ def tree(root):
 
 
 def domain(package):
-    return "source" if package in {"splat", "splat-design", None} else "runtime"
+    # Canvas tests read their temporary notes, never Rust source or other
+    # workspace programs. Require full source coverage for unexamined packages.
+    return "runtime" if package == "splat-canvas" else "source"
 
 
 def runtime_inputs(root, package, snapshot=None):
     return (snapshot or tree(root))[domain(package)]
+
+
+def programs(binary):
+    """Include programs launched by Cargo integration tests via env!."""
+    children = {}
+    for line in binary.with_suffix(".d").read_text().splitlines():
+        if not line.startswith("# env-dep:CARGO_BIN_EXE_"):
+            continue
+        name, _, path = line.partition("=")
+        if not Path(path).is_absolute() or name in children:
+            raise ValueError("ambiguous child program")
+        children[name] = [path, contents(Path(path))]
+    if binary.name.startswith("commands-") and not children:
+        raise ValueError("missing command test dependency")
+    return fingerprint(children)
 
 
 def key(binary, command, env, compiler, inputs, *, explain=False):
@@ -186,6 +203,8 @@ def run_binary(session, argv):
     try:
         if len(argv) != 1 or not binary.resolve().is_relative_to(ROOT / "target"):
             raise ValueError("filtered command or foreign executable")
+        children = programs(binary)
+        inputs = fingerprint([inputs, children])
         stamp = binary.stat().st_ctime_ns
         digest = key(binary, settings["command"], env, settings["compiler"], inputs, explain=True)
     except ERRORS:
@@ -221,10 +240,10 @@ def run_binary(session, argv):
     elif not ok:
         reason = "nonzero exit or incomplete, filtered, ignored or failed tests"
     try:
-        if stamp != binary.stat().st_ctime_ns:
+        if stamp != binary.stat().st_ctime_ns or children != programs(binary):
             reason = "executable changed during run"
     except ERRORS:
-        reason = "executable disappeared during run"
+        reason = "executable or its dependencies disappeared during run"
 
     observed = sorted(re.findall(r"^test (\S+) \.\.\. ok$", output, re.M))
     report("OBSERVED", binary.name, "listed", len(tests), fingerprint(tests),

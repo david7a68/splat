@@ -107,9 +107,12 @@ For each native test executable, Cargo's runner prints SHA-256 fingerprints and 
 The key covers the executable bytes (including compiled dependencies and generated code),
 command, paths, Cargo and rustc versions, host and test environment. It includes the working
 files on the worker, including manifests, shell settings, fixtures, licences, docs and assets.
-Ordinary Rust files under `src` and `crates` contribute through the executable. The app and
-design checks also hash all those sources because the lint reads them at runtime. Build scripts
-and fixture files count in both cases. Git history, build outputs and local secrets stay out.
+The key includes all Rust sources by default. This covers the design lint and tests that
+start another workspace program. The runner also hashes each program identified by
+`CARGO_BIN_EXE_` in the compiler dependency file. Missing or ambiguous evidence gives
+no prediction. Only Canvas uses the executable for ordinary Rust module changes. Its tests
+read temporary notes and do not launch another workspace program. Build scripts and
+fixtures count in both cases. Git history, unrelated build outputs and local secrets stay out.
 Offload's transfer list checks for missing files. Only digests of environment values are reported.
 
 A prediction never skips a test. Compare `PREDICT PASS` with the fresh `--list` count and

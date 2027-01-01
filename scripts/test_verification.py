@@ -72,6 +72,7 @@ class Verification(unittest.TestCase):
         self.binary = self.root / "target/debug/deps/splat_canvas-abcd1234abcd1234"
         self.binary.parent.mkdir(parents=True)
         self.binary.write_bytes(b"binary")
+        self.binary.with_suffix(".d").write_text("test: test.rs\n")
         self.files = {
             "Cargo.toml": '[package]\nname = "splat-canvas"\nversion = "0.1.0"\n',
             "Cargo.lock": "version = 4\n",
@@ -108,6 +109,18 @@ class Verification(unittest.TestCase):
         (self.root / "Cargo.lock").unlink()
         with self.assertRaises((OSError, ValueError)):
             inputs()
+
+    def test_cli_inputs_follow_the_program_it_runs_and_its_dependencies(self):
+        for name in ("crates/cli/src/bin/verify-content.rs", "crates/content/src/lib.rs"):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("fn read() {}")
+            packages = ("splat-cli", "future-package", None)
+            before = {pkg: verify.runtime_inputs(self.root, pkg) for pkg in packages}
+            path.write_text("fn check() {}")
+            for package in packages:
+                with self.subTest(name=name, package=package):
+                    self.assertNotEqual(verify.runtime_inputs(self.root, package), before[package])
 
     def test_offload_uses_real_files_without_git_and_rejects_incomplete_transfers(self):
         listing = self.root.parent / "sent"
@@ -217,6 +230,27 @@ print(output, end="")
         retry = self.cli("pass")
         self.assertEqual(retry.returncode, 0, retry.stdout)
         self.assertNotIn("PREDICT PASS", retry.stdout)
+
+    def test_child_program_bytes_are_inputs_even_when_the_test_is_unchanged(self):
+        self.binary = self.binary.with_name("commands-abcdef")
+        self.prepare_cli()
+        child = self.root / "target/debug/verify-content"
+        info = self.binary.with_suffix(".d")
+        info.write_text(f"# env-dep:CARGO_BIN_EXE_verify-content={child}\n")
+        child.write_bytes(b"one")
+        for change, prediction in [(None, False), (None, True), (b"two", False)]:
+            if change:
+                child.write_bytes(change)
+            result = self.cli("pass")
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertEqual("PREDICT PASS" in result.stdout, prediction)
+        child.unlink()
+        for data in (info.read_text(), "", "# env-dep:CARGO_BIN_EXE_verify-content=placeholder"):
+            info.write_text(data)
+            result = self.cli("pass")
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertNotIn("PREDICT PASS", result.stdout)
+            self.assertIn("test a ... ok", result.stdout)
 
     def test_no_evidence_after_a_partial_run_or_a_change_during_cargo(self):
         self.prepare_cli()
