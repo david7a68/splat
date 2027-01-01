@@ -61,6 +61,7 @@ pub(crate) struct Gallery {
     pub remember: bool,
     pub sync: bool,
     toll_paid: bool,
+    visible_task: std::rc::Rc<std::cell::Cell<Option<usize>>>,
     filter: Filter,
     find: kit::FindHandle,
     ferry_added: bool,
@@ -884,7 +885,10 @@ fn controls<V: Host>(
     let answer = kit::on_act(cx, move |root| root.gallery_mut().record(hint));
     let still = kit::TileProse::new("g-section-editor".into(), words.clone(), Default::default())
         .still(section.clone(), true);
+    let visible = gallery.visible_task.clone();
+    visible.set(None);
     let task = kit::TileProse::new("g-task".into(), words, Default::default())
+        .on_task_visible(move |at| visible.set(Some(at)))
         .on_task_press(Some(hint), move |_, window, cx| answer(window, cx))
         .section(section, &Default::default(), |_, _, _| {});
     // The action follows the styled words and leaves the next line in place.

@@ -111,6 +111,10 @@ pub(super) fn view(room: &mut Room) -> View {
         {
             prose = prose.note(label, file);
         }
+        let shown = room.root.pages.screen.task_targets.clone();
+        let prose = prose.on_task_visible(move |at| {
+            shown.borrow_mut().push((session, revision, at));
+        });
         let prose = section::on_task(room, prose, read_only, move |root, act, cx| {
             section::tick_scene(root, session, revision, act, cx)
         });

@@ -98,13 +98,10 @@ impl Site {
                         let row = app.sessions.gv_run_rewards(&mut app.timeline, run.id());
                         matches!(row, Ok(Some(RewardRow::Ready(row, _))) if row.undo == Some(id))
                     });
-                let task = app.page == Screen
-                    && app
-                        .sessions
-                        .gv_explicit_play()
-                        .is_some_and(|note| owner == format!("scene-task:{note}"));
                 let listed = app.page == Encounters
                     && pages::encounters::plan_act(app).is_some_and(|act| act.id == id);
+                let task = app.page == Screen && owner.starts_with("scene-task:")
+                    && (super::results::shows_undo(cx, id) || pages::screen::shows_task(root, id));
                 (Sessions.name(), here || link || reward || task || listed)
             }
             On(World) => (

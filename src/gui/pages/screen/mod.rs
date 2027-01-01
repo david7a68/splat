@@ -152,6 +152,7 @@ pub struct State {
     pub(crate) hovered_dot: Option<usize>,
     /// Results of Lookup, Trackers and Encounters for this frame's footer.
     embedded: Vec<AnyElement>,
+    task_targets: std::rc::Rc<std::cell::RefCell<Vec<TaskPosition>>>,
     tracker_targets: std::rc::Rc<std::cell::RefCell<Vec<crate::trackers::Target>>>,
     result_scroll: ScrollHandle,
     play_height: std::rc::Rc<std::cell::Cell<Pixels>>,
@@ -746,6 +747,14 @@ pub(crate) fn lookup_host(root: &mut SplatRoot) -> crate::lookup::Host {
     }
 }
 
+type TaskPosition = (Uuid, splat_content_ui::note_editor::history::BodyRevision, usize);
+
+pub(crate) fn shows_task(root: &mut SplatRoot, id: crate::design::ResultOrder) -> bool {
+    root.app.sessions.task_position(id).is_some_and(|task| {
+        root.pages.screen.task_targets.borrow().contains(&task)
+    })
+}
+
 /// Count only controls drawn in Play, on the current grid and tab, inside the scroll view.
 fn tracker_target(root: &SplatRoot, target: crate::trackers::Target) -> impl IntoElement + use<> {
     let shown = root.pages.screen.tracker_targets.clone();
@@ -767,6 +776,7 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     root.pages.screen.tracker_targets.borrow_mut().clear();
+    root.pages.screen.task_targets.borrow_mut().clear();
     let first = start::first(root);
     if first == First::Reading {
         // The keyboard waits for what the page shows next, and goes to no other control.

@@ -143,6 +143,7 @@ pub struct Options {
     on_press_source: Option<OnPressSource>,
     on_missing_link: Option<super::field::RepairLink>,
     on_task_press: Option<OnTaskPress>,
+    on_task_visible: Option<Rc<dyn Fn(usize)>>,
     task_hint: Option<&'static str>,
     on_table: Option<OnTable>,
     heading_folds: Option<HeadingFolds>,
