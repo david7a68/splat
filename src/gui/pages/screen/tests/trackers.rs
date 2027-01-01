@@ -1409,6 +1409,33 @@ fn a_result_stays_clear_of_the_button_that_made_it() {
     );
     assert_eq!(rows.minimum, rows.narrow);
     assert_eq!(rows.desktop, rows.tall);
+
+    // A result made inside a low tile needs the same room as a grid change.
+    let mut shell = race("screen-results-click", SIZES[1]);
+    shell.press("ctrl-k");
+    let low = format!(
+        r#"{{ "version": 2, "grids": [ {{ "id": "table", "name": "Table", "tiles": [
+        {{ "id": "party", "col": 0, "row": 4, "cols": 5, "rows": 3, "tabs": [{{ "id": "view", "kind": "party" }}] }},
+        {{ "id": "quick", "col": 5, "row": 4, "cols": 4, "rows": 3, "tabs": [{{ "id": "view", "kind": "quick-actions", "actions": {RACE_ACTIONS} }}] }}
+        ] }} ] }}"#
+    );
+    write_screen(&mut shell, &low);
+    shell.click(SEAL);
+    shell.click(ENTER);
+    assert_eq!(clock(&mut shell), 10);
+    let latest = shell.expect_unclipped("Window results");
+    shell.click("id:older-results");
+    shell.settle();
+    let open = shell.expect_unclipped("Window results");
+    let party = tile_box(&mut shell, "party");
+    let quick = tile_box(&mut shell, "quick");
+    assert!(open.size.height > latest.size.height);
+    assert_eq!(open.bottom(), latest.bottom());
+    assert!(
+        open.bottom() <= party.top().min(quick.top()),
+        "{open:?} over low tiles {party:?}, {quick:?}"
+    );
+    shell.capture_step("screen-results-click__older");
 }
 
 fn usual_result(shell: &mut Shell) -> Bounds<Pixels> {

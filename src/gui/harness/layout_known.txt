@@ -40,5 +40,3 @@ note-results__01-added__1200x800 bar session-note-0bc8171d-4f3f-b096-2fa7-b327a1
 # The last line of the note is empty, and the DM can type there.
 roll-table-author__04-authored-table-in-lookup__1200x800 bar lookup-entry-9887256020660903412-body
 session-namesakes__layout__960x640 bar session-note-467f99ee-4857-8d35-e3ff-cb593f81d762-page-column
-
-# The DM opened the older results, and they stay until the DM closes them.

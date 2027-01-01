@@ -730,12 +730,14 @@ fn settle(
             point(usual.left(), usual.bottom() - list_height()),
             size(most, list_height()),
         );
+        // A list can unfold back over its own button after the pointer leaves
+        // it for Older. A press in one tile must not hide a different tile.
+        let over_press = came.pressed && full.contains(&came.at);
         if !moved
             && expands
-            && tiles.iter().any(|tile| tile.intersects(&full))
-            && !tiles
+            && tiles
                 .iter()
-                .any(|tile| came.pressed && tile.contains(&came.at))
+                .any(|tile| tile.intersects(&full) && !(over_press && tile.contains(&came.at)))
             && let Some(top) = tiles.iter().map(|tile| tile.top()).min()
             && top - S - list_height().max(measured.height) >= grid_top
         {

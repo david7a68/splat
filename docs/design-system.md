@@ -1292,7 +1292,8 @@ In World, use the space below a short note before covering the list of names.
 When Recordings or Events stand alone beside the draft, use the foot of the draft to leave the rows clear.
 When Tab reaches Process, bring the recipients and Preview into view together. On the DM screen,
 use empty space beside Trackers in Lookup. When there is room above all the tiles, allow for the
-expanded list there before the DM reaches for the older actions.
+expanded list there before the DM reaches for the older actions. If the list would cover only
+the tile the DM pressed, it can unfold back over that press. Keep the same bottom edge as it opens.
 Elsewhere, and for a result too large for that line, `place` in `kit::results` puts it above the footer and
 scroll bar. It starts where the last one stood at the foot of the page, and goes above each thing that it
 would cover, if the page has the room. Such a thing is the control

@@ -1886,5 +1886,10 @@ fn the_results_do_not_cover_the_grid() {
         shell.expect_words("The bell is cracked.");
         shell.expect_no_target("Window results", "a message came under it");
     }
-    assert!(heights[0] < heights[1] && heights[2] < heights[3] && heights[3] < heights[4]);
+    assert!(
+        heights[0] < heights[1]
+            && heights[2] < heights[3]
+            && heights[3] < heights[4]
+            && heights[4] <= heights[5]
+    );
 }
