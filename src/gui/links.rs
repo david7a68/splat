@@ -18,7 +18,7 @@ use kit::{Made, NewNote, NoteKey, NoteLink, PickerRow};
 use splat::content::links::{Inside, LinkText, RelativePath};
 use splat_content::recovery::key;
 use splat_content_ui::note_draft::headings::{self, LinkHeading, link_heading_words};
-use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
+use splat_content_ui::note_editor::history::{BodyRevision, InsertedLink, Snapshot};
 use splat_content_ui::npc_generator::{Generated, Tables};
 use splat_note_editor::LinkContext;
 use std::cell::{Cell, RefCell};
@@ -653,35 +653,53 @@ fn unmake_linked(
     campaign: &Campaign,
     made: &crate::world::MadeNote,
     host: Uuid,
-    [link, replaced]: &[String; 2],
+    link: &InsertedLink,
 ) -> Result<(), String> {
     let index = root.app.lookup.index().ok_or(LOADING)?;
     let texts = root.app.world_notes.clone();
-    let mut linked = None;
-    if let Some(at) = index.position(host) {
-        let entry = &index.items[at].entry;
-        if root.app.world_note_unsaved(host) {
-            let name = &entry.name;
-            return Err(format!("“{name}” has unsaved changes. Save them first."));
-        }
-        let words = texts.whole(campaign, &entry.path, host)?;
-        linked = match words.matches(link.as_str()).count() {
-            0 => None,
-            1 => Some(&entry.path),
-            _ => {
-                return Err(format!(
-                    "“{}” has this link more than once. Remove the other links first.",
-                    entry.name
-                ));
-            }
-        };
+    let changed = || UnmakeError::host_changed().reason();
+    let at = index.position(host).ok_or_else(changed)?;
+    let entry = &index.items[at].entry;
+    if root.app.world_note_unsaved(host) {
+        let name = &entry.name;
+        return Err(format!("“{name}” has unsaved changes. Save them first."));
+    }
+    let path = entry.path.clone();
+    let words = texts.whole(campaign, &path, host)?;
+    let body = texts
+        .saved_body(campaign.id, host, &path, &words)
+        .ok_or_else(changed)?;
+    if !link.follow(&body) {
+        return Err(kit::MadeKind::Note.words_changed(&made.name, true));
+    }
+    let header = words
+        .strip_suffix(body.words.as_ref())
+        .ok_or_else(changed)?;
+    let range = link
+        .range()
+        .map(|range| header.len() + range.start..header.len() + range.end);
+    // A second copy still needs the file. Its words never identify the insertion.
+    if words.matches(link.link.as_str()).count() > usize::from(range.is_some()) {
+        return Err(format!(
+            "“{}” still uses this link. Remove the other links first.",
+            entry.name
+        ));
     }
     unmake(root, campaign, made).map_err(UnmakeError::reason)?;
-    if let Some(path) = linked {
-        let back = |now: &str| Ok(now.replacen(link, replaced, 1));
-        let written = texts.write(campaign, path, host, back);
+    if let Some(range) = range {
+        let back = |now: &str| {
+            if now != words {
+                return Err(changed());
+            }
+            let mut after = now.to_owned();
+            after.replace_range(range, &link.replaced);
+            Ok(after)
+        };
+        let written = texts.write(campaign, &path, host, back);
         written.map_err(|why| format!("“{}” was removed. Its link stays: {why}", made.name))?;
-        note_written(root, campaign.id, path);
+        note_written(root, campaign.id, &path);
+    } else {
+        texts.end_link_redo(campaign.id, host, link);
     }
     Ok(())
 }
@@ -1406,9 +1424,8 @@ impl CampaignLinks {
         let taken = Rc::new(std::cell::Cell::new(false));
         let (root, campaign, made) = (self.root.clone(), campaign.clone(), made.clone());
         let gone = taken.clone();
-        let keep = move |link: &str, replaced: &str, cx: &mut App| {
+        let keep = move |link: Rc<InsertedLink>, cx: &mut App| {
             let (campaign, made, gone) = (campaign.clone(), made.clone(), gone.clone());
-            let link = [link, replaced].map(str::to_owned);
             let _ = root.update(cx, |root, _| {
                 root.pages.world.made.done(
                     made.id,

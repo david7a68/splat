@@ -4594,6 +4594,43 @@ fn finish_a_sentence_after_creating_a_character_and_checking_a_reference() {
     assert_eq!(read("Places/Quay.md"), back);
     shell.show_note(quay);
     shell.expect_no_target("Undo add “Hidden Door”", "the step is taken");
+
+    // World also has the step after leaving this editor. The sole link
+    // left in the saved note need not be the one that made the file.
+    let campaign = shell.campaign().id;
+    let editor = shell.update(|root, window, cx| {
+        let editor = root.pages.world.jump.editor(campaign, quay);
+        editor.focus(window, cx);
+        editor
+    });
+    shell.press("ctrl-end enter enter");
+    shell.type_text("At [[Stone Walk");
+    shell.press("enter");
+    shell.expect_index();
+    let walk = note_id(&mut shell, "Stone Walk");
+    let path = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        folder.join(&index.items[index.position(walk).unwrap()].entry.path)
+    });
+    let made = read_note(&path);
+    shell.update(|_, window, cx| editor.toggle_source(window, cx));
+    shell.press("ctrl-end");
+    shell.insert_text(" first. [[Stone Walk]] stands.");
+    let first = "At [[Stone Walk]] first. ";
+    shell.update(|_, window, cx| {
+        let at = editor.read(cx).words.find(first).unwrap();
+        editor.select(at..at + first.len(), window, cx);
+    });
+    shell.press("ctrl-x ctrl-s");
+    let kept = read("Places/Quay.md");
+    assert_eq!(kept.matches("[[Stone Walk]]").count(), 1);
+    assert!(kept.contains("[[Stone Walk]] stands."));
+    shell.show_note(walk);
+    shell.click_starting("Stone Walk");
+    shell.press("ctrl-z");
+    assert!(shell.read(|root| root.pages.world.made.refused().is_some()));
+    assert_eq!(read("Places/Quay.md"), kept);
+    expect_disk(&path, &made, "the independent link still needs this note");
 }
 
 #[test]

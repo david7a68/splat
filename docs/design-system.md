@@ -5440,8 +5440,10 @@ Ctrl+press opens a link beside, in a drawn block and in the open one. A link to 
 Each note or image that a pick made offers `Undo add “<name>”`. It removes the file
 and puts the words back only while the original link or embed and the file are as Splat wrote them.
 Cutting through the insertion or replacing it ends this Undo, even if the same words stand there again.
-Keep both the file and the DM’s words and say what changed. Only Redo of the insertion restores its link.
-When Ctrl+Z took the link out, the line says `“<name>” is still in the World.` and its Undo
+Keep both the file and the DM’s words and say what changed. When the DM leaves a World note, Ctrl+Z
+uses the same insertion in its saved draft. If that history is gone, keep both and say why.
+When Ctrl+Z took the link out, only Redo of that step links it again. The line says
+`“<name>” is still in the World.` and its Undo
 removes the file. This ends Redo if it could restore that insertion. A separate Redo after new typing stays.
 Undo and Redo of the typing cannot bring back a link to a file that this Undo removed.
 

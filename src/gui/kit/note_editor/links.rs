@@ -847,10 +847,7 @@ impl Ed<'_, '_> {
                     links.npc_action(NpcAction::Saved(card.id));
                 }
                 self.remember_link(written.range.end, false);
-                if let Some(step) = &file.step {
-                    (step.keep)(&written.link, &written.replaced, self.cx);
-                }
-                self.picker.add(file, open.heading, written);
+                self.s.picker.add(file, open.heading, written, self.cx);
                 self.links_close();
             }
             Err(error) => {
@@ -1143,7 +1140,7 @@ impl Ed<'_, '_> {
                 };
                 if let Some((made, folder)) = made {
                     let file = links.added_image(campaign, made, folder, self.cx);
-                    self.picker.add(file, None, embed);
+                    self.s.picker.add(file, None, embed, self.cx);
                 }
             }
         }

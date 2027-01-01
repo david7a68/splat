@@ -17,7 +17,7 @@ pub(super) struct Added {
     file: MadeFile,
     section: Option<String>,
     /// The link that Undo takes out. `None`: Undo ended.
-    written: Option<InsertedLink>,
+    written: Option<Rc<InsertedLink>>,
     said: Option<String>,
 }
 
@@ -48,18 +48,28 @@ impl Links {
         }
     }
 
-    pub(super) fn add(&mut self, file: MadeFile, section: Option<String>, written: Written) {
+    pub(super) fn add(
+        &mut self,
+        file: MadeFile,
+        section: Option<String>,
+        written: Written,
+        cx: &mut App,
+    ) {
+        let link = Rc::new(InsertedLink::new(
+            written.base,
+            written.range.start,
+            written.link,
+            written.replaced,
+        ));
+        if let Some(step) = &file.step {
+            (step.keep)(link.clone(), cx);
+        }
         self.added.retain(|added| added.written.is_some());
         self.added.push(Added {
             id: ResultOrder::issue(),
             file,
             section,
-            written: Some(InsertedLink::new(
-                written.base,
-                written.range.start,
-                written.link,
-                written.replaced,
-            )),
+            written: Some(link),
             said: None,
         });
     }
@@ -203,7 +213,7 @@ pub(super) fn made_lines(
     let mut shown = std::collections::HashSet::new();
     let mut addition = |added: &Added| {
         let (id, state, kind) = (added.id, state.clone(), &added.file.kind);
-        let here = added.written.as_ref().and_then(InsertedLink::range);
+        let here = added.written.as_deref().and_then(InsertedLink::range);
         let mut message = match &added.said {
             Some(why) => Message::new(Tone::Warning, why.clone()),
             None if here.is_none() => Message::new(Tone::Info, kind.kept(&added.file.name)),
@@ -232,7 +242,7 @@ pub(super) fn made_lines(
                 edit(&editor, window, cx, |ed| {
                     let mut added = ed.picker.added.iter();
                     let added = added.find(|added| added.id == id);
-                    let written = added.and_then(|added| added.written.as_ref());
+                    let written = added.and_then(|added| added.written.as_deref());
                     if let Some(range) = written.and_then(InsertedLink::range)
                         && let Some(target) = ed.source_link(range.end.saturating_sub(1), ed.cx)
                     {

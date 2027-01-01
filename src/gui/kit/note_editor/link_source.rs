@@ -1,6 +1,7 @@
 //! What the link picker reads and asks for: the campaign's notes, their links, and new notes.
 use crate::world::{UnmakeError, WorldDefinition, WorldType};
 use gpui::{App, SharedString};
+use splat_content_ui::note_editor::history::InsertedLink;
 use splat_content_ui::npc_generator::{Generated, OpenCard};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -63,7 +64,7 @@ pub struct MadeFile {
 /// The step that Ctrl+Z takes after the DM left the note with the link.
 #[derive(Clone)]
 pub struct MadeStep {
-    /// Gives the app the link and the words that it replaced.
+    /// The app and the note's result follow one insertion.
     pub keep: KeepMade,
     /// The step took the file away, so the note has no result to show.
     pub taken: Rc<std::cell::Cell<bool>>,
@@ -122,7 +123,7 @@ pub struct Attached {
     pub made: Option<(crate::world::attach::MadeImage, String)>,
 }
 
-pub type KeepMade = Rc<dyn Fn(&str, &str, &mut App)>;
+pub type KeepMade = Rc<dyn Fn(Rc<InsertedLink>, &mut App)>;
 pub type Unmake = Rc<dyn Fn(&mut App) -> Result<(), UnmakeError>>;
 
 #[derive(Clone)]

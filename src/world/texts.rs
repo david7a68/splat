@@ -5,7 +5,7 @@ use crate::file_act::WriteUndo;
 use crate::library::ReadOnly;
 use crate::lookup::{Changed, ContentIndex, Item, NoteFile as IndexedFile};
 use crate::note_draft::{DraftState, FileDraft, NoteFile, ReloadUndo};
-use crate::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
+use crate::note_editor::history::{Applied, BodyRevision, Edit, InsertedLink, Snapshot};
 use crate::persistence::Campaign;
 use splat::content::{campaign_note_written, check_campaign_note};
 use std::cell::RefCell;
@@ -384,6 +384,13 @@ impl Store {
         self.position(campaign, id).map(|at| &mut self.texts[at])
     }
 
+    fn with_history(&mut self, campaign: Uuid, id: Uuid) -> Option<&mut Text> {
+        self.texts
+            .iter_mut()
+            .chain(&mut self.recent)
+            .find(|text| text.campaign == campaign && text.id == id)
+    }
+
     fn unsaved(&self, campaign: Uuid) -> impl Iterator<Item = &Text> {
         let texts = self.texts.iter();
         texts.filter(move |text| text.campaign == campaign && text.draft.unsaved())
@@ -637,6 +644,29 @@ impl Texts {
 
     pub fn snapshot(&self, campaign: Uuid, id: Uuid) -> Option<Snapshot> {
         self.with(campaign, id, |text| text.draft.body.snapshot())
+    }
+
+    /// World can undo a creation after leaving the editor. Only the draft
+    /// that saved this file can say where it put the link.
+    pub fn saved_body(
+        &self,
+        campaign: Uuid,
+        id: Uuid,
+        relative: &str,
+        file: &str,
+    ) -> Option<Snapshot> {
+        let mut store = self.store.borrow_mut();
+        let text = store.with_history(campaign, id)?;
+        let draft = &text.draft;
+        (text.relative == relative && !draft.unsaved() && draft.file_text() == Some(file))
+            .then(|| draft.body.snapshot())
+    }
+
+    pub fn end_link_redo(&self, campaign: Uuid, id: Uuid, link: &InsertedLink) {
+        let mut store = self.store.borrow_mut();
+        if let Some(text) = store.with_history(campaign, id) {
+            text.draft.body.edit(link.base(), link.end_redo());
+        }
     }
 
     pub fn word_count(&self, campaign: Uuid, id: Uuid) -> Option<usize> {
