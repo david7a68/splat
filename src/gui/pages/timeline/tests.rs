@@ -369,6 +369,47 @@ fn undo_names_a_hidden_event_before_taking_its_saved_words() {
 }
 
 #[test]
+fn redo_names_a_hidden_event_before_deleting_it_again() {
+    let mut shell = Shell::new("timeline-hidden-delete", Seed::Campaign);
+    shell.click_through(&["Timeline", "Start Day 1"]);
+    let day = selected(&mut shell).unwrap();
+    shell.type_in(NOTES, "Meet at the ferry.");
+    shell.click("Add Travel");
+    let travel = selected(&mut shell).unwrap();
+    shell.type_text("Quarry");
+    shell.type_in(NOTES, "Three lost dwarves");
+    shell.press("ctrl-s");
+    let path = file(&mut shell);
+    let saved = fs::read(&path).unwrap();
+    assert_eq!(on_disk(&path, &travel).notes, "Three lost dwarves");
+    shell.click(&row(&travel));
+    shell.press("delete ctrl-s");
+    let removed = fs::read(&path).unwrap();
+    assert_ne!(removed, saved);
+    assert_eq!(on_disk(&path, &day).notes, "Meet at the ferry.");
+    shell.press("ctrl-z ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    assert_eq!(selected(&mut shell).as_ref(), Some(&travel));
+    shell.press("ctrl-shift-z ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), removed, "one press while open");
+    shell.press("ctrl-z ctrl-s");
+    shell.click(&row(&day));
+    for keys in ["ctrl-shift-z", "f6 ctrl-shift-z"] {
+        shell.press(keys);
+        assert_eq!(selected(&mut shell).as_ref(), Some(&day));
+        assert_eq!(event(&mut shell, &travel).notes, "Three lost dwarves");
+        assert_eq!(fs::read(&path).unwrap(), saved);
+        shell.expect_contains("Timeline · Deleted “Quarry”");
+        shell.expect_contains("Press again to redo.");
+    }
+    shell.press("ctrl-shift-z ctrl-s");
+    assert_eq!(ids(&mut shell), [day]);
+    assert_eq!(fs::read(&path).unwrap(), removed);
+    shell.press("ctrl-z ctrl-s");
+    assert_eq!(fs::read(&path).unwrap(), saved);
+}
+
+#[test]
 fn a_refused_redo_waits_for_the_other_events_and_keeps_its_turn() {
     let mut shell = Shell::new("timeline-redo-order", Seed::Campaign);
     shell.click_through(&["Timeline", "Start Day 1"]);

@@ -5699,13 +5699,14 @@ move at the right end of the active row. Text that the DM indented below an even
 `Timeline.md` moves with it. A delete takes this text too, and its result says so:
 `The text below it in Timeline.md went with it.` Undo brings both back. A delete keeps a link in the notes and
 lists the notes that link the event. Each act on an event has one result with an Undo. It acts only while the
-event, or for a move the order, is as the act left it. Two acts go with later words:
+event, or for a move the order, is as the act left it. Apply these rules to the event’s words.
 
 - The words typed in a new event belong to its add, until another act with an Undo starts. One Ctrl+Z takes the event with
   its words, and Redo brings both back. Each add remembers its own words. If another event is open or
   the plan row is closed, the key names the action first. When Timeline has no open event, Redo can
   reopen the event in one press. If Redo fails after the DM typed in the event, keep the removed event for **Copy text** and
   retry with its original ID, place and session checks.
+- Redo of a deletion names the event before taking its words again unless its form or plan row is open.
 - A rename with F2 or **Rename…** is one act. Its Undo needs only the title to be as the rename left it, and keeps
   the other words.
 
