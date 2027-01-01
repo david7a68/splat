@@ -1052,6 +1052,15 @@ fn a_local_campaign_opens_its_steps_and_keeps_the_import_separate() {
     shell.click("Add Salt Road from D&D Beyond");
     shell.replace_in("Campaign name", "Later import");
     shell.replace_in("Folder", "Sea cliffs");
+    shell.click("Discard");
+    assert!(shell.read_app(|app| !app.campaigns.import_open()));
+    shell.click("Undo clear import");
+    shell.settle();
+    assert!(shell.read_app(|app| {
+        app.campaigns.import_id() == Some("9002")
+            && app.campaigns.form_words() == ("Later import", "Sea cliffs")
+            && app.campaigns.all().is_empty()
+    }));
     shell.update_app(|app| app.dndbeyond.reply_for_test(&[("91", "Salt Road")]));
     shell.expect_target("Create campaign", "local Add survives a missing remote");
     shell.type_in("Campaign name", "Local work");

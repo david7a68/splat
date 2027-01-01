@@ -578,8 +578,7 @@ pub(crate) fn campaign_form(
         .on_click(kit::on_edit(cx, click));
     // The form of the first campaign has no other state to go back to.
     let first = c.all().is_empty() && !c.import_open();
-    let typed = !c.import_open() && c.form_words() != ("", "");
-    let exit = if typed { "Discard" } else { "Cancel" };
+    let exit = if c.form_edited() { "Discard" } else { "Cancel" };
     let exit = (!first).then(|| {
         Button::quiet("campaign-add-cancel", exit).on_click(kit::clicked(cx, |root| {
             root.app.campaigns.cancel_form();

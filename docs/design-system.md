@@ -6914,6 +6914,8 @@ apply](#how-settings-apply) for saving.
   the picker leaves the DM on the same tab.
 - **Add from D&D Beyond** lists the account's campaigns once connected. A linked one opens its campaign; another
   offers `Add…`, and `Link to <campaign>` while the open campaign has no link.
+  Refresh keeps the local edits and updates the destination in `Open and link`. After a local edit,
+  `Discard` replaces `Cancel`. `Undo clear import` restores that campaign’s name and folder without submitting.
 - An added copy, a removal and a discarded form each have their own Undo. `Remove from Splat` changes only the
   registration and keeps the folder. Undo is refused when the settings file or the folder no longer allows it,
   and it follows the campaign lock.

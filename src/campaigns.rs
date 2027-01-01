@@ -23,11 +23,26 @@ struct Fields {
     named_by_folder: bool,
 }
 
+impl Fields {
+    fn edited(&self) -> bool {
+        self.name != self.given || !self.suggested && !self.path.is_empty()
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Eq, Hash)]
 enum FormOwner {
     #[default]
     Local,
     Import(String),
+}
+
+impl FormOwner {
+    fn key(&self) -> String {
+        match self {
+            Self::Local => "local".into(),
+            Self::Import(id) => format!("import-{id}"),
+        }
+    }
 }
 
 type FolderRead = (SeenCampaigns, Result<Option<Campaign>, String>);
@@ -315,7 +330,7 @@ impl Campaigns {
     fn show_form(&mut self, owner: FormOwner) {
         let fields = std::mem::take(&mut self.fields);
         let old = std::mem::replace(&mut self.owner, owner);
-        if !(fields.name.is_empty() && fields.path.is_empty()) {
+        if fields.edited() {
             self.held.insert(old, fields);
         }
         self.fields = self.held.remove(&self.owner).unwrap_or_default();
@@ -383,23 +398,40 @@ impl Campaigns {
         self.show_form(FormOwner::Local);
     }
 
+    pub fn form_edited(&self) -> bool {
+        self.fields.edited()
+    }
+
     pub fn cancel_form(&mut self) {
-        if self.owner == FormOwner::Local && !self.form_untouched() {
+        if self.form_edited() {
+            let owner = self.owner.clone();
             let mut fields = std::mem::take(&mut self.fields);
-            self.forms.done(
-                "local",
-                "Cleared the campaign name and folder.",
-                "Undo clear",
-                move |page| {
-                    if page.owner != FormOwner::Local || !page.form_untouched() {
-                        return Err("Open an empty new campaign form first.".into());
+            let (words, label) = match &owner {
+                FormOwner::Local => ("Cleared the campaign name and folder.".to_owned(), "Undo clear"),
+                FormOwner::Import(_) => (format!("Cleared the import of “{}”.", fields.given), "Undo clear import"),
+            };
+            self.forms.done(owner.key(), words, label, move |page| {
+                match &owner {
+                    FormOwner::Local => {
+                        if page.owner != owner || !page.form_untouched() {
+                            return Err("Open an empty new campaign form first.".into());
+                        }
+                        page.form_open = true;
                     }
-                    page.form_open = true;
-                    page.fields = std::mem::take(&mut fields);
-                    page.focus_name = true;
-                    Ok(())
-                },
-            );
+                    FormOwner::Import(id) => {
+                        if page.linked_campaign(id).is_some() {
+                            return Err("This campaign is already linked.".into());
+                        }
+                        if page.held.contains_key(&owner) || page.owner == owner && page.form_edited() {
+                            return Err("This import has other edits.".into());
+                        }
+                    }
+                }
+                page.show_form(owner.clone());
+                page.fields = std::mem::take(&mut fields);
+                page.focus_name = true;
+                Ok(())
+            });
         }
         self.close_form();
     }
@@ -421,15 +453,13 @@ impl Campaigns {
         (&self.fields.name, &self.fields.path)
     }
 
-    fn form_edited(&mut self) {
+    fn edit_form(&mut self) {
         self.asked = None;
-        if self.owner == FormOwner::Local {
-            self.forms.changed("local");
-        }
+        self.forms.changed(self.owner.key());
     }
 
     pub fn set_form_name(&mut self, words: &str) {
-        self.form_edited();
+        self.edit_form();
         if !self.copy_offer() {
             self.form_error = None;
         }
@@ -445,7 +475,7 @@ impl Campaigns {
         if self.fields.path == words {
             return;
         }
-        self.form_edited();
+        self.edit_form();
         self.form_error = None;
         self.fields.path = words.to_owned();
         self.fields.suggested = false;
@@ -2316,7 +2346,45 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), changed);
         std::fs::write(&file, format!("{linked}\nWind from the east.\n")).unwrap();
         assert_eq!(undo(&mut campaigns), None);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{compact}\nWind from the east.\n"));
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            format!("{compact}\nWind from the east.\n")
+        );
+    }
+
+    #[test]
+    fn undo_clear_import_keeps_the_other_import() {
+        let mut campaigns = Campaigns::default();
+        campaigns.begin_import("12", "Given");
+        campaigns.cancel_form();
+        assert!(
+            campaigns.forms.of("import-12").is_none(),
+            "no edits to discard"
+        );
+        campaigns.begin_import("12", "Given");
+        campaigns.set_form_name("Local title");
+        campaigns.set_form_path("Planned folder");
+        campaigns.cancel_form();
+        let discarded = campaigns
+            .forms
+            .of("import-12")
+            .expect("Undo for the edited import")
+            .id;
+        campaigns.begin_import("34", "Other");
+        campaigns.set_form_name("Other draft");
+        assert_eq!(
+            design::acts::undo(&mut campaigns, |c| &mut c.forms, discarded),
+            None
+        );
+        assert_eq!(campaigns.import_id(), Some("12"));
+        assert_eq!(campaigns.form_words(), ("Local title", "Planned folder"));
+        assert!(
+            !campaigns.poll_folder(),
+            "restoring the draft cannot submit it"
+        );
+        campaigns.begin_import("34", "Other");
+        assert_eq!(campaigns.form_words().0, "Other draft");
+        campaigns.leave_form();
     }
 
     #[test]
