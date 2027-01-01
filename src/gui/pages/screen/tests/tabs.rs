@@ -123,7 +123,11 @@ fn tabs_are_added_moved_and_removed_and_undo_selects_once() {
         shell.expect_grid("Notes", "Play keeps the other grid");
         shell.expect_tile_focus("party", "the other Party keeps the keyboard");
     }
-    shell.click("Undo remove tile “Party”");
+    let button = "Undo remove tile “Party”";
+    if !shell.has_target(button) {
+        shell.click("Recent actions");
+    }
+    shell.click(button);
     file.expect_bytes(one.as_bytes(), "the named button needs no confirmation");
     shell.press("ctrl-1");
     // An empty tile in a hand-written file can still be removed on its own.
