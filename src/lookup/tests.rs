@@ -3830,6 +3830,30 @@ fn back_and_forward_return_to_what_was_on_screen() {
     lookup.refresh_matches();
     assert!(count > RESULTS_LISTED);
     assert_eq!(lookup.result_count(), count);
+
+    // A later card must not take the place of a discarded card in Back or Forward.
+    lookup.set_query("");
+    lookup.open_position(qorvax);
+    lookup.keep_generated(card(&campaign, "Nell"));
+    lookup.search_for("bay");
+    assert!(lookup.accept_search());
+    lookup.show_generated();
+    assert_eq!(place(&lookup), "NPC Nell");
+    lookup.discard_generated();
+    lookup.set_query("");
+    lookup.keep_generated(card(&campaign, "Orla"));
+    lookup.go(Step::Back);
+    assert_eq!(place(&lookup), "Bay");
+    // The visits to Bay with and without the search can both stand in the trail.
+    if lookup.query().is_empty() {
+        lookup.go(Step::Back);
+        assert_eq!((place(&lookup).as_str(), lookup.query()), ("Bay", "bay"));
+    }
+    lookup.go(Step::Back);
+    assert_eq!(place(&lookup), "Qorvax", "Nell is gone");
+    assert_eq!(lookup.generated().unwrap().name, "Orla");
+    lookup.go(Step::Forward);
+    assert_eq!(place(&lookup), "Bay");
 }
 
 #[test]

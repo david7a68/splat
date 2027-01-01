@@ -1226,7 +1226,7 @@ fn card(
         "lookup-discard-npc",
         "lookup-undo-reroll",
     ];
-    let undo = lookup.npc.as_ref().is_some_and(|card| card.can_undo());
+    let undo = lookup.can_undo_reroll();
     let actions = kit::npc_card::actions(
         ids.map(Into::into),
         &destination,

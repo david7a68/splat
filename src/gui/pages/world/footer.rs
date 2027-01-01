@@ -40,7 +40,7 @@ pub(crate) fn protect(root: &mut SplatRoot) {
     app.world_notes.set_drafts(drafts);
     app.world_page.files.npc_waits = [
         app.world_page.held_npc().is_some(),
-        app.lookup.npc.is_some() || app.lookup.acts.newest_first().any(|act| !act.dismissed),
+        app.lookup.generated().is_some() || app.lookup.acts.newest_first().any(|act| !act.dismissed),
     ];
 }
 

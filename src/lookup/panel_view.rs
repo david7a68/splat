@@ -358,7 +358,7 @@ pub struct Lookup {
     view: View,
     pub focus_search: SearchFocus,
     pub reader: Reader,
-    pub npc: Option<OpenCard<GeneratedCard>>,
+    npc: Option<OpenCard<GeneratedCard>>,
     pub acts: design::Acts<Lookup>,
     index: Option<Arc<ContentIndex>>,
     pub error: Option<String>,
@@ -2054,7 +2054,7 @@ impl Lookup {
         saved: Option<SavedCard>,
         files: &mut world::files::Files,
     ) {
-        let Some(campaign) = &self.campaign else {
+        let Some(campaign) = self.campaign.clone() else {
             return;
         };
         let npc = matches!(saved, Some(SavedCard::Lookup(_)));
@@ -2062,10 +2062,10 @@ impl Lookup {
             Ok(made) => {
                 let change = Changed::note(campaign.id, &made.relative);
                 if npc {
-                    self.npc = None;
+                    self.take_generated();
                 }
-                let focus = world::TextFocus::after_create(campaign, &made, self.index_read());
-                files.record(campaign, made, saved);
+                let focus = world::TextFocus::after_create(&campaign, &made, self.index_read());
+                files.record(&campaign, made, saved);
                 self.replace_query("");
                 self.here.seen.results_open = false;
                 self.files_written(change);
@@ -2112,6 +2112,19 @@ impl Lookup {
 
     pub fn generated_card(&self) -> Option<&GeneratedCard> {
         self.npc.as_ref().map(OpenCard::current)
+    }
+
+    pub fn can_undo_reroll(&self) -> bool {
+        self.npc.as_ref().is_some_and(OpenCard::can_undo)
+    }
+
+    /// A generated visit belongs to the one card held here. Saving, discarding or
+    /// handing it to World ends those visits on both sides of the current entry.
+    pub fn take_generated(&mut self) -> Option<OpenCard<GeneratedCard>> {
+        let card = self.npc.take()?;
+        self.here.npc_shown = false;
+        self.here.trail.retain_mut(|visit| visit.shown != Shown::Card);
+        Some(card)
     }
 
     pub fn generated_on_screen(&self) -> bool {
@@ -2204,7 +2217,7 @@ impl Lookup {
 
     pub fn discard_generated(&mut self) {
         self.here.create_error = None;
-        let Some(card) = self.npc.take().map(OpenCard::into_current) else {
+        let Some(card) = self.take_generated().map(OpenCard::into_current) else {
             return;
         };
         let name = card.npc.name.clone();

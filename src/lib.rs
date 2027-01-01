@@ -1462,7 +1462,7 @@ impl Splat {
             if let Some(name) = self.lookup.generated().map(|npc| npc.name.as_str()) {
                 self.world_page.refuse_lookup_npc(name);
             }
-        } else if let Some(card) = self.lookup.npc.take() {
+        } else if let Some(card) = self.lookup.take_generated() {
             self.world_page.show_generated(card);
         }
         self.lookup.close();
