@@ -795,8 +795,8 @@ impl Run {
                 (Act::Damage, Some(from)) => Command::Hit(row, share.of(amount), from),
                 _ => act.command(self, row, share.of(amount)),
             }));
-            if act == Act::Damage && !self.is_cast(number.id) {
-                cast_now.push(number.id);
+            if act == Act::Damage && !self.is_cast(number.origin) {
+                cast_now.push(number.origin);
                 spells.extend(&number.spell);
             }
         }
@@ -844,7 +844,7 @@ impl Run {
             Wait::Ready | Wait::Target => None,
         });
         let keep = |mut number: Number| {
-            number.spell.take_if(|_| self.is_cast(number.id));
+            number.spell.take_if(|_| self.is_cast(number.origin));
             number
         };
         waits.into_iter().cloned().map(keep).collect()

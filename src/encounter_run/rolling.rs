@@ -4305,6 +4305,50 @@ mod tests {
         assert_eq!(run.strike().map(|strike| strike.row), Some(1));
     }
 
+    fn moonbeam() -> Run {
+        let mut run = started();
+        let druid = "definitions/creatures/druid.md";
+        let source = splat::content::definitions::source_file(druid).unwrap();
+        let row = run.fixture_row(ACTOR);
+        row.definition = Arc::new(Entry::parse(druid, source).unwrap());
+        row.conditions = super::super::effect::from_stat_block(&row.definition.body);
+        run.content = Some(Arc::new(crate::lookup::ContentIndex::load(&[], None).unwrap()));
+        let at = run.chips(ACTOR).iter().position(|chip| chip.label == "Moonbeam DC 13").unwrap();
+        run.arm_by_number(at + 1);
+        run.fixture_row(1).side = "party".into();
+        run.target(1, None);
+        assert!(run.save_open(1));
+        run
+    }
+
+    #[test]
+    fn correcting_one_share_does_not_cast_a_broken_spell_again() {
+        let mut run = moonbeam();
+        run.row_choice(2, RowChoice::Save(false));
+        assert_eq!(run.row(ACTOR).conc_spell(), Some("Moonbeam"));
+        run.edit_amount("5-".into());
+        run.armed_action(ArmedAction::Stop);
+        run.play(Command::Concentration(ACTOR, false));
+        run.choose(1, "Correct “5-”");
+        assert_eq!(run.incomplete(2).as_deref(), Some("“5-”"));
+        run.edit_amount("8".into());
+        run.enter();
+        run.choose(1, "Full: apply 8 damage");
+        assert_eq!(run.row(1).hp(), Some(12));
+        assert_eq!(run.row(ACTOR).conc_spell(), None, "the cast already happened");
+        run.undo();
+        assert_eq!(run.unruled(1).as_deref(), Some("8 damage"));
+        run.concentrate_on(ACTOR, "Hold Person");
+        let key = run.row(1).key.clone();
+        let saved = serde_json::to_string(&run.numbers_to_keep(Some(&key))).unwrap();
+        let mut reopened = started();
+        reopened.concentrate_on(ACTOR, "Hold Person");
+        reopened.recover_numbers(Some(&key), serde_json::from_str(&saved).unwrap());
+        reopened.choose(1, "Full: apply 8 damage");
+        assert_eq!(reopened.row(1).hp(), Some(12));
+        assert_eq!(reopened.row(ACTOR).conc_spell(), Some("Hold Person"));
+    }
+
     #[test]
     fn a_spell_marks_its_caster_when_it_is_cast_and_undo_gives_the_old_one_back() {
         let mut run = started();
