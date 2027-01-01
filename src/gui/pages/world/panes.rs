@@ -105,9 +105,23 @@ fn creation(
         return div().into_any_element();
     };
     let leave = kit::on_act(cx, |root| root.app.world_page.leave_pane());
+    let warning = root.app.lookup.error.as_ref().map(|why| {
+        let retry = kit::Button::secondary("world-creation-retry", "Try again")
+            .on_click(kit::clicked(cx, |root| root.app.lookup.read_again()));
+        kit::Message::new(
+            kit::Tone::Warning,
+            "Splat could not read the latest files. Later edits may stay in a draft.",
+        )
+        .detail(kit::secondary_text(why.clone()))
+        .action(retry)
+    });
     let column =
         kit::pane_step::page_form(Default::default(), leave).max_w(theme::FORM_WIDTH + px(160.0));
-    pane("world-creation", footer, column.child(body))
+    pane(
+        "world-creation",
+        footer,
+        column.gap(theme::S).children(warning).child(body),
+    )
 }
 
 fn suggested_place(

@@ -3690,7 +3690,9 @@ the list. Follow the top row through a return or an edit. Keep the list at the s
 ### New notes and NPCs
 
 The creation form asks for a name, a place and, for a plain note, an optional type. Each label is above its field.
-It shows the folder, then the file, and the campaign's own template before the DM creates the note. A missing name
+It shows the folder, then the file, and the campaign's own template before the DM creates the note.
+If the last read failed, show why above the form or generated NPC and say that later edits may stay
+in a draft. **Try again** reads the files and keeps the form. A missing name
 is a fault only after the DM typed or tried to create the note. Say a fault of the name once, above the buttons.
 Suggest the place that the list keeps to first, then the place of the note that is open. A storyline and an organization
 start with no place. A new place for the value Place stands in the place that holds the old one. The result says

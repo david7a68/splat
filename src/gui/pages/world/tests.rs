@@ -998,6 +998,44 @@ fn world_opens_its_new_note_after_a_failed_read() {
 }
 
 #[test]
+fn retrying_the_read_keeps_the_world_creation_form() {
+    let layout = harness::layouts("world-create-warning", Seed::World, |shell| {
+        shell.show_page(Page::World);
+        shell.expect_index();
+        let campaign = shell.campaign();
+        let manifest = campaign.path.join("Campaign.md");
+        let own = read_note(&manifest);
+        let other = own.replace(&campaign.id.to_string(), &Uuid::from_u128(42).to_string());
+        std::fs::write(&manifest, other).unwrap();
+        shell.update_app(|app| app.lookup.check_files());
+        shell.settle();
+        shell.press("ctrl-n");
+        shell.expect_contains("Later edits may stay in a draft.");
+        shell.expect_contains("different ID");
+        shell.type_text("Wind beacon");
+        let retry = shell.expect_unclipped("Try again");
+        let name = shell.expect_unclipped("Name");
+        assert!(retry.bottom() <= name.top());
+        shell.expect_unclipped("Create note");
+        shell.capture_layout("world-create-warning");
+        std::fs::write(&manifest, own).unwrap();
+        shell.click("Try again");
+        shell.settle();
+        shell.expect_no_target(
+            "id:world-creation-retry",
+            "a successful read ends the warning",
+        );
+        shell.read_app(|app| assert_eq!(new_name(app), "Wind beacon"));
+        assert!(!campaign.path.join("Notes/Wind beacon.md").exists());
+        (retry.top(), name.size.width)
+    });
+    // More width gives the reason fewer lines, up to the measure of the form.
+    assert!(layout.minimum.0 >= layout.compact.0 && layout.compact.0 >= layout.desktop.0);
+    assert!(layout.minimum.1 <= layout.compact.1 && layout.compact.1 <= layout.desktop.1);
+    assert_eq!(layout.desktop.1, layout.full_4k.1);
+}
+
+#[test]
 fn lookup_opens_its_new_note_after_a_failed_read() {
     first_words_after_a_failed_read(super::reader::Host::Lookup, ManifestChange::BeforeForm);
 }
@@ -1082,6 +1120,11 @@ fn first_words_after_a_failed_read(host: super::reader::Host, sync: ManifestChan
     };
     if sync != ManifestChange::BeforeForm {
         replace(&mut shell);
+    }
+    if host == Host::World && sync != ManifestChange::BeforeCheck {
+        shell.expect_contains("Later edits may stay in a draft.");
+        shell.expect_contains("different ID");
+        shell.expect_unclipped(&create);
     }
     shell.click(&create);
     shell.settle();
