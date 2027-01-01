@@ -297,7 +297,7 @@ pub struct Sessions {
     pub reading: Option<Reading>,
     pub reveal_recording: Option<PathBuf>,
     pub confirm_delete: Option<super::RecordingShown>,
-    pub confirm_again: Option<processing::Replace>,
+    confirm_again: Option<(processing::ProcessingPlan, processing::Replace)>,
 
     agenda: bool,
     travel: journey::Travel,

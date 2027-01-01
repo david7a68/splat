@@ -1,7 +1,7 @@
 //! The recordings of the open session: a row for each, its marked events, and the text it made.
 use super::id;
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::processing::{Replace, without_retry_advice};
+use crate::processing::without_retry_advice;
 use crate::sessions::page::{Reading, ReadingScroll, recording_destination};
 use crate::sessions::{Clip, Made, Recording, Suggestion};
 use gpui::{
@@ -97,9 +97,8 @@ pub(super) fn render(
         || sessions.notices_elsewhere().next().is_some()
         || asks;
     let recovered = rows.iter().position(|row| sessions.recovers(&row.path));
-    let ready = |row: &Recording| {
-        !row.has(Made::Summary) && sessions.processing_blocked(row, settings).is_none()
-    };
+    let ready =
+        |row: &Recording| !row.replacing() && sessions.processing_blocked(row, settings).is_none();
     let primary = recovered
         .or_else(|| rows.iter().position(ready))
         .filter(|_| !quiet);
@@ -221,7 +220,8 @@ fn row(
     let stalled = clip == Clip::NotSaving;
     let recovers = sessions.recovers(path);
     let missing_input = root.app.processing.input_missing() || recording.missing_input();
-    let block = sessions.processing_blocked(recording, &root.app.processing);
+    let plan = sessions.processing_plan(recording, &root.app.processing);
+    let block = plan.as_ref().err();
     if let Some(live) = live.filter(|_| stalled) {
         column = column.child(sentence(format!(
             "Splat stopped saving audio after {}. What was saved is kept. {}",
@@ -324,10 +324,10 @@ fn row(
             });
         }
     }
-    let question = sessions
-        .confirm_again
+    let question = plan
         .as_ref()
-        .filter(|replace| replace.recording() == path);
+        .ok()
+        .and_then(|_| sessions.replacement(recording));
     let mut details = None;
     if finished && recording.can_continue() {
         let words = match recording.clip {
@@ -335,15 +335,17 @@ fn row(
             _ if recording.has(Made::Transcript) => "Continue processing",
             _ => "Process",
         };
-        let blocked = block.as_ref().map(|(words, _)| words.clone());
+        let blocked = block.map(|(words, _)| words.clone());
         let focus = kit::focus::own_handle(&button_id(words), window, cx);
         let process = button(words, primary && !recovers && block.is_none()).track(&focus);
-        let press = process_press(recording.clone(), None, cx);
+        let press = process_press(recording.clone(), false, cx);
         let process = process.blocked(blocked.clone()).on_click(press);
         line.push(process.into_any_element());
         why = why.or(blocked);
-        if block.is_none() && question.is_none() {
-            let to = recording_destination(&root.app.processing, recording);
+        if let Ok(plan) = &plan
+            && question.is_none()
+        {
+            let to = recording_destination(&root.app.processing, *plan);
             let words = format!("{to}\nAllow several minutes. You can keep working.");
             let name = format!("Processing details: {}", recording.name);
             let show = kit::focus::due(&focus, window, cx);
@@ -367,7 +369,7 @@ fn row(
             })));
         }
     }
-    if let Some(link) = block.and_then(|(_, link)| link) {
+    if let Some(link) = plan.err().and_then(|(_, link)| link) {
         let words = link.words.clone();
         let link = kit::Link::new(id(format!("recording-reason-{key}")), words)
             .small()
@@ -413,12 +415,12 @@ fn row(
             .always_show_focus()
             .density(Density::Read)
             .on_click(kit::clicked(cx, |root| {
-                root.app.sessions.confirm_again = None;
+                root.app.sessions.keep_results();
             }));
         let replace = id(format!("recording-replace-{key}"));
         let replace = kit::Button::destructive(replace, "Replace the results")
             .density(Density::Read)
-            .on_click(process_press(recording.clone(), Some(shown.clone()), cx));
+            .on_click(process_press(recording.clone(), true, cx));
         let message = kit::Message::new(kit::Tone::Info, words)
             .detail(preview_button(&key, cx))
             .action(not_now)
@@ -463,18 +465,14 @@ fn not_now_id(path: &Path) -> ElementId {
 
 fn process_press(
     shown: Recording,
-    replace: Option<Replace>,
+    confirm: bool,
     cx: &Context<SplatRoot>,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     cx.listener(move |root, _, window, cx| {
-        let (app, replace) = (&mut root.app, replace.clone());
+        let app = &mut root.app;
         let (sessions, book) = (&mut app.sessions, &app.timeline);
-        sessions.process_recording(&root.ctx, &shown, replace, &app.processing, book);
-        if sessions
-            .confirm_again
-            .as_ref()
-            .is_some_and(|question| question.recording() == shown.path)
-        {
+        sessions.process_recording(&root.ctx, &shown, confirm, &app.processing, book);
+        if sessions.replacement(&shown).is_some() {
             kit::pane_step::request(not_now_id(&shown.path), window, cx);
         }
         cx.notify();
@@ -503,17 +501,12 @@ fn menu(
         let show = cx.listener(move |root, _, _, cx| show_in_folder(root, &audio, cx));
         menu = menu.item(kit::MenuItem::new("Show in folder").on_click(show));
     }
-    if recording.has(Made::Summary) {
+    if recording.replacing() {
         let blocked = sessions.processing_blocked(recording, &root.app.processing);
-        let path = path.clone();
         menu = menu.item(
             kit::MenuItem::new("Process again…")
                 .blocked(blocked.map(|(words, _)| words))
-                .on_click(cx.listener(move |root, _, window, cx| {
-                    root.app.sessions.confirm_again = Some(Replace::of(&path));
-                    kit::pane_step::request(not_now_id(&path), window, cx);
-                    cx.notify();
-                })),
+                .on_click(process_press(recording.clone(), false, cx)),
         );
     }
     menu.item(
@@ -687,6 +680,9 @@ fn reading(
     {
         kit::results::end(done.id, window, cx);
     }
+    if matches!(opening, Some(ReadingScroll::Appended)) {
+        page.recording_find.appended();
+    }
     let reset_scroll = matches!(opening, Some(ReadingScroll::Reset));
     if reset_scroll {
         let scroll = &mut page.reading[made as usize];
@@ -785,6 +781,9 @@ fn reading(
         let words = format!("Transcribed so far: {done} of {parts} parts. {next}");
         kit::Message::new(kit::Tone::Warning, words)
     });
+    let warning = row
+        .and_then(|row| row.warning.clone())
+        .map(|words| kit::Message::new(kit::Tone::Warning, words));
     let draft = (made != Made::Transcript).then(|| {
         kit::secondary_text("This draft was written automatically. Check it against your memory.")
     });
@@ -820,6 +819,7 @@ fn reading(
     };
     let text = kit::v_flex()
         .relative()
+        .children(warning)
         .children(draft)
         .child(kit::markdown::select::entry(owner, None))
         .child(div().w_full().max_w(READER_MEASURE).child(text))

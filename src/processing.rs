@@ -6,7 +6,7 @@ pub mod settings;
 
 use crate::{
     credentials::KeySlot,
-    recording::{Layout, Part},
+    recording::{AudioSource, Part},
     state_context::StateContext,
 };
 use reqwest::{
@@ -16,7 +16,7 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use splat_campaign::file_batch::{self, Print, Refusal, Seen, trash::Bin};
+use splat_campaign::file_batch::{self, Identity, Print, Refusal, Seen, trash::Bin};
 use splat_content::file_fault::{self, FileFault};
 use std::{
     fs,
@@ -319,6 +319,7 @@ pub enum Pass {
 pub enum Progress {
     Reading,
     Transcribing { part: u64, of: u64 },
+    Saved { part: u64, of: u64 },
     Waiting { seconds: u64 },
     Asking { pass: Pass, seconds: u64 },
 }
@@ -336,6 +337,7 @@ impl Progress {
         match self {
             Self::Reading => "Reading the recording".into(),
             Self::Transcribing { part, of } => format!("Transcribing part {part} of {of}"),
+            Self::Saved { part, of } => format!("Saved part {part} of {of}"),
             Self::Waiting { seconds } => {
                 format!("The service is busy. Trying again in {seconds} s")
             }
@@ -389,11 +391,15 @@ pub const NO_CHECK_WARNING: &str =
 
 fn read_file(path: &Path) -> Result<Option<(Vec<u8>, String)>, String> {
     let bytes = file_fault::if_there(fs::read(path)).map_err(file_fault::on_read(path))?;
-    Ok(bytes.map(|bytes| {
-        let text = String::from_utf8_lossy(&bytes);
-        let text = splat_content_ui::note_editor::normalise_line_endings(&text).into_owned();
-        (bytes, text)
-    }))
+    let Some(bytes) = bytes else { return Ok(None) };
+    let text = std::str::from_utf8(&bytes).map_err(|_| {
+        format!(
+            "Save {} as UTF-8. Nothing was sent.",
+            file_fault::shown(path)
+        )
+    })?;
+    let text = splat_content::normalise_line_endings(text).into_owned();
+    Ok(Some((bytes, text)))
 }
 
 #[derive(Clone, Debug)]
@@ -493,31 +499,84 @@ struct Transcript {
 }
 
 impl Transcript {
-    fn read(recording: &Path) -> Option<Self> {
-        Self::parse(&read_file(&transcript_path(recording)).ok()??.1)
+    fn read(recording: &Path) -> Result<Option<(Vec<u8>, Self)>, String> {
+        let path = transcript_path(recording);
+        let Some((bytes, text)) = read_file(&path)? else {
+            return Ok(None);
+        };
+        Ok(Some((bytes, Self::checked(&path, &text)?)))
     }
 
-    fn parse(text: &str) -> Option<Self> {
-        let (front, body) = text.strip_prefix("---\n")?.split_once("\n---\n")?;
-        let count = |name: &str| {
-            let mut lines = front.lines();
-            lines.find_map(|line| line.strip_prefix(name)?.parse().ok())
-        };
-        Some(Self {
-            parts_done: count("transcript_parts_done: ")?,
-            parts: count("transcript_parts: ")?,
-            body: body.trim_start_matches('\n').to_owned(),
+    fn checked(path: &Path, text: &str) -> Result<Self, String> {
+        Self::parse(text).ok_or_else(|| {
+            let name = file_fault::shown(path);
+            format!("Check the properties and part counts in {name}. Nothing was sent.")
         })
     }
 
+    fn split(text: &str) -> (&str, &str) {
+        let body = crate::sessions::body_of(text).trim_start_matches('\n');
+        (&text[..text.len() - body.len()], body)
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let yaml = splat_content::properties_yaml(text)?;
+        let fields: serde_yaml_ng::Mapping = serde_yaml_ng::from_str(yaml).ok()?;
+        let parts_done = fields.get("transcript_parts_done")?.as_u64()?;
+        let parts = fields.get("transcript_parts")?.as_u64()?;
+        if parts == 0 || parts_done > parts {
+            return None;
+        }
+        Some(Self {
+            parts_done,
+            parts,
+            body: Self::split(text).1.to_owned(),
+        })
+    }
+
+    fn append(&mut self, at: u64, text: &str) {
+        // An editor may have saved the correction without the final line break.
+        if !self.body.is_empty() && !self.body.ends_with("\n\n") {
+            if !self.body.ends_with('\n') {
+                self.body.push('\n');
+            }
+            self.body.push('\n');
+        }
+        let (hours, minutes, seconds) = (at / 3600, (at / 60) % 60, at % 60);
+        self.body.push_str(&format!(
+            "## {hours:02}:{minutes:02}:{seconds:02}\n\n{text}\n\n"
+        ));
+        self.parts_done += 1;
+    }
+
     fn write(&self, path: &Path, model: &str, seen: Option<&[u8]>) -> Result<Vec<u8>, String> {
-        let text = format!(
-            "---\ntranscript_parts_done: {}\ntranscript_parts: {}\ntranscript_model: {}\n---\n\n{}",
-            self.parts_done,
-            self.parts,
-            json!(model),
-            self.body
-        );
+        // Edit the same words that guard the write, including the DM's properties,
+        // comments and blank lines. Only a new file needs a new header.
+        let mut text = if let Some(bytes) = seen {
+            let old = std::str::from_utf8(bytes)
+                .map_err(|_| format!("Save {} as UTF-8.", file_fault::shown(path)))?;
+            let old = splat_content::normalise_line_endings(old);
+            let (header, _) = Self::split(&old);
+            crate::content::patch_fields(
+                header,
+                &[
+                    ("transcript_parts_done", Some(self.parts_done.into())),
+                    ("transcript_model", Some(model.into())),
+                ],
+            )
+            .map_err(|why| format!("{} was kept. {why}", file_fault::shown(path)))?
+        } else {
+            format!(
+                "---\ntranscript_parts_done: {}\ntranscript_parts: {}\ntranscript_model: {}\n---\n\n",
+                self.parts_done,
+                self.parts,
+                json!(model)
+            )
+        };
+        if !text.ends_with('\n') {
+            text.push_str("\n\n");
+        }
+        text.push_str(&self.body);
         match file_batch::write(path, seen, text.as_bytes()) {
             Ok(()) => Ok(text.into_bytes()),
             Err(reason) => Err(reason.words(path)),
@@ -542,10 +601,6 @@ impl AudioPlan {
         self != Self::TranscriptOnly
     }
 
-    pub(crate) fn read(recording: &Path) -> Self {
-        Self::of(Transcript::read(recording).as_ref())
-    }
-
     fn of(transcript: Option<&Transcript>) -> Self {
         match transcript {
             Some(t) if t.complete() => Self::TranscriptOnly,
@@ -558,10 +613,86 @@ impl AudioPlan {
     }
 }
 
-pub fn transcript_short_of(recording: &Path) -> Option<(u64, u64)> {
-    Transcript::read(recording)
-        .filter(|t| !t.complete())
-        .map(|t| (t.parts_done, t.parts))
+/// One decision for the disclosure, the replacement question and the worker.
+/// Only files that can supply outgoing words or audio belong in this snapshot.
+/// Results to be replaced still have their own independent checks at write time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProcessingPlan {
+    wav: Identity,
+    raw: Option<Print>,
+    pub audio: AudioPlan,
+    passes: TextPasses,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextPasses {
+    Both,
+    Review(Print),
+    Replace,
+}
+
+impl ProcessingPlan {
+    pub fn read(recording: &Path) -> Result<Self, String> {
+        Ok(Inputs::read(recording)?.plan)
+    }
+
+    pub fn replacing(self) -> bool {
+        self.passes == TextPasses::Replace
+    }
+
+    pub fn uses_first_pass(self) -> bool {
+        matches!(self.passes, TextPasses::Review(_))
+    }
+}
+
+struct Inputs {
+    plan: ProcessingPlan,
+    saved: Option<(Vec<u8>, Transcript)>,
+    cleaned: Option<String>,
+}
+
+impl Inputs {
+    fn read(recording: &Path) -> Result<Self, String> {
+        let wav = Identity::of(recording).map_err(file_fault::on_read(recording))?;
+        let saved = Transcript::read(recording)?;
+        let audio = AudioPlan::of(saved.as_ref().map(|(_, transcript)| transcript));
+        let raw = saved.as_ref().map(|(bytes, _)| Print::of(bytes));
+        let summary = summary_path(recording);
+        let (passes, cleaned) = if summary
+            .try_exists()
+            .map_err(file_fault::on_read(&summary))?
+        {
+            if audio.sends_audio() {
+                return Err("Restore the complete raw transcript before processing again. Nothing was sent.".into());
+            }
+            (TextPasses::Replace, None)
+        } else if let Some((bytes, text)) = read_file(&cleaned_path(recording))? {
+            let body = crate::sessions::body_of(&text).trim().to_owned();
+            (TextPasses::Review(Print::of(&bytes)), Some(body))
+        } else {
+            (TextPasses::Both, None)
+        };
+        let plan = ProcessingPlan {
+            wav,
+            raw,
+            audio,
+            passes,
+        };
+        Ok(Self {
+            plan,
+            saved,
+            cleaned,
+        })
+    }
+}
+
+/// Count and text come from one read, even when another part is being saved.
+pub(crate) fn transcript_short_of(
+    recording: &Path,
+    text: &str,
+) -> Result<Option<(u64, u64)>, String> {
+    let saved = Transcript::checked(&transcript_path(recording), text)?;
+    Ok((!saved.complete()).then_some((saved.parts_done, saved.parts)))
 }
 
 pub const WAIT_ADVICE: &str = "Wait, then choose Continue processing.";
@@ -649,54 +780,48 @@ fn falls_back(url: &Url, model: &str) -> bool {
 }
 
 struct Start {
-    layout: Layout,
+    source: AudioSource,
     plan: Vec<Part>,
     transcript: Transcript,
     seen: Option<Vec<u8>>,
     cleaned: Option<String>,
 }
 
-fn read_start(request: &Request, approved: AudioPlan) -> Result<Start, String> {
+fn read_start(request: &Request, approved: ProcessingPlan) -> Result<Start, String> {
     let recording = &request.recording;
     request.check_file(recording)?;
-    let layout = Layout::read(recording)?;
-    let plan = layout.parts(recording, PART_SECONDS, PART_MAX_BYTES)?;
-    let parts = plan.len() as u64;
-    let (seen, text) = read_file(&transcript_path(recording))?.unzip();
-    let saved = text.as_deref().and_then(Transcript::parse);
-    let counted = |t: &Transcript| t.parts > 0 && t.parts_done <= t.parts;
-    if text.is_some() && !saved.as_ref().is_some_and(counted) {
-        return Err("The raw transcript has no valid part count. Nothing was sent. Check the transcript before processing.".into());
+    let inputs = Inputs::read(recording)?;
+    if inputs.plan != approved
+        || request
+            .replace
+            .as_ref()
+            .is_some_and(|replace| replace.recording() != recording || !approved.replacing())
+    {
+        return Err(format!(
+            "{} or its processing files changed. Nothing was sent. Check what processing will send before trying again.",
+            file_fault::shown(recording)
+        ));
     }
+    let mut source = AudioSource::open(recording, approved.wav)?;
+    let plan = source.parts(PART_SECONDS, PART_MAX_BYTES)?;
+    let parts = plan.len() as u64;
+    let (seen, saved) = inputs.saved.unzip();
     if saved.as_ref().is_some_and(|old| old.parts != parts) {
         return Err("The recording and raw transcript have different part counts. Nothing was sent. Restore the matching files before processing.".into());
     }
-    if AudioPlan::of(saved.as_ref()) != approved
-        || (request.replace.is_some() && approved.sends_audio())
-    {
-        return Err("The raw transcript changed. Nothing was sent. Check what processing will send before trying again.".into());
-    }
-    let mut cleaned = None;
-    if request.replace.is_none() {
-        let summary = summary_path(recording);
-        if read_file(&summary)?.is_some() {
-            let there = Refusal::Exists.words(&summary);
-            return Err(format!("{there} Process again to replace it."));
-        }
-        cleaned = read_file(&cleaned_path(recording))
-            .ok()
-            .flatten()
-            .map(|(_, text)| crate::sessions::body_of(&text).trim().to_owned());
+    if approved.replacing() && request.replace.is_none() {
+        let there = Refusal::Exists.words(&summary_path(recording));
+        return Err(format!("{there} Process again to replace it."));
     }
     Ok(Start {
-        layout,
+        source,
         plan,
         transcript: saved.unwrap_or(Transcript {
             parts,
             ..Transcript::default()
         }),
         seen,
-        cleaned,
+        cleaned: inputs.cleaned,
     })
 }
 
@@ -858,7 +983,7 @@ impl Run<'_> {
     fn transcribe(&self, start: Start) -> Result<String, String> {
         const SERVICE: &str = "The speech service";
         let Start {
-            layout,
+            mut source,
             plan,
             mut transcript,
             mut seen,
@@ -881,7 +1006,7 @@ impl Run<'_> {
                 part: index + 1,
                 of: transcript.parts,
             });
-            let bytes = layout.read_part(&request.recording, part)?;
+            let bytes = source.read_part(part)?;
             let prompt = speech_prompt(&request.speech_hint, &transcript.body);
             let body = self.ask_for(|| {
                 let broken = |error: reqwest::Error| unreachable(&place, &error);
@@ -899,18 +1024,18 @@ impl Run<'_> {
                 if let Some(key) = &request.speech_key {
                     post = post.bearer_auth(key.as_str());
                 }
+                source.check()?;
                 self.send(SERVICE, &place, post)?.text().map_err(broken)
             })?;
             // Most services answer in JSON. Some answer in plain text.
             let answer: Value = serde_json::from_str(&body).unwrap_or_default();
             let text = answer["text"].as_str().unwrap_or(&body).trim();
-            let at = layout.seconds_at(part);
-            let (hours, minutes, seconds) = (at / 3600, (at / 60) % 60, at % 60);
-            transcript.body.push_str(&format!(
-                "## {hours:02}:{minutes:02}:{seconds:02}\n\n{text}\n\n"
-            ));
-            transcript.parts_done += 1;
+            transcript.append(source.seconds_at(part), text);
             seen = Some(request.write_transcript(&transcript, model, seen.as_deref())?);
+            (self.report)(Progress::Saved {
+                part: transcript.parts_done,
+                of: transcript.parts,
+            });
         }
         Ok(transcript.body)
     }
@@ -1129,7 +1254,7 @@ impl Run<'_> {
         results.finish(warning)
     }
 
-    fn run(&self, approved: AudioPlan) -> Result<Option<String>, String> {
+    fn run(&self, approved: ProcessingPlan) -> Result<Option<String>, String> {
         (self.report)(Progress::Reading);
         let mut start = read_start(self.request, approved)?;
         let cleaned = start.cleaned.take();
@@ -1141,6 +1266,12 @@ impl Run<'_> {
 enum Message {
     Progress(Progress),
     /// A warning about the result, or nothing is wrong.
+    Done(Result<Option<String>, String>),
+}
+
+pub enum JobUpdate {
+    Pending,
+    TranscriptSaved,
     Done(Result<Option<String>, String>),
 }
 
@@ -1217,14 +1348,23 @@ impl Job {
         self.cancel.load(Ordering::Relaxed)
     }
 
-    pub fn poll(&mut self) -> Option<Result<Option<String>, String>> {
+    pub fn poll(&mut self) -> JobUpdate {
+        // One poll can see several saves and the next speech request together.
+        let mut update = JobUpdate::Pending;
         loop {
             match self.messages.try_recv() {
-                Ok(Message::Progress(progress)) => self.progress = progress,
-                Ok(Message::Done(result)) => return Some(result),
-                Err(mpsc::TryRecvError::Empty) => return None,
+                Ok(Message::Progress(progress)) => {
+                    if matches!(progress, Progress::Saved { .. }) {
+                        update = JobUpdate::TranscriptSaved;
+                    }
+                    self.progress = progress;
+                }
+                Ok(Message::Done(result)) => return JobUpdate::Done(result),
+                Err(mpsc::TryRecvError::Empty) => return update,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    return Some(Err("The processing worker stopped. Restart Splat.".into()));
+                    return JobUpdate::Done(Err(
+                        "The processing worker stopped. Restart Splat.".into()
+                    ));
                 }
             }
         }
@@ -1234,7 +1374,7 @@ impl Job {
 pub fn start(
     ctx: &StateContext,
     mut request: Request,
-    approved: AudioPlan,
+    approved: ProcessingPlan,
     load_keys: impl FnOnce(&mut Request) -> Result<(), String> + Send + 'static,
 ) -> Job {
     let (mut job, tx) = Job::channel(request.recording.clone(), request.replace.is_some());
@@ -1268,6 +1408,17 @@ mod simulated {
     use super::*;
 
     impl Job {
+        pub fn simulate_part_saved(&self, part: u64, of: u64) {
+            let tx = self._held.as_ref().expect("a held job");
+            tx.send(Message::Progress(Progress::Saved { part, of }))
+                .unwrap();
+            tx.send(Message::Progress(Progress::Transcribing {
+                part: part + 1,
+                of,
+            }))
+            .unwrap();
+        }
+
         pub fn held(recording: PathBuf, progress: Progress) -> Self {
             let (mut job, tx) = Self::new(recording);
             job.progress = progress;
@@ -1276,14 +1427,24 @@ mod simulated {
         }
     }
 
-    pub(super) fn run(request: &Request, approved: AudioPlan) -> Result<Option<String>, String> {
-        let start = read_start(request, approved)?;
-        let transcript = Transcript {
-            parts_done: 1,
-            parts: 1,
-            body: "## 00:00:00\n\nThe wolves came out of the ash at dusk.\n\n".into(),
-        };
-        request.write_transcript(&transcript, "test", start.seen.as_deref())?;
+    pub(super) fn run(
+        request: &Request,
+        approved: ProcessingPlan,
+    ) -> Result<Option<String>, String> {
+        let Start {
+            source,
+            plan,
+            mut transcript,
+            mut seen,
+            ..
+        } = read_start(request, approved)?;
+        for part in plan.into_iter().skip(transcript.parts_done as usize) {
+            transcript.append(
+                source.seconds_at(part),
+                "The wolves came out of the ash at dusk.",
+            );
+            seen = Some(request.write_transcript(&transcript, "test", seen.as_deref())?);
+        }
         let mut results = Results {
             request,
             kept: Vec::new(),
@@ -1297,6 +1458,7 @@ mod simulated {
         for (file, text) in RESULTS
             .into_iter()
             .zip(texts.map(Some).into_iter().chain([None]))
+            .skip(usize::from(approved.uses_first_pass()))
         {
             results.put(file, text);
         }
@@ -1320,7 +1482,7 @@ mod tests {
 
     fn run(request: &Request, report: &dyn Fn(Progress)) -> Result<Option<String>, String> {
         let cancel = &AtomicBool::new(false);
-        let approved = AudioPlan::read(&request.recording);
+        let approved = ProcessingPlan::read(&request.recording)?;
         let run = Run {
             request,
             cancel,
@@ -1548,7 +1710,15 @@ mod tests {
         set_test_trash(TestTrash { data, top: None });
         request.replace = Some(Replace::of(&request.recording));
         set_test_trash(TestTrash::default());
+        let previous = read(of(summary_path));
         fs::remove_file(of(summary_path)).unwrap();
+        assert!(go(&request).unwrap_err().contains("Nothing was sent"));
+        assert_eq!(
+            read(at("count")).trim(),
+            "1",
+            "the old question cannot spend another pass"
+        );
+        fs::write(of(summary_path), previous).unwrap();
         let second = REVIEWED.replace("# Review\n\n- Restored one line.\n\n", "");
         fake_codex(dir.path(), &["Cleaned again.", &second], 0);
         assert_eq!(go(&request), Ok(None));
@@ -1598,11 +1768,20 @@ mod tests {
             body: "## 00:00:00\n\nCorrected by the DM.\n\n".into(),
         };
         let bytes = started.write(&raw, "a \"model\"", None).unwrap();
-        assert_eq!(transcript_short_of(&recording), Some((1, 3)));
+        assert_eq!(
+            transcript_short_of(&recording, &read(&raw)).unwrap(),
+            Some((1, 3))
+        );
         let text = String::from_utf8(bytes.clone()).unwrap();
         assert!(!text.contains("splat_"), "no catalogue entry");
         fs::write(&raw, text.replace('\n', "\r\n")).unwrap();
-        assert_eq!(Transcript::read(&recording), Some(started));
+        assert_eq!(
+            Transcript::read(&recording).unwrap().unzip().1,
+            Some(started)
+        );
+        let mine = "tags: [bridge] # keep this\nnotes: |\n  A ford.\n  At dusk.\n";
+        let edited = text.replacen("---\n", &format!("---\n{mine}"), 1);
+        fs::write(&raw, edited.trim_end().replace('\n', "\r\n")).unwrap();
         let (url, seen) = serve(vec![
             speech("Second part."),
             speech("Third part."),
@@ -1617,9 +1796,18 @@ mod tests {
         assert!(sent[1].1.contains("Second part.") && sent[1].1.contains("Emberfall Marches"));
         assert!(!sent[1].1.contains("Corrected by the DM."));
         let whole = read(&raw);
+        assert_eq!(
+            (
+                whole.contains(mine),
+                crate::sessions::parts_of(&whole).len()
+            ),
+            (true, 3),
+            "Continue must keep the DM’s properties and start each time on its own line"
+        );
+        assert!(!sent[2].1.contains("A ford."), "properties stay local");
         assert!(whole.contains("## 00:00:00\n\nCorrected by the DM.\n\n## 00:10:00\n\nSecond"));
         assert!(whole.contains("## 00:20:00\n\nThird part.") && !whole.contains('\r'));
-        assert_eq!(transcript_short_of(&recording), None);
+        assert_eq!(transcript_short_of(&recording, &read(&raw)).unwrap(), None);
 
         // A sync brings another recording, another count or other words. The server is gone.
         let refuse = |request: &Request, on_read: &dyn Fn()| {
@@ -1651,6 +1839,84 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_input_after_consent_sends_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let request = request(dir.path(), "http://localhost", Provider::Anthropic);
+        let recording = &request.recording;
+        let raw = transcript_path(recording);
+        let first = cleaned_path(recording);
+        let write = |words: &str| {
+            fs::write(
+                &raw,
+                format!("---\ntranscript_parts_done: 1\ntranscript_parts: 1\n---\n\n{words}"),
+            )
+            .unwrap();
+        };
+        let refuse = |change: &dyn Fn()| {
+            let result = run(&request, &|step| {
+                assert_eq!(step, Progress::Reading, "no speech or text request");
+                change();
+            });
+            assert!(result.unwrap_err().contains("Nothing was sent"));
+        };
+        refuse(&|| silent(recording, 64_000));
+        write("A bridge.");
+        refuse(&|| write("A ford."));
+        refuse(&|| fs::write(&first, "Private correction.").unwrap());
+        refuse(&|| fs::write(&first, "Updated correction.").unwrap());
+        refuse(&|| fs::remove_file(&first).unwrap());
+    }
+
+    #[test]
+    fn a_synced_wav_stops_before_the_next_upload() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, sent) = serve(vec![
+            speech("First part."),
+            (401, "Unexpected upload".into()),
+        ]);
+        let request = request(dir.path(), &url, Provider::Anthropic);
+        let recording = &request.recording;
+        silent(recording, PART + 32_000);
+        let replacement = dir.path().join("untrimmed.wav");
+        silent(&replacement, PART * 2);
+        let result = run(&request, &|step| {
+            if step == (Progress::Saved { part: 1, of: 2 }) {
+                assert!(read(transcript_path(recording)).contains("First part."));
+                fs::rename(&replacement, recording).unwrap();
+            }
+        });
+        assert!(!replacement.exists(), "the sync ran before the second read");
+        assert_eq!(
+            sent.lock().unwrap().len(),
+            1,
+            "no part of the replacement goes out"
+        );
+        assert!(result.unwrap_err().contains("night.wav"));
+        let raw = read(transcript_path(recording));
+        assert!(raw.contains("transcript_parts_done: 1") && raw.contains("First part."));
+    }
+
+    #[test]
+    fn ambiguous_or_unreadable_transcripts_stop_before_speech() {
+        let dir = tempfile::tempdir().unwrap();
+        let request = request(dir.path(), "", Provider::Anthropic);
+        let raw = transcript_path(&request.recording);
+        let header = "---\ntranscript_parts_done: 0\ntranscript_parts: 1\n";
+        for bytes in [
+            format!("{header}transcript_parts_done: 1\n---\n\nNotes.").into_bytes(),
+            [format!("{header}---\n\nNotes.").as_bytes(), &[0xff]].concat(),
+        ] {
+            fs::write(&raw, &bytes).unwrap();
+            let error = run(&request, &|step| assert_eq!(step, Progress::Reading)).unwrap_err();
+            assert!(
+                error.contains("night.transcript.md") && error.contains("Nothing was sent"),
+                "{error}"
+            );
+            assert_eq!(fs::read(&raw).unwrap(), bytes);
+        }
+    }
+
+    #[test]
     fn a_service_failure_is_said_without_a_key_and_keeps_the_transcript() {
         let echo = "speech-secret and llm-secret are invalid. ".repeat(9);
         let refused = (401, json!({"error": {"message": echo}}).to_string());
@@ -1674,7 +1940,9 @@ mod tests {
             assert_eq!(seen.lock().unwrap().len(), count);
             assert!(!summary_path(&request.recording).exists());
             assert!(!cleaned_path(&request.recording).exists());
-            let heard = Transcript::read(&request.recording).is_some_and(|t| t.complete());
+            let heard = Transcript::read(&request.recording)
+                .unwrap()
+                .is_some_and(|(_, t)| t.complete());
             assert_eq!(heard, count > 1);
         }
         let dir = tempfile::tempdir().unwrap();
@@ -1699,7 +1967,7 @@ mod tests {
                     Ordering::Relaxed,
                 );
             };
-            let approved = AudioPlan::read(&request.recording);
+            let approved = ProcessingPlan::read(&request.recording).unwrap();
             let run = Run {
                 request: &request,
                 cancel,

@@ -2,8 +2,8 @@
 use splat_campaign::file_batch;
 use splat_sessions_ui::{
     processing::{
-        self, AudioPlan, Config, Request, cleaned_path, marked_path, review_path, summary_path,
-        transcript_path,
+        self, AudioPlan, Config, ProcessingPlan, Request, cleaned_path, marked_path, review_path,
+        summary_path, transcript_path,
     },
     recording::wav_bytes,
     state_context::StateContext,
@@ -35,9 +35,11 @@ fn main() {
         replace: None,
     };
     let ctx = StateContext::new();
-    let mut job = processing::start(&ctx, request, AudioPlan::TranscriptOnly, |_| Ok(()));
+    let approved = ProcessingPlan::read(&recording).unwrap();
+    assert_eq!(approved.audio, AudioPlan::TranscriptOnly);
+    let mut job = processing::start(&ctx, request, approved, |_| Ok(()));
     let result = loop {
-        if let Some(result) = job.poll() {
+        if let processing::JobUpdate::Done(result) = job.poll() {
             break result;
         }
         std::thread::sleep(Duration::from_millis(100));

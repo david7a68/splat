@@ -2,7 +2,7 @@
 //! and a delete that takes only the files that the DM saw.
 use super::{RECORDINGS, body_of, file_stem, path_name};
 use crate::design::{Status, colors, icons};
-use crate::processing::{self as made, AudioPlan};
+use crate::processing::{self as made, ProcessingPlan};
 use splat_campaign::file_batch::{self, Identity, Print, Refusal, Seen, owned::Owned, trash::Bin};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -129,7 +129,7 @@ pub struct Recording {
     pub seconds: Option<u64>,
     /// `None`: the audio is gone, and the texts made from it stay.
     pub bytes: Option<u64>,
-    pub audio: AudioPlan,
+    pub plan: Result<ProcessingPlan, String>,
     pub made: Vec<Made>,
     pub warning: Option<String>,
     pub status: Option<String>,
@@ -162,7 +162,7 @@ impl Recording {
             name: file_stem(path),
             title: recording_title(path),
             seconds: layout.map(|layout| layout.seconds()),
-            audio: AudioPlan::read(path),
+            plan: ProcessingPlan::read(path),
             markers: Suggestion::list(path, session),
             path: path.to_owned(),
             made: texts,
@@ -184,8 +184,14 @@ impl Recording {
         made == Made::Summary || Some(made) == best
     }
 
+    pub fn replacing(&self) -> bool {
+        self.plan
+            .as_ref()
+            .map_or_else(|_| self.has(Made::Summary), |plan| plan.replacing())
+    }
+
     pub fn can_continue(&self) -> bool {
-        !self.has(Made::Summary) || matches!(self.clip, Clip::Failed | Clip::Cancelled)
+        !self.replacing() || matches!(self.clip, Clip::Failed | Clip::Cancelled)
     }
 
     pub fn size(&self) -> String {

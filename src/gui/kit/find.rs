@@ -394,6 +394,15 @@ impl FindHandle {
         crate::gui::theme::CONTROL_HEIGHT * rows + XS * (rows - 1.) + S * 2.
     }
 
+    /// Before drawing a longer text, let the first match in the new words
+    /// become current without moving the reader. Keep an existing match.
+    pub(crate) fn appended(&self) {
+        let mut state = self.state();
+        if state.query.is_some() && state.current.is_none() && state.no_matches() {
+            (state.current, state.reveal) = (Some(0), false);
+        }
+    }
+
     /// The bar is open and has words.
     pub(crate) fn searches(&self) -> bool {
         self.query().is_some()

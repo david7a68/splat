@@ -6988,6 +6988,13 @@ fn hidden_recordings_keep_recovery_in_reach() {
         );
         let disclosure = shell.target_starting("This sends the raw transcript");
         let text = shell.expect_unclipped(&disclosure);
+        assert!(
+            disclosure.contains(&format!(
+                "review for {}.",
+                crate::sessions::recording_title(&clip)
+            )),
+            "{disclosure}"
+        );
         shell.expect_contains("for two passes. The audio is not sent again.");
         shell.expect_focus("Not now");
         let keep = shell.expect_unclipped("Not now");
@@ -7359,18 +7366,57 @@ fn a_recorder_that_stops_says_why() {
     shell.expect_contains("No recorder found.");
 }
 
-/// A finished recording: Process names what it sends, the texts open at a marker or a match, and
-/// a marker goes on the Timeline once.
-#[test]
-fn process_read_and_add_markers() {
-    let mut shell = Shell::new("recording-process", Seed::Campaign);
+fn recording_without_keys(name: &str) -> Shell {
+    let mut shell = Shell::new(name, Seed::Campaign);
     new_session_on_page(&mut shell, "The Bridge");
     shell.click_through(&["Record", "Start recording", "Stop recording"]);
     shell.choose_menu("Left panel view", "Recordings");
+    shell
+}
+
+#[test]
+fn a_damaged_transcript_names_the_file_before_asking_for_a_key() {
+    let mut shell = recording_without_keys("recording-properties");
     let (recording, _) = first_recording(&mut shell);
     let refresh =
         |shell: &mut Shell| shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
     shell.expect_unclipped("Save an OpenAI key in Settings");
+    let raw = crate::processing::transcript_path(&recording);
+    let broken = "---\ntranscript_parts_done: 1\n---\n\nA rider.";
+    std::fs::write(&raw, broken).unwrap();
+    refresh(&mut shell);
+    let repair = format!(
+        "Check the properties and part counts in {}",
+        raw.file_name().unwrap().to_string_lossy()
+    );
+    shell.expect_contains(&repair);
+    shell.expect_no_target(
+        "Save an OpenAI key in Settings",
+        "the transcript needs repair first",
+    );
+    shell.update_and_notify(|root| root.app.processing.simulate_keys());
+    shell.expect_contains(&repair);
+    assert!(!shell.has_text(|line| line.contains("gets all audio")));
+    shell.click("Raw transcript");
+    shell.expect_contains(&repair);
+    shell.expect_contains("A rider.");
+    shell.click("Back to recordings");
+    assert_eq!(std::fs::read_to_string(&raw).unwrap(), broken);
+    std::fs::remove_file(&raw).unwrap();
+    refresh(&mut shell);
+    shell.expect_contains("api.openai.com gets all audio.");
+}
+
+/// A finished recording: Process names what it sends, the texts open at a marker or a match, and
+/// a marker goes on the Timeline once.
+#[test]
+fn process_read_and_add_markers() {
+    let mut shell = recording_without_keys("recording-process");
+    let (recording, _) = first_recording(&mut shell);
+    let refresh =
+        |shell: &mut Shell| shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
+    shell.expect_unclipped("Save an OpenAI key in Settings");
+    let raw = crate::processing::transcript_path(&recording);
     shell.update_and_notify(|root| root.app.processing.simulate_keys());
     let own = "## What happened\n\nAn unsaved line.\n\n## Secrets and clues\n\nA secret.";
     set_note(&mut shell, own);
@@ -7379,10 +7425,13 @@ fn process_read_and_add_markers() {
     assert!(shell.has_text(sent));
     shell.press("escape");
     // Which part goes out: the parts that are left, only text, or all of it.
-    let raw = crate::processing::transcript_path(&recording);
     for (parts, words) in [(3, "parts 2 to 3"), (1, "The audio is not sent again.")] {
         let done = "transcript_parts_done: 1\ntranscript_parts";
-        std::fs::write(&raw, format!("---\n{done}: {parts}\n---\n\nA rider.")).unwrap();
+        std::fs::write(
+            &raw,
+            format!("---\n{done}: {parts}\n---\n\n## 00:00:00\n\nA rider."),
+        )
+        .unwrap();
         refresh(&mut shell);
         shell.expect_contains(words);
         let text = format!(
@@ -7419,6 +7468,30 @@ fn process_read_and_add_markers() {
             let waiting = "One recording is processed at a time.";
             assert!(!shell.has_text(|words| words.contains(waiting)));
             shell.capture_step("recording-partial__processing");
+            shell.type_in("Find in recording", "ferry");
+            shell.expect_words("No matches");
+            let saved = String::from_utf8(partial.clone())
+                .unwrap()
+                .replace("parts_done: 1", "parts_done: 2");
+            std::fs::write(
+                &raw,
+                format!("{saved}\n\n## 00:10:00\n\nThe ferry arrived."),
+            )
+            .unwrap();
+            shell.update_and_notify(|root| {
+                root.app
+                    .sessions
+                    .job_of(&recording)
+                    .unwrap()
+                    .simulate_part_saved(2, 3);
+            });
+            shell.settle();
+            shell.expect_contains("2 of 3 parts. Transcribing part 3 of 3");
+            shell.expect_words("1 of 1");
+            shell.click("Go to match");
+            shell.expect_contains("The ferry arrived.");
+            shell.expect_contains("2 of 2 · 00:10:00");
+            shell.capture_step("recording-partial__saved");
             shell.click("Back to recordings");
 
             let other = recording.with_file_name("2025-12-31 17-00.wav");
@@ -7442,7 +7515,7 @@ fn process_read_and_add_markers() {
     shell.expect_contains("earlier transcript text");
     shell.expect_contains("api.openai.com gets all audio.\nCodex");
     shell.expect_contains("current draft notes and events");
-    shell.expect_contains("any saved first pass");
+    shell.expect_contains("any saved first pass (none saved)");
     shell.expect_contains("several minutes");
     shell.click_starting("Process:");
     shell.capture("recording__03-processed__1200x800");
@@ -7649,8 +7722,73 @@ fn closing_during_replacement_leads_to_process_again() {
     shell.expect_contains("for two passes. The audio is not sent again.");
     shell.expect_focus("Not now");
     shell.click("Not now");
-    assert_eq!(std::fs::read(summary).unwrap(), before);
+    assert_eq!(std::fs::read(&summary).unwrap(), before);
     assert_eq!(std::fs::read(checked).unwrap(), transcript);
+
+    // Archiving just the summary changes the outgoing text. Archiving all
+    // the results instead makes speech necessary again.
+    let (clip, _) = first_recording(&mut shell);
+    let first = crate::processing::cleaned_path(&clip);
+    let refresh =
+        |shell: &mut Shell| shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
+    shell.click_through(&[&menu, "Process again…"]);
+    shell.expect_focus("Not now");
+    std::fs::remove_file(&summary).unwrap();
+    refresh(&mut shell);
+    shell.expect_no_target(
+        "Replace the results",
+        "Continue would now use the saved first pass",
+    );
+    shell.expect_contains("gets the saved first pass (unchecked)");
+    shell.expect_contains("The audio is not sent again.");
+
+    // Dispatch the action already drawn, before the next scan.
+    let shown = shell.read_app(|app| app.sessions.recordings[0].clone());
+    std::fs::write(&first, "My new first pass.").unwrap();
+    shell.update_and_notify(|root| {
+        let app = &mut root.app;
+        app.sessions
+            .process_recording(&root.ctx, &shown, false, &app.processing, &app.timeline);
+    });
+    shell.settle();
+    shell.expect_contains("The recording files changed. Nothing was sent.");
+    assert!(
+        !summary.exists(),
+        "the old action cannot use the new first pass"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&first).unwrap(),
+        "My new first pass."
+    );
+
+    std::fs::write(&summary, before).unwrap();
+    refresh(&mut shell);
+    shell.click_through(&[&menu, "Process again…"]);
+    shell.expect_focus("Not now");
+    for made in crate::sessions::Made::ALL {
+        std::fs::remove_file(made.path(&clip)).unwrap();
+    }
+    refresh(&mut shell);
+    shell.expect_no_target("Replace the results", "the matching files are gone");
+    shell.expect_contains("api.openai.com gets all audio.");
+    assert!(!shell.has_text(|line| line.contains("The audio is not sent again.")));
+    shell.click_starting("Process:");
+    shell.expect_contains("is processed.");
+}
+
+const CUT_OFF: &str = "The model stopped at its length limit, so the result is cut off. The raw transcript is whole. Choose a model with a longer limit in Settings to process all of it.";
+
+fn finish_cut_off(shell: &mut Shell, recording: &std::path::Path, session: &str) {
+    std::fs::write(crate::processing::warning_path(recording), CUT_OFF).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.simulate_job_end(Ok(Some(CUT_OFF.into()))));
+    shell.settle();
+    shell.expect_unclipped("Add to notes");
+    shell.expect_unclipped(CUT_OFF);
+    shell.expect_contains(&format!(
+        "Check the warning for “{session}” · {} before you use the result.",
+        crate::sessions::recording_title(recording)
+    ));
+    assert!(!shell.has_text(|words| words.contains("is processed.")));
 }
 
 /// Process again and Delete take only the files that the DM saw.
@@ -7661,7 +7799,11 @@ fn a_synced_summary_survives_process_again_and_delete() {
     let (recording, menu) = first_recording(&mut shell);
     let summary = crate::processing::summary_path(&recording);
     let read = || std::fs::read_to_string(&summary).unwrap();
-    shell.expect_contains("“Session 1: The Bridge” is processed.");
+    let success = format!(
+        "“Session 1: The Bridge” · {} is processed.",
+        crate::sessions::recording_title(&recording)
+    );
+    shell.expect_contains(&success);
     // Reading another recording leaves this result and its history alone.
     let other = recording.with_file_name("Earlier.wav");
     let previous = crate::processing::summary_path(&other);
@@ -7670,7 +7812,7 @@ fn a_synced_summary_survives_process_again_and_delete() {
     let view = crate::sessions::Made::Summary as usize;
     shell.click(&format!("id:recording-read-{}-{view}", other.display()));
     shell.expect_contains("At the old crossing.");
-    shell.expect_contains("“Session 1: The Bridge” is processed.");
+    shell.expect_contains(&success);
     shell.click("Back to recordings");
     std::fs::remove_file(previous).unwrap();
     shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
@@ -7680,7 +7822,7 @@ fn a_synced_summary_survives_process_again_and_delete() {
     shell.click("Summary");
     assert!(!shell.has_text(|words| words.contains("is processed.")));
     shell.click("Recent actions");
-    shell.expect_contains("“Session 1: The Bridge” is processed.");
+    shell.expect_contains(&success);
     shell.press("escape");
     // The warning is already above the draft. Find searches only what the DM reads.
     shell.type_in("Find in recording", "LLM");
@@ -7694,10 +7836,13 @@ fn a_synced_summary_survives_process_again_and_delete() {
     shell.expect_note(&draft, "an earlier result cannot be added while processing");
     let revised = "The revised recap.";
     std::fs::write(&summary, revised).unwrap();
-    shell.update_and_notify(|root| root.app.sessions.simulate_job_end(Ok(None)));
-    shell.settle();
+    finish_cut_off(&mut shell, &recording, "Session 1: The Bridge");
     shell.expect_contains(revised);
     shell.capture("recording__10-revised__1200x800");
+    shell.type_in("Find in recording", "length limit");
+    shell.expect_words("No matches");
+    shell.press("escape");
+    std::fs::remove_file(crate::processing::warning_path(&recording)).unwrap();
     let synced = "The new words from the vault.";
     std::fs::write(&summary, synced).unwrap();
     shell.click("Add to notes");
@@ -7848,6 +7993,10 @@ fn a_failed_job_goes_on_from_its_own_clip() {
     shell.click(&retry);
     assert_eq!(read(), own);
     shell.expect_contains("It replaces the summary");
+    shell.expect_contains(&format!(
+        "review for {}.",
+        crate::sessions::recording_title(&clip)
+    ));
     // The question about its results approves nothing for another button.
     shell.click_through(&[&menu, "Process again…"]);
     shell.click(&retry);
@@ -9558,11 +9707,25 @@ fn the_page_uses_the_window() {
             .filter(|text| text.starts_with("Lantern line"))
             .count();
         let text = shell.expect_unclipped("Recording text").size.height;
-        (rows, text, cards)
+        shell.click("Back to recordings");
+        shell.update_and_notify(|root| review_job(root, 5));
+        shell.click("Summary");
+        finish_cut_off(shell, &recording, "Session 2: Ash on the Road");
+        shell.expect_contains("The party held the bridge");
+        shell.capture_layout("recording-cut-off");
+        let warning = shell.expect_unclipped(CUT_OFF).size.height;
+        let room = shell.expect_unclipped("Recording text").size.height;
+        (rows, text, cards, warning, room)
     });
     assert!(views.minimum.0 > 0 && views.minimum < views.narrow);
     assert!(views.compact.0 < views.desktop.0 && views.desktop.0 < views.full_4k.0);
     assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.full_4k.1);
+    assert!(
+        views.minimum.3 > views.desktop.3,
+        "a wider warning takes fewer lines"
+    );
+    assert!(views.minimum.4 < views.narrow.4);
+    assert!(views.compact.4 < views.desktop.4 && views.desktop.4 < views.full_4k.4);
     // Height adds whole cards to the canvas, and width adds more.
     assert!(views.minimum.2 > 0 && views.minimum.2 < views.narrow.2);
     assert!(views.narrow.2 < views.desktop.2 && views.compact.2 < views.desktop.2);

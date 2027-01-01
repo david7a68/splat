@@ -1,6 +1,6 @@
 //! The recorder, the processing job, and the recordings of the open session.
 use super::*;
-use crate::processing::{AudioPlan, Replace};
+use crate::processing::{AudioPlan, JobUpdate, ProcessingPlan, Replace};
 use crate::sessions::clip::{CANCELLED, FAILED, NO_MICROPHONE};
 use crate::sessions::{Made, RecordingShown, Suggestion};
 
@@ -94,6 +94,7 @@ pub type ProcessBlock = (String, Option<SettingsLink>);
 pub enum ReadingScroll {
     Reset,
     Keep,
+    Appended,
 }
 
 pub struct Reading {
@@ -249,15 +250,20 @@ fn replacement_destination(settings: &ProcessingSettings) -> String {
     )
 }
 
-pub fn recording_destination(settings: &ProcessingSettings, recording: &Recording) -> String {
-    if recording.has(Made::Summary) {
+pub fn recording_destination(settings: &ProcessingSettings, plan: ProcessingPlan) -> String {
+    if plan.replacing() {
         return replacement_destination(settings);
     }
     let service = processing_llm(settings);
+    let first = if plan.uses_first_pass() {
+        "the saved first pass (unchecked)"
+    } else {
+        "any saved first pass (none saved)"
+    };
     let review = format!(
-        "{service} gets the raw transcript.\nIt also gets any saved first pass (unchecked), the session name, current draft notes and events."
+        "{service} gets the raw transcript.\nIt also gets {first}, the session name, current draft notes and events."
     );
-    let audio = match recording.audio {
+    let audio = match plan.audio {
         AudioPlan::TranscriptOnly => return format!("{review}\nThe audio is not sent again."),
         AudioPlan::Remaining { first, total } => {
             format!("audio parts {first} to {total}")
@@ -291,9 +297,20 @@ impl Sessions {
         }
         if let Some((job, _)) = &mut self.job {
             match job.poll() {
-                Some(result) => self.finish_job(result),
-                None => ctx.request_repaint_after(Duration::from_millis(250)),
+                JobUpdate::Done(result) => return self.finish_job(result),
+                JobUpdate::TranscriptSaved => {
+                    if self
+                        .reading
+                        .as_ref()
+                        .is_some_and(|reading| reading.made == Made::Transcript)
+                    {
+                        let path = job.recording.clone();
+                        self.refresh_reading(&path);
+                    }
+                }
+                JobUpdate::Pending => {}
             }
+            ctx.request_repaint_after(Duration::from_millis(250));
         }
     }
 
@@ -316,6 +333,14 @@ impl Sessions {
             }
             _ => Default::default(),
         };
+        if self.confirm_again.is_some()
+            && !self
+                .recordings
+                .iter()
+                .any(|row| self.replacement(row).is_some())
+        {
+            self.confirm_again = None;
+        }
         let mut notices: HashMap<_, _> = self
             .notices
             .iter_mut()
@@ -881,8 +906,16 @@ impl Sessions {
         recording: &Recording,
         settings: &ProcessingSettings,
     ) -> Option<ProcessBlock> {
+        self.processing_plan(recording, settings).err()
+    }
+
+    pub fn processing_plan(
+        &self,
+        recording: &Recording,
+        settings: &ProcessingSettings,
+    ) -> Result<ProcessingPlan, ProcessBlock> {
         if let Some(job) = self.job_of(&recording.path) {
-            return Some((job.progress.words(), None));
+            return Err((job.progress.words(), None));
         }
         let words = if recording.bytes.is_none() {
             "Audio removed. Restore the WAV file to process it."
@@ -890,13 +923,14 @@ impl Sessions {
             "Stop recording first."
         } else if self.job.is_some() {
             "One recording is processed at a time."
-        } else if recording.has(Made::Summary) && recording.audio != AudioPlan::TranscriptOnly {
-            "Restore the complete raw transcript before processing again."
         } else {
-            let link = settings.problem(recording.audio)?;
-            return Some((link.words.clone(), Some(link)));
+            let plan = recording.plan.as_ref().map_err(|why| (why.clone(), None))?;
+            if let Some(link) = settings.problem(plan.audio) {
+                return Err((link.words.clone(), Some(link)));
+            }
+            return Ok(*plan);
         };
-        Some((words.to_owned(), None))
+        Err((words.to_owned(), None))
     }
 
     pub fn processing_context(&mut self, book: &Book) -> Option<(String, String)> {
@@ -917,24 +951,35 @@ impl Sessions {
         Some((label, context))
     }
 
+    pub fn replacement(&self, row: &Recording) -> Option<&Replace> {
+        let (plan, question) = self.confirm_again.as_ref()?;
+        (question.recording() == row.path && row.plan.as_ref().ok() == Some(plan))
+            .then_some(question)
+    }
+
+    pub fn keep_results(&mut self) {
+        self.confirm_again = None;
+    }
+
     pub fn replace_question(&self, replace: &Replace, settings: &ProcessingSettings) -> String {
+        let title = recording_title(replace.recording());
         let gone = if replace.to_trash() {
             "A review or warning that the new result does not have goes to the Trash."
         } else {
             "This disk has no Trash, so a review or warning that the new result does not have is deleted for good. You cannot undo this."
         };
         format!(
-            "{} It replaces the summary, first pass, transcript and review. {gone} Events you added stay on the Timeline.",
+            "{} It replaces the summary, first pass, checked transcript and review for {title}. {gone} Added events stay on the Timeline.",
             replacement_destination(settings)
         )
     }
 
-    /// `replace`: the results that the DM agreed to replace, as the question showed them.
+    /// Only the confirmation can spend the approval held by this row.
     pub fn process_recording(
         &mut self,
         ctx: &StateContext,
         shown: &Recording,
-        replace: Option<Replace>,
+        confirm: bool,
         settings: &ProcessingSettings,
         book: &Book,
     ) {
@@ -945,18 +990,28 @@ impl Sessions {
             return self.acts.refuse(why);
         }
         let recording = Recording::read(&shown.path, session);
-        if let Some((why, _)) = self.processing_blocked(&recording, settings) {
-            return self.acts.refuse(why);
-        }
-        self.confirm_again = None;
-        if recording.has(Made::Summary) && replace.is_none() {
-            self.confirm_again = Some(Replace::of(&recording.path));
-            return;
-        }
-        if recording.audio != shown.audio {
+        if recording.plan != shown.plan {
             self.refresh_recordings();
-            return;
+            return self.acts.refuse(
+                "The recording files changed. Nothing was sent. Check what processing will send.",
+            );
         }
+        let plan = match self.processing_plan(&recording, settings) {
+            Ok(plan) => plan,
+            Err((why, _)) => return self.acts.refuse(why),
+        };
+        let replace = if confirm {
+            if self.replacement(&recording).is_none() {
+                return;
+            }
+            self.confirm_again.take().map(|(_, question)| question)
+        } else if plan.replacing() {
+            self.confirm_again = Some((plan, Replace::of(&recording.path)));
+            return;
+        } else {
+            self.confirm_again = None;
+            None
+        };
         let Some((note, context)) = self.processing_context(book) else {
             return;
         };
@@ -979,8 +1034,8 @@ impl Sessions {
                 codex_program: "codex".into(),
                 replace,
             },
-            recording.audio,
-            settings.key_loader(recording.audio),
+            plan,
+            settings.key_loader(plan.audio),
         );
         self.job = Some((job, session));
     }
@@ -1007,10 +1062,18 @@ impl Sessions {
         let subject = format!("“{label}” · {title}");
         let step = format!("It stopped at “{}”.", job.progress.words());
         let (clip, status, words) = match result {
-            Ok(warning) => {
-                let clip = warning.map_or(Clip::Processed, |_| Clip::Warned);
+            Ok(Some(_)) => (
+                Clip::Warned,
+                None,
+                format!("Check the warning for {subject} before you use the result."),
+            ),
+            Ok(None) => {
                 let next = "Read the result, and add the events you want to the Timeline.";
-                (clip, None, format!("“{label}” is processed. {next}"))
+                (
+                    Clip::Processed,
+                    None,
+                    format!("{subject} is processed. {next}"),
+                )
             }
             Err(error) if error == processing::CANCELLED => {
                 let advice = job.cancellation_advice();
@@ -1125,7 +1188,16 @@ impl Sessions {
             old.short_of = new.short_of;
         } else {
             new.places = old.places;
-            new.near(old.place().time);
+            if old.made == Made::Transcript
+                && old.error.is_none()
+                && new.full_text.starts_with(old.full_text.as_ref())
+                && old.part < new.parts.len()
+            {
+                // The selected part still owns its scroll. Find indexes the longer text.
+                new.show(old.part, ReadingScroll::Appended);
+            } else {
+                new.near(old.place().time);
+            }
             *old = new;
         }
     }
@@ -1150,6 +1222,14 @@ impl Sessions {
         if error.is_none() && body.trim().is_empty() {
             error = Some(format!("{} has no text.", made.path(path).display()));
         }
+        let short_of = if made == Made::Transcript && error.is_none() {
+            processing::transcript_short_of(path, &text).unwrap_or_else(|why| {
+                error = Some(why);
+                None
+            })
+        } else {
+            None
+        };
         let mut reading = Reading {
             recording: path.to_owned(),
             title: recording_title(path),
@@ -1157,9 +1237,7 @@ impl Sessions {
             summary: (made == Made::Summary && error.is_none())
                 .then(|| crate::sessions::nested_in_note(format!("{preface}{body}").trim())),
             error,
-            short_of: (made == Made::Transcript)
-                .then(|| processing::transcript_short_of(path))
-                .flatten(),
+            short_of,
             parts: parts_of(&body),
             full_text: body.into(),
             part: 0,
