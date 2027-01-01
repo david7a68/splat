@@ -577,9 +577,10 @@ fn takes_asks_with_margin(
         outer.set(window.take_autoscroll());
     });
     let handle = handle.clone();
-    let after = super::on_prepaint(move |bounds, window, cx| {
+    let after = super::on_prepaint(move |_, window, cx| {
         if super::layer::of(window, cx).grid_columns.is_some() {
-            let over = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
+            // A column extends EDGE_ROOM to the left of the frame that holds this probe.
+            let over = window.insert_hitbox(handle.bounds(), gpui::HitboxBehavior::Normal);
             hitbox.set(Some(over.id));
         }
         use super::reveal::Align;

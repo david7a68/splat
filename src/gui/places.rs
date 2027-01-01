@@ -204,7 +204,7 @@ fn navigate(
     if root.modal_open(window, cx) {
         return;
     }
-    pages::canvas::history(root, true);
+    pages::canvas::history(root, true, window, cx);
     let from = root.app.page;
     if !root.places.go(step, choice, &mut root.app) {
         return;
@@ -235,7 +235,7 @@ pub(crate) fn observe(root: &mut SplatRoot, window: &Window, cx: &mut Context<Sp
         root.ctx.request_repaint();
     }
     root.app.follow_form();
-    pages::canvas::history(root, false);
+    pages::canvas::history(root, false, window, cx);
 }
 
 pub(crate) fn history(

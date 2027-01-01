@@ -505,6 +505,10 @@ Compare the six `empty-event-note` captures with `event-note-end`. The hint wrap
 bar. A longer note scrolls to its last line. To try it, expand Travel in a Session with Outline
 and Lookup open. Click below the hint in **Notes**. Type four lines and use Ctrl+Home and Ctrl+End.
 
+For the scrolling sample on a plane, run
+`devenv shell -- gui-test the_wheel_over_a_card_leaves_the_card_that_it_covers`.
+The wheel in the gutter before the words scrolls the note. Over a second card, the covered note stays put.
+
 The gallery tests run with `devenv shell -- gui-test gui::gallery -- gui::tests::the_kit_parts_work`.
 
 ### Test a layout

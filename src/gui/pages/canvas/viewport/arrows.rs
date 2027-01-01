@@ -264,8 +264,12 @@ impl Line {
 
     /// The Small line has XS padding on each side. The press target reserves S.
     fn words(&self) -> Rect {
-        let width = (self.route.width - (S - XS) * 2.).min(self.label.size.width);
-        Rect::centered_at(self.label.center(), size(width, Type::Small.line_px()))
+        self.words_at(self.label)
+    }
+
+    fn words_at(&self, label: Rect) -> Rect {
+        let width = (self.route.width - (S - XS) * 2.).min(label.size.width);
+        Rect::centered_at(label.center(), size(width, Type::Small.line_px()))
     }
 }
 
@@ -358,8 +362,26 @@ fn place_labels(
             .chain(by.into_iter().take(2).chain(beside).map(place))
             .filter(clear_ends)
             .find(|r| free(&taken, *r))
-            .or_else(|| on_curve().find(|r| free(&taken, *r)))
-            .or_else(|| nearby().filter(clear_ends).find(|r| clear(&taken, *r)))
+            .or_else(|| {
+                // Keep the words in a gap if both rings can still show. Use the same
+                // test as the drag targets, including their transparent margins.
+                let gap = on_curve().find(|r| free(&taken, *r));
+                if let Some(at) = gap {
+                    let words = line.words_at(at);
+                    let with_words = end_targets(&line.route, view, |_| false, Some(words));
+                    if handles
+                        .iter()
+                        .zip(with_words)
+                        .all(|(before, after)| before.is_none() || after.is_some())
+                    {
+                        return gap;
+                    }
+                }
+                nearby()
+                    .filter(clear_ends)
+                    .find(|r| clear(&taken, *r))
+                    .or(gap)
+            })
             // Keep titles clear even if a handle has to give way.
             .or_else(|| nearby().find(|r| clear(&taken, *r)))
         {

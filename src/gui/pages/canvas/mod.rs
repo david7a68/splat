@@ -64,6 +64,9 @@ pub(crate) struct State {
     reconnect: actions::State,
     blank: viewport::State,
     board_focus: Option<gpui::FocusHandle>,
+    /// The place on the board survives a trip to the toolbar or a menu.
+    /// It belongs to this visit, never to a selection or a keyboard action.
+    visit_group: Option<(Revision, String)>,
 }
 
 struct Selection {
@@ -688,6 +691,37 @@ impl State {
         self.active.open.get(self.active.current.as_ref()?)
     }
 
+    fn note_group(&mut self, visible: bool, window: &Window, cx: &gpui::App) {
+        let Some(tab) = self
+            .tab()
+            .filter(|tab| visible && !tab.unreadable && tab.selection.is_none())
+        else {
+            self.visit_group = None;
+            return;
+        };
+        if let Some(id) = tab.view.group_visit(&tab.board, window, cx) {
+            if self.visit_source() != Some(id) {
+                self.visit_group = Some((tab.opened, id.to_owned()));
+            }
+        } else if self.visit_source().is_none()
+            || self
+                .board_focus
+                .as_ref()
+                .is_some_and(|area| area.contains_focused(window, cx))
+        {
+            self.visit_group = None;
+        }
+    }
+
+    fn visit_source(&self) -> Option<&str> {
+        let tab = self.tab()?;
+        tab.selected().or_else(|| {
+            let (opened, id) = self.visit_group.as_ref()?;
+            (*opened == tab.opened && tab.board.card(id).is_some_and(canvas::Card::is_group))
+                .then_some(id)
+        })
+    }
+
     fn tab_mut(&mut self) -> Option<&mut Tab> {
         self.active.open.get_mut(self.active.current.as_ref()?)
     }
@@ -1262,7 +1296,7 @@ impl Subject {
             error(root, format!("Check {}. {why}", self.file.path()));
         } else {
             choose_card(root, &self.card);
-            history(root, false);
+            history(root, false, window, cx);
             root.app.world_page.reveal(self.campaign, self.file.id());
             root.show_page(crate::Page::World, cx);
             window.focus(&root.focus, cx);
@@ -1401,7 +1435,7 @@ fn card_visit(root: &SplatRoot, tab: &Tab, id: Option<&str>) -> CardVisit {
 }
 
 fn jump(root: &mut SplatRoot, from: Option<&str>, to: &str) {
-    let from = from.or_else(|| selected(root));
+    let from = from.or_else(|| root.pages.canvas.visit_source());
     if !connect_mode(root)
         && from != Some(to)
         && let Some(tab) = root.pages.canvas.tab()
@@ -1879,7 +1913,7 @@ pub(crate) fn poll(root: &mut SplatRoot, activated: bool) {
 
 /// Keep the places of Back and Forward in step with the canvases. A tab's first revision follows
 /// a rename: its name alone can be used again. A step reads each canvas that it can reach.
-pub(crate) fn history(root: &mut SplatRoot, navigating: bool) {
+pub(crate) fn history(root: &mut SplatRoot, navigating: bool, window: &Window, cx: &gpui::App) {
     let Some(campaign) = root.app.campaigns.active_id() else {
         return;
     };
@@ -1920,9 +1954,10 @@ pub(crate) fn history(root: &mut SplatRoot, navigating: bool) {
             !tab.unreadable
         });
     }
+    state.note_group(visible, window, cx);
     if visible && root.places.card().is_some() {
         let tab = root.pages.canvas.tab().filter(|tab| !tab.unreadable);
-        let current = tab.map(|tab| card_visit(root, tab, tab.selected()));
+        let current = tab.map(|tab| card_visit(root, tab, root.pages.canvas.visit_source()));
         root.places.follow_selection(current);
     }
 }

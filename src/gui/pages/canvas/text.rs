@@ -593,7 +593,7 @@ pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyEle
         let revision = board.revision();
         let (message, save, discard) = if new_card && !v.card.words.is_empty() {
             let help =
-                kit::secondary_text("This card is new. Saving adds it to the current canvas.");
+                kit::secondary_text("This card is not on the current canvas. Saving adds it.");
             (message.detail(help), "Add card", "Discard draft")
         } else {
             (message, OVERWRITE_DRAFT, RELOAD_DRAFT)

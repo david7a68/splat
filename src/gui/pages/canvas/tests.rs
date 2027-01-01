@@ -317,6 +317,14 @@ fn canvas_layout() {
             shell.click("Card Fallow Reach");
             shell.expect_unclipped("Set place");
             shell.capture_step("world-canvas-20__place");
+            assert!(!shell.shows_text("Type to add a text card"));
+            shell.press("escape");
+            shell.expect_focus("Canvas area");
+            shell.expect_words("Type to add a text card");
+            assert_eq!(shell.expect_unclipped("Canvas area"), area);
+            assert_eq!(shell.expect_unclipped("Add note"), add);
+            shell.capture_layout("world-canvas__type");
+            shell.click("Card Fallow Reach");
             shell.click("Set place");
             shell.expect_unclipped("Find a location");
             shell.press("escape escape");
@@ -1059,6 +1067,37 @@ fn obsidian_canvas_layout() {
             let link = shell.expect_unclipped(Query::link("Setting"));
             assert!(link.size.height >= px(24.) && link.size.width >= px(24.));
             shell.capture_step("world-canvas-text__one-line");
+
+            // Compare the actual ink, not the unclipped line boxes reported by Markdown.
+            // The last card has room for the full Display line with both insets.
+            let headings = [("short", 44), ("middle", 48), ("full", 56)];
+            let nodes = short["nodes"].as_array_mut().unwrap();
+            nodes.retain(|node| node["id"] != "tide" && node["id"] != "url");
+            for (i, (id, height)) in headings.iter().enumerate() {
+                nodes.push(json!({"id":id, "type":"text", "text":"# Harpy",
+                    "x":20, "y":48 + 60 * i, "width":260, "height":height}));
+            }
+            short["edges"] = json!([]);
+            write(shell, BOARD, &short.to_string());
+            shell.focus_window_again();
+            shell.capture_layout("world-canvas-text__headings");
+            let picture = shell.screenshot();
+            let ink = headings.map(|(id, _)| {
+                let text = shell.expect_bounds(&format!("Canvas text {id}"), "the heading");
+                let line = Type::Display.line_px().as_f32() as usize;
+                (0..line)
+                    .filter(|y| {
+                        let at = text.origin + point(px(0.), px(*y as f32));
+                        let row = gpui::Bounds::new(at, gpui::size(px(120.), px(1.)));
+                        shell.paints(&picture, row, crate::gui::theme::colors().text)
+                    })
+                    .count()
+            });
+            assert!(ink[2] > 0, "the reference heading has ink");
+            assert_eq!(
+                ink, [ink[2]; 3],
+                "visible rows of Harpy at 44, 48 and 56 px"
+            );
             write(shell, BOARD, &original);
             shell.focus_window_again();
             let tide = "Canvas item The tide turns at midnight.";
@@ -2760,7 +2799,7 @@ fn a_double_click_places_a_card() {
 
 #[test]
 fn text_visits_finish_before_the_next_action() {
-    let _ = crate::gui::harness::layouts("session-text-at-once", Seed::Campaign, |shell| {
+    let views = crate::gui::harness::layouts("session-text-at-once", Seed::Campaign, |shell| {
         new_session_on_page(shell, "A tide");
         shell.choose_menu("Left panel view", "Canvas");
         shell.type_in("New canvas", "Low water");
@@ -2810,8 +2849,18 @@ fn text_visits_finish_before_the_next_action() {
         shell.expect_contains("Add a second card first.");
         shell.expect_no_target("Choose target", "there is no second card");
         shell.capture_step("session-canvas-text__single-key");
+        let add = shell.expect_unclipped("Add note");
         shell.press("escape");
+        shell.expect_focus("Canvas area");
+        assert_eq!(shell.expect_unclipped("Add note"), add);
+        let room = shell.expect_unclipped("Canvas area").size;
+        let cue = |shell: &mut Shell| {
+            shell.shows_text("Type to add a text card") || shell.shows_text("Type for a card")
+        };
+        assert!(cue(shell));
+        shell.capture_layout("session-canvas__type");
         shell.type_text("Another ferry");
+        assert!(!cue(shell));
         shell.update_and_notify(crate::gui::SplatRoot::checkpoint_for_close);
         let card = board(shell);
         assert_eq!(card.cards().len(), 2);
@@ -2845,7 +2894,11 @@ fn text_visits_finish_before_the_next_action() {
             shell.expect_contains("stays because you have unsaved changes");
             assert_eq!(read(shell, file), "# A ferry at dusk\n");
         }
+        room
     });
+    assert!(views.minimum.width < views.compact.width && views.compact.width < views.desktop.width);
+    assert!(views.desktop.width < views.full_4k.width);
+    assert!(views.minimum.height < views.narrow.height && views.desktop.height < views.tall.height);
 }
 
 #[test]
@@ -2955,7 +3008,7 @@ fn a_new_text_card_review_shows_what_will_be_added() {
             shell.click_through(&["Keep draft", "Review text"]);
         },
         |shell| {
-            shell.expect_words("This card is new. Saving adds it to the current canvas.");
+            shell.expect_words("This card is not on the current canvas. Saving adds it.");
             shell.expect_unclipped("Add card");
             shell.expect_unclipped("Discard draft");
             let width = shell.expect_unclipped("Your draft").size.width;
@@ -3058,6 +3111,36 @@ fn pasted_text_survives_sync_and_restart() {
     shell.insert_text("At dusk with [[Mara Venn]]");
     assert_eq!(shell.update(|root, _, _| rename_mara(root)), None);
     assert!(read(&mut shell, BOARD).contains("At dusk with [[Mara Vane]]"));
+    // The card can be absent even after a successful idle save in this visit.
+    let mut shell = world("canvas-removed-after-save", 1200., 800.);
+    let outside = read(&mut shell, BOARD).replace("Goes home?", "By ferry");
+    shell.click("Card Mara Venn");
+    shell.press("escape");
+    shell.type_text("Low water");
+    shell.advance_clock(SECOND * 2);
+    shell.settle();
+    shell.expect_unclipped("Text card · Saved");
+    assert_eq!(
+        board(&mut shell).cards().last().unwrap().caption(),
+        "Low water"
+    );
+    shell.press("ctrl-end");
+    shell.insert_text(" at dusk");
+    write(&mut shell, BOARD, &outside);
+    shell.focus_window_again();
+    shell.expect_words("This card is not on the current canvas. Saving adds it.");
+    shell.expect_no_target(crate::design::OVERWRITE_DRAFT, "the card was removed");
+    assert_eq!(read(&mut shell, BOARD), outside);
+    shell.click("Add card");
+    let restored = board(&mut shell);
+    assert_eq!(
+        restored.cards().last().unwrap().caption(),
+        "Low water at dusk"
+    );
+    assert_eq!(restored.edges()[0].label, "By ferry");
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), outside);
+
     let mut shell = world("canvas-recovered", 1200., 800.);
     let before = read(&mut shell, BOARD);
     shell.click("Card Mara Venn");
@@ -3069,7 +3152,7 @@ fn pasted_text_survives_sync_and_restart() {
     pick_card(&mut shell, "Mara Venn");
     assert_eq!(selected(&mut shell).as_deref(), Some("mara"));
     shell.click("Review text");
-    shell.expect_words("This card is new. Saving adds it to the current canvas.");
+    shell.expect_words("This card is not on the current canvas. Saving adds it.");
     shell.expect_unclipped("Discard draft");
     shell.expect_no_target(crate::design::OVERWRITE_DRAFT, "there is no saved card");
     shell.click("Add card");
@@ -3092,7 +3175,7 @@ fn pasted_text_survives_sync_and_restart() {
         if later {
             shell.capture("canvas-review-first");
         }
-        shell.expect_words("This card is new. Saving adds it to the current canvas.");
+        shell.expect_words("This card is not on the current canvas. Saving adds it.");
         shell.click("Add card");
         let told = shell.shows_text(super::text::CHOOSE_FIRST);
         assert!(!told, "the reason ends with the review");
@@ -6046,6 +6129,8 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     let start = shell.expect_unclipped("Card Mara Venn").center();
     let marker = shell.expect_unclipped("Card Old quay");
     shell.drag(start, start + point(px(20.), px(20.)));
+    shell.expect_unclipped("Flood");
+    shell.expect_unclipped("Low water");
     shell.capture("session-canvas__narrow-fit__1200x800");
     assert_eq!(
         shell.expect_unclipped("Card Old quay"),
@@ -6678,6 +6763,55 @@ fn back_and_forward_follow_the_cards() {
         outside.remove_cards(&["toll".to_owned()].into()).unwrap();
         shell.press("alt-right");
         expect(&mut shell, "guild", "a removed card is passed over");
+
+        // A group outside the view is a destination even though it is never selected.
+        let mut file: serde_json::Value = serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
+        file["nodes"].as_array_mut().unwrap().push(json!({
+            "id":"bank", "type":"group", "label":"Far bank",
+            "x":2400, "y":0, "width":300, "height":200
+        }));
+        write(&mut shell, BOARD, &file.to_string());
+        shell.focus_window_again();
+        pick_card(&mut shell, "Far bank");
+        shell.expect_focus("Canvas item Far bank");
+        shell.press("alt-left");
+        expect(&mut shell, "guild", "Back from a group");
+        shell.press("alt-right");
+        shell.expect_focus("Canvas item Far bank");
+        shell.expect_target("Resize Far bank", "Forward restores the group handles");
+        assert_eq!(selected(&mut shell), None);
+
+        shell.right_click("Go back");
+        shell.click(&*format!("Iron Factors · Low water · {page}"));
+        expect(&mut shell, "guild", "Back through the menu");
+        shell.press("alt-right");
+        shell.expect_focus("Canvas item Far bank");
+        shell.expect_target("Resize Far bank", "a menu keeps the source group");
+        assert_eq!(selected(&mut shell), None);
+
+        pick_card(&mut shell, "Iron Factors");
+        expect(&mut shell, "guild", "leaving a group through the picker");
+        shell.press("alt-left");
+        shell.expect_focus("Canvas item Far bank");
+        shell.expect_target("Resize Far bank", "Back restores the group handles");
+        assert_eq!(selected(&mut shell), None);
+
+        let empty = shell.expect_unclipped("Canvas area").bottom_right() - point(px(32.), px(32.));
+        shell.click_at(empty);
+        shell.expect_focus("Canvas area");
+        pick_card(&mut shell, "Iron Factors");
+        shell.press("alt-left");
+        shell.expect_focus("Canvas area");
+        shell.expect_no_target("Resize Far bank", "the board replaced the group");
+        pick_card(&mut shell, "Far bank");
+        shell.press("alt-left");
+        shell.expect_focus("Canvas area");
+        shell.press("alt-right");
+        shell.expect_focus("Canvas item Far bank");
+        shell.press("delete");
+        assert!(board(&mut shell).card("bank").is_none());
+        shell.press("ctrl-z");
+        assert!(board(&mut shell).card("bank").is_some());
     }
 }
 
@@ -8283,6 +8417,19 @@ fn the_wheel_over_a_card_leaves_the_card_that_it_covers() {
         "the board moves, and the covered note keeps its place"
     );
     shell.capture("world-canvas__covered-card__1200x800");
+
+    wheel(&mut shell, shared, 20.);
+    shell.click("Card Mara Venn");
+    let (front, words) = places(&mut shell);
+    let reading = shell.expect_unclipped("Reading area");
+    let gutter = point(reading.left() - XS, reading.center().y);
+    assert!(back.contains(&gutter));
+    wheel(&mut shell, gutter, -20.);
+    assert_eq!(
+        places(&mut shell),
+        (front, words - px(20.)),
+        "the left gutter scrolls the note"
+    );
 }
 
 #[test]
@@ -8825,7 +8972,110 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
         let saved = board(&mut shell);
         assert!(saved.edge("first").is_some() && saved.edge("second").is_some());
         assert!(saved.edge("third").is_none());
+
+        // The same numbers identify a card in its action bar, even without any arrows.
+        file["edges"] = json!([]);
+        file["nodes"].as_array_mut().unwrap().push(json!({
+            "id":"far", "type":"text", "text":"Far", "x":0, "y":2000, "width":160, "height":80
+        }));
+        write(&mut shell, BOARD, &file.to_string());
+        shell.focus_window_again();
+        shell.click("Canvas text upper");
+        assert_eq!(selected(&mut shell).as_deref(), Some("upper"));
+        let remove = shell.expect_unclipped("Remove from canvas");
+        shell.hint_at(remove.center(), "Remove Clue 1 and its arrows.");
+        shell.click("Draw arrow");
+        let cancel = shell.expect_unclipped("Cancel");
+        shell.hint_at(cancel.center(), "Cancel the arrow from Clue 1");
+        pan(&mut shell, 0., -60.);
+        shell.expect_unclipped("Show selected card · Clue 1");
     }
+}
+
+#[test]
+fn both_ends_of_a_stacked_arrow_work_at_reduced_zoom() {
+    let views = crate::gui::harness::layouts("canvas-stacked-zoom", Seed::Campaign, |shell| {
+        low_water(shell);
+        let words = "The last ferry leaves at sunset";
+        let mut file: serde_json::Value = serde_json::from_str(&read(shell, BOARD)).unwrap();
+        file["nodes"][3]["y"] = json!(316);
+        file["nodes"].as_array_mut().unwrap().extend([
+            json!({"id":"south","type":"text","text":"South","x":0,"y":1600,"width":220,"height":100}),
+            json!({"id":"east","type":"text","text":"East","x":2800,"y":0,"width":220,"height":100}),
+        ]);
+        file["edges"] = json!([{"id":"trip", "fromNode":"mara", "toNode":"guild",
+            "fromSide":"bottom", "toSide":"top", "label":words}]);
+        let original = file.to_string();
+        write(shell, BOARD, &original);
+        shell.click_through(&["World", "Canvases"]);
+        let area = shell.expect_unclipped("Canvas area");
+        let gap = |shell: &mut Shell| {
+            let a = shell.expect_bounds("Canvas card Mara Venn", "above the arrow");
+            let b = shell.expect_bounds("Canvas card Iron Factors", "below the arrow");
+            point(a.center().x, (a.bottom() + b.top()) / 2.)
+        };
+        for zoom in [100, 75] {
+            if zoom == 75 {
+                let position = gap(shell);
+                shell.in_window(|window, cx| {
+                    window.dispatch_event(
+                        gpui::PlatformInput::Pinch(gpui::PinchEvent {
+                            position,
+                            delta: -0.25,
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                });
+            }
+            shell.expect_unclipped(&format!("Actual size · {zoom}%"));
+            let middle = gap(shell);
+            hover(shell, middle);
+            let ends = [
+                "Move the start of Mara Venn → Iron Factors",
+                "Move the end of Mara Venn → Iron Factors",
+            ];
+            for state in ["hover", "selected"] {
+                if state == "selected" {
+                    shell.click_at(middle);
+                    shell.expect_unclipped("Remove arrow");
+                }
+                shell.capture_layout(&format!("world-canvas__ferry-{zoom}-{state}"));
+                let label = shell.expect_text(words.into());
+                let [start, end] = ends.map(|name| shell.expect_unclipped(name));
+                assert!(!start.inset(px(0.5)).intersects(&end));
+                for hit in [start, end] {
+                    assert!(hit.size.width >= px(24.) && hit.size.height >= px(24.));
+                    let ring =
+                        gpui::Bounds::centered_at(hit.center(), gpui::size(px(12.), px(12.)));
+                    assert!(!ring.intersects(&label), "{zoom}%: {ring:?} over {label:?}");
+                }
+                for name in ["Card Mara Venn", "Card Iron Factors"] {
+                    assert!(!label.intersects(&shell.expect_bounds(name, "the card title")));
+                }
+            }
+            for (handle, field) in ends.into_iter().zip(["fromNode", "toNode"]) {
+                let from = shell.expect_unclipped(handle).center();
+                let to = shell.expect_unclipped("Card Fallow Reach").center();
+                shell.drag(from, to);
+                let saved: serde_json::Value = serde_json::from_str(&read(shell, BOARD)).unwrap();
+                assert_eq!(saved["edges"][0][field], "reach");
+                shell.press("ctrl-z");
+                assert_eq!(read(shell, BOARD), original);
+            }
+            shell.press("escape");
+        }
+        whole_targets("Canvas card ", area) + whole_targets("Canvas item ", area)
+    });
+    assert!(views.tall < views.full_4k, "{views:?}");
+    assert!(
+        views.minimum < views.narrow && views.narrow < views.desktop,
+        "{views:?}"
+    );
+    assert!(
+        views.compact < views.desktop && views.desktop < views.tall,
+        "{views:?}"
+    );
 }
 
 #[test]
