@@ -3433,6 +3433,11 @@ fn fight_layouts() {
             assert!(shown, "{name} hides {last} and does not say so");
         }
         shell.capture_step("fight-phases__18-two-conditions");
+        if shell.size().width >= px(1200.0) {
+            shell.expect_unclipped(&*due);
+            shell.expect_unclipped(&ember_result("Cinder Wolf 6", "DEX saved (16)"));
+            shell.expect_unclipped("Half damage for Cinder Wolf 6");
+        }
         shell.click("Stop action");
         // The note keeps its icon beside a long effect and beside what waits. A press opens its
         // field. A narrow row can have no room for the icon beside a count or two states that always

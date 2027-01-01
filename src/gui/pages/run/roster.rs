@@ -1731,7 +1731,7 @@ fn tools(
     })
 }
 
-fn row_result(run: &Run, index: usize, fits: impl Fn(&str) -> bool) -> Option<String> {
+fn row_result(run: &Run, index: usize, fits: impl Fn(&str, &str) -> bool) -> Option<String> {
     if run.page.inline_total(index) && Run::invalid_total(&run.total_text(index)) {
         return Some("Enter a whole number.".into());
     }
@@ -1748,7 +1748,7 @@ fn row_result(run: &Run, index: usize, fits: impl Fn(&str) -> bool) -> Option<St
     {
         let short = ability.chars().take(3).collect::<String>().to_uppercase();
         let named = format!("{short} {}", words.to_lowercase());
-        if fits(&named) {
+        if fits(&words, &named) {
             return Some(named);
         }
     }
@@ -1873,22 +1873,21 @@ fn row(
     let stacked = plan.stacked;
     let room = px(room);
     let fitted = |room| States::new(run, index).fitted(p, room, scale, window);
-    let mut result = row_result(run, index, |label| {
-        let width = measure::width(window, Type::Small, label);
-        // Keep the shorter ruling if adding the ability would cost the row a control.
+    let width = |label: &str| measure::width(window, Type::Small, label);
+    let reserve = |label: &str| (theme::S + width(label)).min(room * 0.5);
+    let mut result = row_result(run, index, |short, named| {
+        // A count can already stand for a condition. Only a further loss costs the ability.
         if stacked {
-            width <= room
+            width(named) <= room
         } else {
-            let need = theme::S + width;
-            need <= room * 0.5 && fitted(room - need).2 == 0
+            let need = theme::S + width(named);
+            need <= room * 0.5 && fitted(room - need).2 <= fitted(room - reserve(short)).2
         }
     });
     let words = States::new(run, index).colored();
     let mut state_words: Vec<String> = words.map(|(words, _)| words).collect();
     let beside = result.as_ref().filter(|_| !stacked);
-    let mut taken = beside.map_or(px(0.0), |words| {
-        (theme::S + measure::width(window, Type::Small, words)).min(room * 0.5)
-    });
+    let mut taken = beside.map_or(px(0.0), |words| reserve(words));
     let (mut parts, mut whole, lost) = fitted(room - taken);
     // The result of a roll goes before the mark of the note, the first condition, the count and what
     // waits. The hint has it then.

@@ -4258,7 +4258,8 @@ first condition can be cut to a few letters, and the level of Exhaustion always 
 its word or its number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has its
 room before the other states. Beside a pending save, keep the failed death save count even if
 the successful count has to move to the hint. When there is no room for the result of a roll too,
-the hint has it.
+the hint has it. Beside a pending concentration save, name the ability of a completed save
+when it fits without losing another control or count.
 Last come the facts: a side of its own, `as <creature>` for an NPC with a stat block, changes, loot and the
 other sync states. They have their room before the words of the note. The accessible name holds every word. While an action
 takes targets, the conditions, the note, the count and the facts of a possible target are a part of it, so a click on
