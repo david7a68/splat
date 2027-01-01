@@ -124,7 +124,7 @@ const RULES: &[Rule] = &[
             "Heading :: Section",
             "markdown !::",
         ]),
-        fix: "Draw DM screen prose with `kit::TileProse` or the pinned reader",
+        fix: "Use `kit::TileProse`, `kit::note_editor::tile` or the pinned reader on the DM screen",
         bad: &["use kit::NoteEditor as Editor;"],
         good: &["fn f() { kit::TileProse::new(id, words); kit::markdown::link_index_of(cx); }"],
     },
@@ -266,7 +266,7 @@ const RULES: &[Rule] = &[
     Rule {
         name: "undo-by-hand",
         within: GUI,
-        except: &["src/gui/kit/undo_key.rs"],
+        except: &["src/gui/kit/button.rs"],
         find: Any(&["icons :: UNDO"]),
         fix: "Use `kit::acts` or `kit::undo_button` for Undo",
         bad: &["fn f() { button.icon(icons::UNDO); }"],

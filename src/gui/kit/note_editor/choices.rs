@@ -48,7 +48,7 @@ pub(crate) enum LinkKey {
     Command(Command),
 }
 
-impl crate::gui::kit::Identity for LinkKey {}
+impl crate::gui::kit::Identity<LinkView> for LinkKey {}
 
 #[derive(Default)]
 pub(crate) struct Found {

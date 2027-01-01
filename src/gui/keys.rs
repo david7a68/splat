@@ -41,12 +41,12 @@ kit::key_table::actions! {
         PreviousPane [Chord::Shift("f6")] => "Go to the previous pane",
         NextTab [Chord::Ctrl("tab")] => "Go to the next tab in this pane, or on the page",
         PreviousTab [Chord::CtrlShift("tab")] => "Go to the previous tab",
-        Escape [Chord::Plain("escape")] =>
+        Escape [key_table::ESCAPE] =>
             "Close the menu, the dialog or the panel, or go back to the list. A field that you write in comes first",
         ClosePanel [Chord::Ctrl("w")] => "Close the open side panel",
         Reload [Chord::Plain("f5")] => "Read the files from disk again",
-        Undo [Chord::Ctrl("z")] => "Undo typing, a fight step or the last action",
-        Redo [Chord::CtrlShift("z")] => "Redo the last step taken back",
+        Undo [key_table::UNDO] => "Undo typing, a fight step or the last action",
+        Redo [key_table::REDO] => "Redo the last step taken back",
         Settings [Chord::Ctrl(",")] => "Open Settings",
         LargerText [Chord::Ctrl("="), Chord::Ctrl("+")] => "Make the text larger",
         SmallerText [Chord::Ctrl("-")] => "Make the text smaller",
@@ -101,9 +101,9 @@ struct OpenPage(Page);
 
 /// The keys whose order the app's rows say. A page's own row of one is its step in that order.
 const ORDERED: &[Chord] = &[
-    Chord::Plain("escape"),
-    Chord::Ctrl("z"),
-    Chord::CtrlShift("z"),
+    key_table::ESCAPE,
+    key_table::UNDO,
+    key_table::REDO,
     Chord::Ctrl("tab"),
     Chord::CtrlShift("tab"),
 ];

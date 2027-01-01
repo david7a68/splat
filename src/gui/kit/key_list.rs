@@ -18,7 +18,7 @@ const SPACE_WORDS: &str = "row-space";
 
 /// Read before the Keys panel takes focus. Without a separate Space action,
 /// both keys do what a click on the row does.
-pub(crate) fn action_words(window: &Window) -> (Option<SharedString>, Option<SharedString>) {
+pub fn action_words(window: &Window) -> (Option<SharedString>, Option<SharedString>) {
     let stack = window.context_stack();
     let list = stack.iter().rev().find(|context| context.contains(WALKS));
     let get = |name| list.and_then(|context| context.get(name).cloned());
@@ -82,7 +82,7 @@ struct Line {
 }
 
 impl KeyList {
-    pub(crate) fn moving(key: &Keystroke) -> bool {
+    pub fn moving(key: &Keystroke) -> bool {
         ListCommand::from_key(key, false).is_some_and(|act| act != ListCommand::Open)
             || super::key_table::find(TREE_KEYS, &key.key, key.modifiers, false).is_some()
     }
@@ -262,7 +262,7 @@ impl KeyList {
         take
     }
 
-    fn start_at(&mut self, id: Option<&SharedString>, index: &dyn RowIds) {
+    fn start_at<V>(&mut self, id: Option<&SharedString>, index: &dyn RowIds<V>) {
         if let Some(id) = id
             && let Some(row) = index.row_of(id)
         {
@@ -299,7 +299,7 @@ impl KeyList {
     }
 
     /// The same list stop while its first rows load. A press elsewhere wins.
-    pub(crate) fn loading(&mut self, words: Div, window: &Window, cx: &mut App) -> Div {
+    pub fn loading(&mut self, words: Div, window: &Window, cx: &mut App) -> Div {
         let focus = self.focus_handle(cx);
         super::pane_step::home(focus.clone(), window, cx);
         super::focus::tab_stop(words, &focus, super::focus::Ring::Edge, window, cx)
@@ -474,14 +474,14 @@ pub fn move_item(up: bool) -> super::MenuItem {
     super::MenuItem::new(row.words).icon(icon).key(row.keys())
 }
 
-pub(crate) fn keys_of(key: RowAction) -> String {
+pub fn keys_of(key: RowAction) -> String {
     let row = ROW_KEYS.iter().find(|row| row.action == key);
     row.map(KeyRow::keys).unwrap_or_default()
 }
 
 /// Where a command stands in the menu of its row. The menu sorts by this, so no page chooses an order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Place {
+pub enum Place {
     Own,
     Pin,
     Lookup,
@@ -491,7 +491,7 @@ pub(crate) enum Place {
     Delete,
 }
 
-pub(crate) fn in_order<T>(items: impl IntoIterator<Item = (Place, T)>) -> Vec<T> {
+pub fn in_order<T>(items: impl IntoIterator<Item = (Place, T)>) -> Vec<T> {
     let mut items: Vec<_> = items.into_iter().collect();
     items.sort_by_key(|(place, _)| *place);
     items.into_iter().map(|(_, item)| item).collect()
@@ -499,7 +499,7 @@ pub(crate) fn in_order<T>(items: impl IntoIterator<Item = (Place, T)>) -> Vec<T>
 
 pub struct RowCommand<V> {
     key: Option<RowAction>,
-    pub(crate) place: Place,
+    pub place: Place,
     words: SharedString,
     blocked: Option<SharedString>,
     detail: Option<SharedString>,
@@ -531,7 +531,7 @@ impl<V: 'static> RowCommand<V> {
         }
     }
 
-    pub(crate) fn at(mut self, place: Place) -> Self {
+    pub fn at(mut self, place: Place) -> Self {
         self.place = place;
         self
     }
@@ -562,7 +562,7 @@ impl<V: 'static> RowCommand<V> {
         })
     }
 
-    pub(crate) fn into_item(self, object: &str, cx: &Context<V>) -> super::MenuItem {
+    pub fn into_item(self, object: &str, cx: &Context<V>) -> super::MenuItem {
         let act = self.act;
         let mut item = super::MenuItem::keyed(format!("{object}:{}", self.words), self.words)
             .blocked(self.blocked)
@@ -609,7 +609,8 @@ pub fn visit(_rows: usize) {
     VISITS.set(VISITS.get() + _rows);
 }
 
-pub trait RowIds {
+/// The stable keys of the rows in a view. A view can use its model's existing index.
+pub trait RowIds<V> {
     fn id(&self, row: usize) -> Option<SharedString>;
     fn row_of(&self, id: &str) -> Option<usize>;
     /// The object does not exist now. A page says it when it then opens another object by itself.
@@ -640,17 +641,29 @@ impl RowIndex {
     pub fn len(&self) -> usize {
         self.ids.len()
     }
-}
 
-impl RowIds for RowIndex {
-    fn id(&self, row: usize) -> Option<SharedString> {
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
+    pub fn id(&self, row: usize) -> Option<SharedString> {
         visit(1);
         self.ids.get(row).cloned().flatten()
     }
 
-    fn row_of(&self, id: &str) -> Option<usize> {
+    pub fn row_of(&self, id: &str) -> Option<usize> {
         visit(1);
         self.rows.get(id).copied()
+    }
+}
+
+impl<V> RowIds<V> for RowIndex {
+    fn id(&self, row: usize) -> Option<SharedString> {
+        self.id(row)
+    }
+
+    fn row_of(&self, id: &str) -> Option<usize> {
+        self.row_of(id)
     }
 }
 
@@ -729,7 +742,7 @@ mod keys_move {
     }
 }
 
-type IndexOf<V> = Rc<dyn Fn(&mut V) -> Rc<dyn RowIds>>;
+type IndexOf<V> = Rc<dyn Fn(&mut V) -> Rc<dyn RowIds<V>>>;
 type CommandsOf<V> = Rc<dyn Fn(&mut V, &str) -> Vec<RowCommand<V>>>;
 type ShowsMenu = Rc<dyn Fn(&str) -> bool>;
 type Keeps<V> = Rc<dyn Fn(&mut V) -> bool>;
@@ -748,7 +761,7 @@ struct Toggle<V> {
 }
 
 /// A measured row has room below its content for the reason a key could not act.
-pub(crate) fn measured_refusal(why: SharedString) -> Div {
+pub fn measured_refusal(why: SharedString) -> Div {
     use crate::gui::theme::{S, Type, XS};
     super::text(Type::Small, colors().result.warning, why)
         .px(S)
@@ -812,7 +825,7 @@ impl<V: 'static> Keys<V> {
     /// goes to the row of the open object ([`Self::start_at`]), while the list shows it.
     /// `index` names the object of each row, never its place: the list may change between an arrow
     /// and Enter, and the chosen row goes with its object.
-    pub fn new<I: RowIds + 'static>(
+    pub fn new<I: RowIds<V> + 'static>(
         count: usize,
         page: usize,
         owner: impl Fn(&mut V) -> &mut KeyList + 'static,
@@ -826,7 +839,7 @@ impl<V: 'static> Keys<V> {
             toggle: None,
             count,
             page,
-            index: Rc::new(move |view| index(view) as Rc<dyn RowIds>),
+            index: Rc::new(move |view| index(view) as Rc<dyn RowIds<V>>),
             commands: None,
             menus: None,
             start: None,

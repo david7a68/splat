@@ -857,7 +857,7 @@ impl Recent {
     }
 }
 
-impl kit::RowIds for Results {
+impl kit::RowIds<SplatRoot> for Results {
     fn id(&self, row: usize) -> Option<SharedString> {
         (row < self.count).then(|| format!("{}-{row}", self.made).into())
     }

@@ -1,7 +1,6 @@
 //! Working layouts, built with the same templates as the campaign pages.
 use super::{Host, kit, theme};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
-use kit::RowIds as _;
 use std::rc::Rc;
 use theme::{Density, READER_MEASURE, S};
 

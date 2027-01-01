@@ -1,9 +1,14 @@
 //! The spelling of the words in view, with the campaign's own words and names.
 use super::layer;
-use crate::design::ResultOrder;
+use crate::design::{ResultOrder, memo::Revision};
 use crate::gui::theme::{HAIRLINE_WIDTH, XS, colors};
+use crate::state_context::{StateContext, Waker};
 use gpui::{App, Bounds, EntityId, Pixels, Window, point};
-use splat_content_ui::spelling::{self, File};
+use splat_content_ui::{
+    lookup::ContentIndex,
+    persistence::Campaign,
+    spelling::{self, File},
+};
 use splat_note_editor::table::Cell;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -17,10 +22,10 @@ pub(super) struct State {
     root: Option<PathBuf>,
     file: Option<File>,
     checked: Option<Instant>,
-    wake: Option<crate::state_context::Waker>,
+    wake: Option<Waker>,
     campaign_name: Option<String>,
     local_names: HashSet<String>,
-    revisions: Option<(crate::design::memo::Revision, crate::design::memo::Revision)>,
+    revisions: Option<(Revision, Revision)>,
     index: Option<u64>,
     names: spelling::Vocabulary,
     known: HashMap<String, bool>,
@@ -30,11 +35,17 @@ pub(super) struct State {
 
 const EVERY: Duration = Duration::from_secs(2);
 
-pub(crate) fn poll(root: &crate::gui::SplatRoot, window: &Window, cx: &mut App) {
+pub(crate) fn poll<'a>(
+    ctx: &StateContext,
+    campaign: Option<&'a Campaign>,
+    revisions: (Revision, Revision),
+    names: impl Iterator<Item = &'a str>,
+    index: Option<&ContentIndex>,
+    window: &Window,
+    cx: &mut App,
+) {
     let state = &mut layer::of(window, cx).spelling;
-    let app = &root.app;
-    let campaign = app.campaigns.active_campaign();
-    let path = campaign.as_ref().map(|c| &c.path);
+    let path = campaign.map(|c| &c.path);
     if state.root.as_ref() != path {
         *state = State {
             root: path.cloned(),
@@ -43,7 +54,7 @@ pub(crate) fn poll(root: &crate::gui::SplatRoot, window: &Window, cx: &mut App) 
         };
     }
     if let (Some(file), Some(path)) = (&mut state.file, path) {
-        state.wake = Some(root.ctx.waker());
+        state.wake = Some(ctx.waker());
         if state.checked.is_none_or(|at| at.elapsed() >= EVERY) {
             state.checked = Some(Instant::now());
             if file.follow(path) {
@@ -51,28 +62,20 @@ pub(crate) fn poll(root: &crate::gui::SplatRoot, window: &Window, cx: &mut App) 
             }
         }
     }
-    let (linked, _, hand) = app.party.glance_revisions();
-    let members = Some((linked, hand));
-    let name = campaign.as_ref().map(|c| &c.name);
-    if state.revisions != members || state.campaign_name.as_ref() != name {
+    let name = campaign.map(|c| &c.name);
+    if state.revisions != Some(revisions) || state.campaign_name.as_ref() != name {
         state.campaign_name = name.cloned();
         state.local_names.clear();
-        let linked = app.party.reader.members.iter().map(|member| &member.name);
-        let by_hand = app.party.by_hand.members().iter();
-        for name in linked
-            .chain(by_hand.map(|member| &member.facts.name))
-            .chain(name)
-        {
+        for name in names.chain(name.map(String::as_str)) {
             spelling::words(name, |_, word| {
                 state.local_names.insert(spelling::key(word));
             });
         }
-        state.revisions = members;
+        state.revisions = Some(revisions);
         state.known.clear();
     }
-    let index = app.lookup.index();
     let index = index.filter(|index| index.campaign.as_ref().map(|c| &c.path) == path);
-    let generation = index.as_ref().map(|i| i.generation());
+    let generation = index.map(ContentIndex::generation);
     if state.index != generation {
         state.names = index.map(|i| i.spelling.clone()).unwrap_or_default();
         state.index = generation;
@@ -81,7 +84,7 @@ pub(crate) fn poll(root: &crate::gui::SplatRoot, window: &Window, cx: &mut App) 
 }
 
 /// Adds a word to the campaign's words. `None` takes back the word that this editor added.
-pub(super) fn change(owner: EntityId, word: Option<&str>, window: &mut Window, cx: &mut App) {
+pub fn change(owner: EntityId, word: Option<&str>, window: &mut Window, cx: &mut App) {
     let state = &mut layer::of(window, cx).spelling;
     let theirs = word.is_none() && state.owner.map(|(editor, _)| editor) != Some(owner);
     let Some(file) = state
@@ -101,7 +104,7 @@ pub(super) fn change(owner: EntityId, word: Option<&str>, window: &mut Window, c
 }
 
 /// The word that this editor added, and why its last change failed.
-pub(super) fn result<'a>(
+pub fn result<'a>(
     owner: EntityId,
     window: &Window,
     cx: &'a App,
@@ -119,14 +122,14 @@ pub(super) fn result<'a>(
     (order.zip(added), problem)
 }
 
-pub(super) fn can_add(window: &Window, cx: &App) -> Result<(), String> {
+pub fn can_add(window: &Window, cx: &App) -> Result<(), String> {
     let file = layer::get(window, cx).and_then(|layers| layers.spelling.file.as_ref());
     let error = file.ok_or("Open a campaign first.")?.error();
     error.map_or(Ok(()), |error| Err(error.to_owned()))
 }
 
 #[derive(Clone)]
-pub(super) struct Mark {
+pub struct Mark {
     pub range: Range<usize>,
     pub bounds: Bounds<Pixels>,
     pub cell: Option<Cell>,
@@ -134,24 +137,24 @@ pub(super) struct Mark {
 
 /// The wrong words in view. A menu finds each of them, also one that has no line now.
 #[derive(Default, Clone)]
-pub(crate) struct Marks {
+pub struct Marks {
     found: Rc<RefCell<Vec<Mark>>>,
     hidden: bool,
 }
 
 impl Marks {
-    pub(super) fn hidden(&self, hidden: bool) -> Self {
+    pub fn hidden(&self, hidden: bool) -> Self {
         Self {
             found: self.found.clone(),
             hidden: self.hidden || hidden,
         }
     }
 
-    pub(super) fn find(&self, test: impl Fn(&Mark) -> bool) -> Option<Mark> {
+    pub fn find(&self, test: impl Fn(&Mark) -> bool) -> Option<Mark> {
         self.found.borrow().iter().find(|mark| test(mark)).cloned()
     }
 
-    pub(super) fn draw(
+    pub fn draw(
         &self,
         bounds: Bounds<Pixels>,
         range: Option<Range<usize>>,
@@ -172,13 +175,13 @@ impl Marks {
     }
 }
 
-pub(super) fn skipped(skip: &[Range<usize>], word: &Range<usize>) -> bool {
+pub fn skipped(skip: &[Range<usize>], word: &Range<usize>) -> bool {
     let next = skip.partition_point(|part| part.end <= word.start);
     skip.get(next).is_some_and(|part| part.start < word.end)
 }
 
 /// The wrong words in view. It looks a little past both edges for words that wrap there.
-pub(super) fn check(
+pub fn check(
     text: &str,
     visible: Range<usize>,
     skip: impl Fn(&Range<usize>) -> bool,

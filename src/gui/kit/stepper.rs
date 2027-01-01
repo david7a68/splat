@@ -13,7 +13,7 @@ pub const MIN_WELL: Pixels = px(40.0);
 
 const GAP: Pixels = px(2.0);
 
-pub(crate) fn well_offset() -> Pixels {
+pub fn well_offset() -> Pixels {
     Density::Read.control() + GAP
 }
 

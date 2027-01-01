@@ -107,7 +107,7 @@ impl Lens {
     }
 }
 
-pub(crate) const FULL_SIZE: &str = "Full-size image";
+pub const FULL_SIZE: &str = "Full-size image";
 
 const CANNOT_READ: &str = "Cannot read image";
 
@@ -116,12 +116,12 @@ fn unreadable(path: &Path, retry: &str) -> String {
     format!("{CANNOT_READ} “{file}”. {retry}")
 }
 
-pub(crate) fn image_error(path: &Path) -> String {
+pub fn image_error(path: &Path) -> String {
     unreadable(path, "Repair the file, then press F5 to try again.")
 }
 
 /// A thumbnail or background cannot grow to hold the file name and retry instructions.
-pub(crate) fn framed_error(path: &Path) -> impl IntoElement + use<> {
+pub fn framed_error(path: &Path) -> impl IntoElement + use<> {
     kit::secondary_text(CANNOT_READ)
         .id("image-error")
         .size_full()
@@ -135,7 +135,7 @@ pub(super) fn whole(path: PathBuf) -> Img {
         .with_fallback(move || kit::secondary_text(image_error(&path)).into_any_element())
 }
 
-pub(crate) fn picture(path: PathBuf, fit: ObjectFit) -> Img {
+pub fn picture(path: PathBuf, fit: ObjectFit) -> Img {
     kit::portrait::image(path.clone(), |_| None)
         .size_full()
         .object_fit(fit)

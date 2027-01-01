@@ -1,7 +1,7 @@
 //! The party members and the inventory's button: a ribbon, or rows below the ribbon's width.
 use super::Stamp;
 use crate::design::SaveWord;
-use crate::gui::kit::{self, Row, RowIds as _, WithTooltip as _};
+use crate::gui::kit::{self, Row, WithTooltip as _};
 use crate::gui::pages::screen::placement;
 use crate::gui::theme::{
     HAIRLINE_WIDTH, ICON_SLOT, LIST_MEASURE, M, S, SCROLL_BAR_WIDTH, Type, TypeExt, TypeFace, XS,

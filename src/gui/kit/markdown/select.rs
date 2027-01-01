@@ -151,7 +151,7 @@ enum Scope {
 }
 
 #[derive(Default)]
-pub(crate) struct State {
+pub struct State {
     readers: Vec<Reader>,
     stack: Vec<Scope>,
     gesture: Gesture,
@@ -375,7 +375,7 @@ pub(in crate::gui::kit) fn held(window: &Window, cx: &mut App) -> bool {
 
 /// The page checks this after controls have had their press. A button's
 /// label can itself be part of the selection.
-pub(crate) fn pressed_words(window: &Window, cx: &mut App) -> bool {
+pub fn pressed_words(window: &Window, cx: &mut App) -> bool {
     matches!(&state(window, cx).gesture, Gesture::Pressed(press) if press.anchor.is_some())
 }
 
@@ -383,14 +383,14 @@ fn seen(bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
     bounds.intersect(&window.content_mask().bounds)
 }
 
-pub(crate) fn begin_frame(window: &Window, cx: &mut App) {
+pub fn begin_frame(window: &Window, cx: &mut App) {
     let state = state(window, cx);
     state.readers.clear();
     state.stack.clear();
     state.fields.clear();
 }
 
-pub(crate) fn field() -> impl IntoElement {
+pub fn field() -> impl IntoElement {
     kit::on_prepaint(|bounds, window, cx| {
         let state = state(window, cx);
         if !state.stack.is_empty() {
@@ -400,7 +400,7 @@ pub(crate) fn field() -> impl IntoElement {
     })
 }
 
-pub(crate) fn entry(id: impl Into<ElementId>, file: Option<NoteFile>) -> impl IntoElement {
+pub fn entry(id: impl Into<ElementId>, file: Option<NoteFile>) -> impl IntoElement {
     let owner = (id.into(), file, None);
     kit::on_prepaint(move |bounds, window, cx| {
         let state = state(window, cx);
@@ -409,7 +409,7 @@ pub(crate) fn entry(id: impl Into<ElementId>, file: Option<NoteFile>) -> impl In
     })
 }
 
-pub(crate) fn body(id: ElementId, file: Option<NoteFile>) -> impl IntoElement {
+pub fn body(id: ElementId, file: Option<NoteFile>) -> impl IntoElement {
     kit::on_prepaint(move |bounds, window, cx| {
         let state = state(window, cx);
         let reader = state.reader((id, file, None), seen(bounds, window));
@@ -417,7 +417,7 @@ pub(crate) fn body(id: ElementId, file: Option<NoteFile>) -> impl IntoElement {
     })
 }
 
-pub(crate) fn editor() -> impl IntoElement {
+pub fn editor() -> impl IntoElement {
     kit::on_prepaint(|_, window, cx| state(window, cx).stack.push(Scope::Editor))
 }
 
@@ -448,7 +448,7 @@ pub(super) fn document(
     })
 }
 
-pub(crate) fn end() -> impl IntoElement {
+pub fn end() -> impl IntoElement {
     kit::on_prepaint(|_, window, cx| {
         state(window, cx).stack.pop();
     })
@@ -463,7 +463,7 @@ pub(super) fn labels(block: usize) -> impl IntoElement {
 }
 
 /// Words the DM can select in a reader, with a target over each line of their links.
-pub(crate) struct Label {
+pub struct Label {
     words: SharedString,
     text: StyledText,
     /// Its block and line in the document.
@@ -503,12 +503,12 @@ pub(super) type Fills = (Vec<(Range<usize>, gpui::Hsla)>, super::draw::Grounds);
 
 pub(super) type PlaceLink = Box<dyn Fn(Vec<Bounds<Pixels>>) -> Vec<AnyElement>>;
 
-pub(crate) fn label(words: impl Into<SharedString>) -> Label {
+pub fn label(words: impl Into<SharedString>) -> Label {
     let words = words.into();
     Label::new(words.clone(), StyledText::new(words), None)
 }
 
-pub(crate) fn parted(
+pub fn parted(
     words: SharedString,
     parts: impl IntoIterator<Item = (Range<usize>, gpui::HighlightStyle)>,
 ) -> Label {
@@ -542,7 +542,7 @@ pub(super) fn word_ground(words: Bounds<Pixels>, color: gpui::Hsla) -> gpui::Pai
 
 impl Label {
     /// Dots below all its words: they roll.
-    pub(crate) fn rolls(mut self) -> Self {
+    pub fn rolls(mut self) -> Self {
         let color = crate::gui::theme::colors().rule;
         self.dots = vec![(0..self.words.len(), color)];
         self
@@ -838,12 +838,12 @@ impl Element for Label {
     }
 }
 
-pub(crate) fn cancel(window: &Window, cx: &mut App) {
+pub fn cancel(window: &Window, cx: &mut App) {
     state(window, cx).step(Event::Cancel);
 }
 
 /// The words that are selected in a reader, unless a field has the keyboard.
-pub(crate) fn words(window: &mut Window, cx: &mut App) -> Option<String> {
+pub fn words(window: &mut Window, cx: &mut App) -> Option<String> {
     if kit::field::typing(window) {
         return None;
     }
@@ -853,7 +853,7 @@ pub(crate) fn words(window: &mut Window, cx: &mut App) -> Option<String> {
     }
 }
 
-pub(crate) fn copy(_: &gpui_base::input::Copy, window: &mut Window, cx: &mut App) {
+pub fn copy(_: &gpui_base::input::Copy, window: &mut Window, cx: &mut App) {
     if !layer::open(window, cx)
         && let Some(text) = words(window, cx)
     {
@@ -921,7 +921,7 @@ pub(super) fn tint(
 
 /// Check the whole reader at the end of prepaint. Each label can then put the selection
 /// under its letters. Register the handlers last so they run before a click, link or roll.
-pub(crate) fn end_frame(focus: FocusHandle) -> impl IntoElement {
+pub fn end_frame(focus: FocusHandle) -> impl IntoElement {
     let finish = |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
         state(window, cx).step(Event::Frame);
     };

@@ -216,7 +216,7 @@ impl RenderOnce for Link {
 
 /// The row captures Ctrl+click before a link can stop it. Give the link its own
 /// hitbox for every mouse button, leaving the wheel to the list.
-pub(crate) fn in_row<E: InteractiveElement>(link: E) -> E {
+pub fn in_row<E: InteractiveElement>(link: E) -> E {
     link.block_mouse_except_scroll()
 }
 
@@ -261,7 +261,7 @@ pub(super) fn beside(
     to.is_some()
 }
 
-pub(super) fn open_beside(to: &super::link_card::Destination, window: &mut Window, cx: &mut App) {
+pub fn open_beside(to: &super::link_card::Destination, window: &mut Window, cx: &mut App) {
     super::link_card::escape(window, cx);
     if let Some(host) = cx.try_global::<super::markdown::Host>() {
         crate::markdown_view::send_destination(&host.0, to.clone());

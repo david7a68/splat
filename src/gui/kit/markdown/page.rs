@@ -13,7 +13,7 @@ pub(super) const BELOW: Pixels = S;
 const BETWEEN: Pixels = L;
 
 /// The headings of a DM's note. The first step is the type of the note's own title.
-pub(crate) const fn heading_type(level: HeadingLevel) -> Type {
+pub const fn heading_type(level: HeadingLevel) -> Type {
     match level {
         HeadingLevel::H1 => Type::Display,
         HeadingLevel::H2 => Type::Title,

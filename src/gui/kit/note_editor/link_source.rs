@@ -14,7 +14,7 @@ pub enum NoteKey {
     Canvas { name: SharedString },
 }
 
-impl crate::gui::kit::Identity for NoteKey {}
+impl<V> crate::gui::kit::Identity<V> for NoteKey {}
 
 /// A link that the vault reads, or one that only Splat reads.
 #[derive(Clone, Debug, PartialEq, Eq)]

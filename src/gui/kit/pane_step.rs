@@ -8,8 +8,8 @@ const STOP_ID: &str = "pane-stop";
 const READER: &str = "ListReader";
 const PAGE_FORM: &str = "PageForm";
 /// The fight and its compact controls above the side panel.
-pub(crate) const RUN_PAGE: &str = "RunPage";
-pub(crate) const RUN_REFERENCE: &str = "RunReference";
+pub const RUN_PAGE: &str = "RunPage";
+pub const RUN_REFERENCE: &str = "RunReference";
 /// A link in running words. An editor around it takes no words while the link has the keyboard.
 pub(super) const TEXT_LINK: &str = "TextLink";
 /// `Button::no_return`.
@@ -40,7 +40,7 @@ impl PaneStop {
         self.surface_in(surface, "")
     }
 
-    pub(crate) fn column(&self) -> gpui::Div {
+    pub fn column(&self) -> gpui::Div {
         self.surface(super::v_flex())
     }
 
@@ -67,7 +67,7 @@ const WALK: usize = 4096;
 const TRAIL: usize = 32;
 
 #[derive(Clone)]
-pub(crate) struct Origin {
+pub struct Origin {
     focus: FocusHandle,
     field: Option<ElementId>,
     writing: bool,
@@ -82,7 +82,7 @@ pub(crate) struct Origin {
 }
 
 impl Origin {
-    pub(crate) fn control(control: &FocusHandle) -> Self {
+    pub fn control(control: &FocusHandle) -> Self {
         Self {
             focus: control.clone(),
             field: None,
@@ -95,7 +95,7 @@ impl Origin {
     }
 
     /// None for a control that never gets the keyboard back by itself.
-    pub(crate) fn here(window: &Window, cx: &App) -> Option<Self> {
+    pub fn here(window: &Window, cx: &App) -> Option<Self> {
         holder(window, cx).map(|focus| Self {
             field: super::layer::get(window, cx).and_then(|layer| {
                 layer
@@ -118,12 +118,12 @@ impl Origin {
         })
     }
 
-    pub(crate) fn writing(&self) -> bool {
+    pub fn writing(&self) -> bool {
         self.writing
     }
 
     /// A mouse press can move focus to a panel button before the click opens it.
-    pub(crate) fn fight_field(window: &Window, cx: &App) -> Option<Self> {
+    pub fn fight_field(window: &Window, cx: &App) -> Option<Self> {
         if super::field::in_context(RUN_PAGE, window) && super::field::typing(window) {
             return Self::here(window, cx).filter(|here| here.writing && here.field.is_some());
         }
@@ -133,24 +133,24 @@ impl Origin {
         }
     }
 
-    pub(crate) fn resume(self, page: &FocusHandle, window: &Window, cx: &mut App) {
+    pub fn resume(self, page: &FocusHandle, window: &Window, cx: &mut App) {
         drawn(window, cx, |d| {
             d.back.push((page.clone(), self.focus, self.field))
         });
     }
 }
 
-pub(crate) fn in_text(window: &Window) -> bool {
+pub fn in_text(window: &Window) -> bool {
     super::field::typing(window) || super::field::in_context(TEXT_LINK, window)
 }
 
 /// The control with the keyboard, for a layer that gives it back itself. None for a control that
 /// never gets the keyboard back by itself.
-pub(crate) fn holder(window: &Window, cx: &App) -> Option<FocusHandle> {
+pub fn holder(window: &Window, cx: &App) -> Option<FocusHandle> {
     window.focused(cx).filter(|_| !no_return(window, cx))
 }
 
-pub(crate) fn no_return(window: &Window, cx: &App) -> bool {
+pub fn no_return(window: &Window, cx: &App) -> bool {
     // There is no key context before the first frame.
     let now = window.focused(cx);
     now.is_some_and(|now| now.is_rendered(window)) && super::field::in_context(NO_RETURN, window)
@@ -162,13 +162,12 @@ pub(crate) fn form(
     mut context: KeyContext,
     leave: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Div {
-    use crate::gui::keys::{AppKey, is};
     context.add("OwnEscape");
     super::v_flex()
         .key_context(context)
         // Fields handle Escape on key down. A form action runs before that.
         .on_key_down(move |event, window, cx| {
-            if is(AppKey::Escape, event, cx) {
+            if super::key_table::ESCAPE.pressed(event, cx) {
                 leave(window, cx);
                 cx.stop_propagation();
             }
@@ -177,7 +176,7 @@ pub(crate) fn form(
 
 /// A form that takes the place of what the page showed. From its fields Ctrl+Z names a change first
 /// and asks, because the DM cannot see what it takes back.
-pub(crate) fn page_form(
+pub fn page_form(
     mut context: KeyContext,
     leave: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Div {
@@ -186,16 +185,16 @@ pub(crate) fn page_form(
 }
 
 /// The same rule for the form of a saved object, which has no Escape of its own.
-pub(crate) fn saved_page_form() -> gpui::Div {
+pub fn saved_page_form() -> gpui::Div {
     super::v_flex().key_context(PAGE_FORM)
 }
 
-pub(super) fn in_page_form(window: &Window) -> bool {
+pub fn in_page_form(window: &Window) -> bool {
     super::field::in_context(PAGE_FORM, window)
 }
 
 /// The way back to a new form that the DM left with Escape. It stands in the header of its page.
-pub(crate) fn held_form(
+pub fn held_form(
     id: impl Into<ElementId>,
     kind: &str,
     name: &str,
@@ -211,7 +210,7 @@ pub(crate) fn held_form(
         .on_click(show)
 }
 
-pub(crate) fn held_row(what: &str, name: &str, show: super::Link) -> AnyElement {
+pub fn held_row(what: &str, name: &str, show: super::Link) -> AnyElement {
     use crate::gui::{icons, kit, theme};
     let c = theme::colors();
     let status = kit::Status::new(icons::DRAFT, what.to_owned(), c.document.unsaved);
@@ -305,7 +304,7 @@ impl Drawn {
 
 /// An action can name a new control in this window. A missing target
 /// expires at the end of the draw, before the next input.
-pub(crate) fn request(id: ElementId, window: &Window, cx: &mut App) {
+pub fn request(id: ElementId, window: &Window, cx: &mut App) {
     drawn(window, cx, |d| d.next = Some(id));
 }
 
@@ -314,7 +313,7 @@ pub(super) fn preview(list: ElementId, window: &Window, cx: &mut App) {
     drawn(window, cx, |d| d.preview = Some(list));
 }
 
-pub(crate) fn take_preview(window: &Window, cx: &mut App) -> Option<ElementId> {
+pub fn take_preview(window: &Window, cx: &mut App) -> Option<ElementId> {
     drawn(window, cx, |d| d.preview.take())
 }
 
@@ -324,13 +323,13 @@ pub(super) fn requested(id: &ElementId, window: &Window, cx: &mut App) -> bool {
 
 /// All controls, including measured rows, have been built by paint. A deferred
 /// callback from a previous frame can run after the next input.
-pub(crate) fn end_frame() -> impl IntoElement {
+pub fn end_frame() -> impl IntoElement {
     super::on_paint(|_, window, cx| {
         drawn(window, cx, |d| (d.next, d.entering) = (None, false));
     })
 }
 
-pub(crate) fn begin_frame(window: &Window, cx: &mut App) {
+pub fn begin_frame(window: &Window, cx: &mut App) {
     note_holder(window, cx);
     drawn(window, cx, |d| {
         d.back.clear();
@@ -416,25 +415,25 @@ pub(super) fn caret_moved(window: &Window, cx: &mut App) -> bool {
 }
 
 /// A removed row leaves its successor in its place, or the previous row at the end.
-pub(crate) fn neighbor(at: usize, count: usize) -> Option<usize> {
+pub fn neighbor(at: usize, count: usize) -> Option<usize> {
     count.checked_sub(1).map(|last| at.min(last))
 }
 
 /// The page's list, document, chosen tab or first tile, in this frame.
-pub(crate) fn home(handle: FocusHandle, window: &Window, cx: &mut App) {
+pub fn home(handle: FocusHandle, window: &Window, cx: &mut App) {
     drawn(window, cx, |d| {
         d.home.get_or_insert(Home::Control(handle));
     });
 }
 
 /// The page's list is its [`home`], and Escape from the rest of the page comes back to it.
-pub(crate) fn list_home(list: FocusHandle, window: &Window, cx: &mut App) {
+pub fn list_home(list: FocusHandle, window: &Window, cx: &mut App) {
     drawn(window, cx, |d| d.list = Some(list.clone()));
     home(list, window, cx);
 }
 
 /// The last meaning of Escape: nothing else on the page took it.
-pub(crate) fn to_list(page: &FocusHandle, window: &mut Window, cx: &mut App) -> bool {
+pub fn to_list(page: &FocusHandle, window: &mut Window, cx: &mut App) -> bool {
     let list = drawn(window, cx, |d| d.list.clone());
     let list = list.filter(|list| page.contains(list, window) && !list.is_focused(window));
     let Some(list) = list.filter(|_| page.contains_focused(window, cx)) else {
@@ -462,11 +461,11 @@ pub(crate) fn home_action(
 }
 
 /// The page that opens places the keyboard itself, in its first frame with no dialog in front.
-pub(crate) fn opens(window: &Window, cx: &mut App) {
+pub fn opens(window: &Window, cx: &mut App) {
     drawn(window, cx, |d| d.opens = Opens::InThisFrame);
 }
 
-pub(crate) fn opening(window: &Window, cx: &mut App) -> bool {
+pub fn opening(window: &Window, cx: &mut App) -> bool {
     drawn(window, cx, |d| d.opens != Opens::No)
 }
 
@@ -513,7 +512,7 @@ fn note_holder(window: &Window, cx: &mut App) {
     });
 }
 
-pub(crate) fn before_key(key: &gpui::Keystroke, window: &Window, cx: &mut App) {
+pub fn before_key(key: &gpui::Keystroke, window: &Window, cx: &mut App) {
     drawn(window, cx, |d| d.writing = None);
     note_holder(window, cx);
     let walks = matches!(&*key.key, "tab" | "up" | "down" | "left" | "right" | "f6");
@@ -523,18 +522,18 @@ pub(crate) fn before_key(key: &gpui::Keystroke, window: &Window, cx: &mut App) {
 }
 
 /// This key opens a panel, or goes to the open one. Escape there comes back to where the DM is now.
-pub(crate) fn returns_here(window: &Window, cx: &mut App) {
+pub fn returns_here(window: &Window, cx: &mut App) {
     drawn(window, cx, |d| d.returns_here = true);
 }
 
 /// This key shows again what the DM left open, and moves them there.
-pub(crate) fn walks(window: &Window, cx: &mut App) {
+pub fn walks(window: &Window, cx: &mut App) {
     drawn(window, cx, |d| d.walks = true);
 }
 
 /// A visit can restore focus by field id. Its page decides where typing
 /// starts. Only moves on the same page carry the previous selection.
-pub(crate) fn forget(window: &Window, cx: &mut App) {
+pub fn forget(window: &Window, cx: &mut App) {
     drawn(window, cx, |d| {
         d.trail.clear();
         d.fields.clear();
@@ -545,7 +544,7 @@ pub(crate) fn forget(window: &Window, cx: &mut App) {
 
 /// The DM leaves a control that can stay, such as the field of a form: the control of `page` that
 /// had the keyboard before it gets it back.
-pub(crate) fn leave(page: &FocusHandle, window: &mut Window, cx: &mut App) {
+pub fn leave(page: &FocusHandle, window: &mut Window, cx: &mut App) {
     if let Some(here) = window.focused(cx) {
         drawn(window, cx, |d| d.left = Some((page.clone(), here)));
     }
@@ -555,7 +554,7 @@ pub(crate) fn leave(page: &FocusHandle, window: &mut Window, cx: &mut App) {
 /// The control with the keyboard went away, and the form around it. With `closed`, a whole panel or
 /// a dialog went. The keyboard goes back to where it was before, or to the text where the DM wrote
 /// when they pressed that control.
-pub(crate) fn before_form(closed: bool, window: &Window, cx: &mut App) -> Option<FocusHandle> {
+pub fn before_form(closed: bool, window: &Window, cx: &mut App) -> Option<FocusHandle> {
     found(window, cx, |d| {
         let (before, act) = d.last_act();
         let first = act.first().filter(|act| act.form || act.writing);
@@ -578,7 +577,7 @@ pub(crate) fn before_form(closed: bool, window: &Window, cx: &mut App) -> Option
 
 /// The control with the keyboard went away, and no form. The one that an act took the keyboard from
 /// gets it back, in the same `part` of the window. The next letters go into no text that the DM left.
-pub(crate) fn before_act(part: &FocusHandle, window: &Window, cx: &mut App) -> Option<FocusHandle> {
+pub fn before_act(part: &FocusHandle, window: &Window, cx: &mut App) -> Option<FocusHandle> {
     let near = |held: &&Origin| !held.text && part.contains(&held.focus, window);
     found(window, cx, |d| {
         let before = d.last_act().0.last();
@@ -613,7 +612,7 @@ fn found(
 
 /// The closing button can stay on screen, as it does in the rail. Give the
 /// opener the keyboard after layout, or its page if the opener is gone.
-pub(crate) fn return_from_panel(
+pub fn return_from_panel(
     from: Option<Origin>,
     page: &FocusHandle,
     window: &mut Window,
@@ -635,7 +634,7 @@ pub(crate) fn return_from_panel(
 
 /// The act's own rendered control wins. Otherwise a closing form or a
 /// returning visit can give the keyboard back. A missing opener is skipped.
-pub(crate) fn back(window: &Window, cx: &mut App) -> Option<FocusHandle> {
+pub fn back(window: &Window, cx: &mut App) -> Option<FocusHandle> {
     let now = window.focused(cx).filter(|focus| focus.is_rendered(window));
     let asks = |owner: &FocusHandle| now.as_ref().is_none_or(|now| now == owner);
     let (target, left) = drawn(window, cx, |d| {
@@ -668,7 +667,7 @@ fn wait_on(at: &FocusHandle, window: &Window, cx: &mut App) {
 }
 
 /// Give an empty page its first Tab stop when its list or document is absent.
-pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
+pub fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
     let page = page.clone();
     // This page passes the keyboard on, so it is no place to go back to.
     drawn(window, cx, |d| d.trail.retain(|held| held.focus != page));
@@ -754,7 +753,7 @@ pub(crate) fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
     });
 }
 
-pub(crate) fn before_press(event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App) {
+pub fn before_press(event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App) {
     note_holder(window, cx);
     drawn(window, cx, |d| (d.waits, d.returns_here) = (None, false));
     if !super::layer::open(window, cx) {
@@ -796,7 +795,7 @@ pub(super) fn writing_beside_fight(window: &Window, cx: &App) -> bool {
 }
 
 /// The release is an act of the pressed control, and what it opens is no walk of the DM.
-pub(crate) fn before_release(_: &gpui::MouseUpEvent, window: &mut Window, cx: &mut App) {
+pub fn before_release(_: &gpui::MouseUpEvent, window: &mut Window, cx: &mut App) {
     note_holder(window, cx);
     drawn(window, cx, |d| d.walks = false);
 }
@@ -831,7 +830,7 @@ pub(super) fn keyboard_pane_of(window: &Window) -> Option<SharedString> {
 }
 
 #[cfg(test)]
-pub(crate) fn keyboard_pane(window: &Window) -> Option<String> {
+pub fn keyboard_pane(window: &Window) -> Option<String> {
     keyboard_pane_of(window).map(|name| name.to_string())
 }
 

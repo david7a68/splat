@@ -1,28 +1,13 @@
-use super::Button;
 use crate::Page::{self, *};
 use crate::design::{
     Acts, ResultOrder,
     acts::{self, Choice, RedoPreview, undo_result},
 };
-use crate::gui::{SplatRoot, keys, pages};
+use crate::gui::{SplatRoot, pages};
 use crate::sessions::page::{RewardRow, event_key, road_key};
 use crate::{CampaignTab, SettingsTab};
 use gpui::{App, Context, KeyDownEvent, Window};
 use std::sync::Arc;
-
-pub fn undo_button(button: Button, press: impl Fn(&mut Window, &mut App) + 'static) -> Button {
-    let mut button = button
-        .icon(crate::gui::icons::UNDO)
-        .on_click(move |_, window, cx| {
-            let in_bar = super::results::pressed_in_bar(window, cx);
-            press(window, cx);
-            if in_bar {
-                super::results::undone(window, cx);
-            }
-        });
-    button.undo = true;
-    button
-}
 
 #[derive(Clone, Copy)]
 enum Site {
@@ -454,12 +439,6 @@ impl Keyboard {
     }
 }
 
-/// The same keys apply to the text of a field and to its buttons and links.
-pub(super) fn direction(event: &KeyDownEvent, cx: &App) -> Option<bool> {
-    let redo = keys::is(keys::AppKey::Redo, event, cx);
-    (redo || keys::is(keys::AppKey::Undo, event, cx)).then_some(redo)
-}
-
 impl SplatRoot {
     /// A hidden action needs a question. Its answer may already be beside the retry button.
     pub(crate) fn settle_refusal(&mut self, cx: &Context<Self>) {
@@ -511,7 +490,7 @@ impl SplatRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(redo) = direction(event, cx) else {
+        let Some(redo) = super::key_table::undo_direction(event, cx) else {
             return;
         };
         let place = Keyboard::of(self, window, cx);

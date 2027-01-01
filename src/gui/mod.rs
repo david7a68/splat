@@ -1227,6 +1227,26 @@ impl SplatRoot {
         side
     }
 
+    fn poll_spelling(&self, window: &Window, cx: &mut App) {
+        let party = &self.app.party;
+        let (linked, _, hand) = party.glance_revisions();
+        let sheets = party.reader.members.iter().map(|m| m.name.as_str());
+        let by_hand = party
+            .by_hand
+            .members()
+            .iter()
+            .map(|m| m.facts.name.as_str());
+        kit::spelling::poll(
+            &self.ctx,
+            self.app.campaigns.active_campaign().as_ref(),
+            (linked, hand),
+            sheets.chain(by_hand),
+            self.app.lookup.index().as_deref(),
+            window,
+            cx,
+        );
+    }
+
     fn dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let dialogs = [
             self.delete_dialog(window, cx),
@@ -1292,7 +1312,7 @@ impl Render for SplatRoot {
         for warning in &self.image_warnings {
             warning.show(cx);
         }
-        kit::spelling::poll(self, window, cx);
+        self.poll_spelling(window, cx);
         if let Some(notice) = self.app.trackers.wants_notice.take() {
             pages::trackers::show(self, Some(notice));
         }
@@ -1368,7 +1388,7 @@ impl Render for SplatRoot {
         self.report_redo_copies(cx);
         let results = kit::results::Overlay {
             width: self.page_width(window, cx),
-            page: self.app.page,
+            page: self.app.page as usize,
             notice: self.undo.notice.clone(),
         };
         let row = flex_row().relative().flex_1().min_h_0().max_w(room);

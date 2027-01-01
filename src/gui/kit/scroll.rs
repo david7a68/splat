@@ -10,7 +10,7 @@ use std::{cell::Cell, rc::Rc};
 /// Grow a prose field into the spare height of its scrolling form. Put the probe
 /// on the entire form, excluding its scroll foot. Pass zero for `usual` to let
 /// the caller choose its own limit when too few rows fit.
-pub(crate) fn prose_rows(
+pub fn prose_rows(
     id: impl Into<ElementId>,
     usual: usize,
     count: impl FnOnce(usize) -> usize,
@@ -99,7 +99,7 @@ impl ScrollColumn {
         self
     }
 
-    pub(super) fn results(mut self) -> Self {
+    pub fn results(mut self) -> Self {
         self.area = Some(Area::Results);
         self
     }
@@ -384,7 +384,7 @@ fn keys(
     super::target(frame, name)
 }
 
-pub(crate) fn plane(
+pub fn plane(
     id: impl Into<ElementId>,
     handle: &ScrollHandle,
     gesture: &Gesture,
@@ -444,7 +444,7 @@ pub(crate) fn plane(
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct Gesture(std::rc::Rc<std::cell::RefCell<Option<ScrollHandle>>>);
+pub struct Gesture(std::rc::Rc<std::cell::RefCell<Option<ScrollHandle>>>);
 
 /// A column on a plane. It takes the wheel only where nothing covers it.
 pub(super) struct GridColumn {
@@ -537,7 +537,7 @@ fn pan_gesture(grid: ScrollHandle, gesture: Gesture) -> impl IntoElement {
     ))
 }
 
-pub(crate) fn pan_by(handle: &ScrollHandle, by: gpui::Point<Pixels>, window: &mut Window) {
+pub fn pan_by(handle: &ScrollHandle, by: gpui::Point<Pixels>, window: &mut Window) {
     let next = handle.offset() + by;
     let limit = handle.max_offset();
     let clamped = gpui::point(
@@ -667,7 +667,7 @@ fn foot_rule(Bar { handle, state, .. }: Bar<ScrollHandle>) -> gpui::AnyElement {
     .into_any_element()
 }
 
-pub(crate) fn row_rule() -> gpui::Div {
+pub fn row_rule() -> gpui::Div {
     div()
         .flex_none()
         .h(HAIRLINE_WIDTH)

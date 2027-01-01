@@ -385,7 +385,7 @@ impl FindHandle {
 
     /// In a stack, share the space left after each editor's Find bar. Budget a
     /// row for the controls when they wrap below the fields in a narrow view.
-    pub(crate) fn stacked_height(&self) -> Pixels {
+    pub fn stacked_height(&self) -> Pixels {
         let state = self.state();
         if !state.open {
             return Pixels::ZERO;
@@ -396,7 +396,7 @@ impl FindHandle {
 
     /// Before drawing a longer text, let the first match in the new words
     /// become current without moving the reader. Keep an existing match.
-    pub(crate) fn appended(&self) {
+    pub fn appended(&self) {
         let mut state = self.state();
         if state.query.is_some() && state.current.is_none() && state.no_matches() {
             (state.current, state.reveal) = (Some(0), false);
@@ -404,7 +404,7 @@ impl FindHandle {
     }
 
     /// The bar is open and has words.
-    pub(crate) fn searches(&self) -> bool {
+    pub fn searches(&self) -> bool {
         self.query().is_some()
     }
 
@@ -494,9 +494,9 @@ impl FindHandle {
         }
     }
 
-    pub(super) fn in_editor(
+    pub fn in_editor(
         &self,
-        editor: &super::NoteHandle,
+        selection: impl FnOnce(&App) -> Option<(gpui::EntityId, Range<usize>, String)>,
         replace: bool,
         window: &mut Window,
         cx: &mut App,
@@ -506,7 +506,7 @@ impl FindHandle {
         }
         self.show(replace, window, cx);
         self.state().from_note = true;
-        if let Some((editor, range, words)) = editor.find_selection(cx) {
+        if let Some((editor, range, words)) = selection(cx) {
             let mut state = self.state();
             let options = state.options;
             state.search(words, options);
@@ -552,7 +552,7 @@ impl FindHandle {
         Some(words)
     }
 
-    pub(crate) fn replace(&self, all: bool, window: &mut Window, cx: &mut App) {
+    pub fn replace(&self, all: bool, window: &mut Window, cx: &mut App) {
         let Some((query, with)) = self.replacement(window) else {
             return;
         };
@@ -617,7 +617,7 @@ impl FindHandle {
         window.refresh();
     }
 
-    pub(crate) fn excerpt(&self, word: &str, occurrence: usize, window: &mut Window, cx: &mut App) {
+    pub fn excerpt(&self, word: &str, occurrence: usize, window: &mut Window, cx: &mut App) {
         let found = ReaderMatch {
             words: word.to_owned(),
             options: FindOptions::default(),
@@ -627,14 +627,14 @@ impl FindHandle {
         self.restore_match(found, window, cx);
     }
 
-    pub(crate) fn restore_match(&self, found: ReaderMatch, window: &mut Window, cx: &mut App) {
+    pub fn restore_match(&self, found: ReaderMatch, window: &mut Window, cx: &mut App) {
         self.open(window, cx);
         let mut state = self.state();
         state.search(found.words, found.options);
         (state.held, state.current) = (None, Some(found.occurrence));
     }
 
-    pub(crate) fn current_match(&self) -> Option<ReaderMatch> {
+    pub fn current_match(&self) -> Option<ReaderMatch> {
         let state = self.state();
         let (_, found) = state.at_current()?;
         Some(ReaderMatch {
@@ -645,7 +645,7 @@ impl FindHandle {
         })
     }
 
-    pub(crate) fn current_source(&self) -> Option<usize> {
+    pub fn current_source(&self) -> Option<usize> {
         let state = self.state();
         let (_, found) = state.at_current()?;
         Some(found.bytes.start)
@@ -763,14 +763,14 @@ impl FindHandle {
     }
 
     /// The current match is in this fold, which is open while that is so.
-    pub(crate) fn holds(&self, fold: &ElementId) -> bool {
+    pub fn holds(&self, fold: &ElementId) -> bool {
         let state = self.state();
         let current = state.at_current().map(|(part, _)| &part.folds);
         current.unwrap_or(&state.last).contains(fold)
     }
 
     /// The DM closed the fold that Find holds open: no match is the current one.
-    pub(crate) fn let_go(&self) {
+    pub fn let_go(&self) {
         let mut state = self.state();
         (state.current, state.held) = (None, None);
     }
@@ -797,7 +797,7 @@ impl FindHandle {
     }
 
     #[cfg(test)]
-    pub(crate) fn current(&self) -> Option<usize> {
+    pub fn current(&self) -> Option<usize> {
         let state = self.state();
         state.current.filter(|_| state.open)
     }
@@ -976,7 +976,7 @@ enum Kind {
 }
 
 /// Find looks in each label and each document in `child`, by the words that they show.
-pub(crate) fn searched(find: Option<&FindHandle>, child: impl IntoElement) -> AnyElement {
+pub fn searched(find: Option<&FindHandle>, child: impl IntoElement) -> AnyElement {
     let child = child.into_any_element();
     let Some(find) = find.cloned() else {
         return child;
@@ -986,7 +986,7 @@ pub(crate) fn searched(find: Option<&FindHandle>, child: impl IntoElement) -> An
 }
 
 /// The labels in `child` read as one line: Find finds words that go from one to the next.
-pub(crate) fn line(child: impl IntoElement) -> AnyElement {
+pub fn line(child: impl IntoElement) -> AnyElement {
     let (kind, child) = (Kind::Line, child.into_any_element());
     Searched { kind, child }.into_any_element()
 }
@@ -1162,7 +1162,7 @@ impl FindBar {
         }
     }
 
-    pub(super) fn editable(mut self) -> Self {
+    pub fn editable(mut self) -> Self {
         self.editable = true;
         self
     }

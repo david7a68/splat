@@ -30,10 +30,10 @@ struct Edits {
 }
 
 /// The last edit of each field or note in this window.
-pub(super) type Typed = Vec<(ResultOrder, gpui::WeakFocusHandle)>;
+pub type Typed = Vec<(ResultOrder, gpui::WeakFocusHandle)>;
 
 /// A closed search no longer counts. Another field can still have newer edits than the act.
-pub(super) fn typed(window: &Window, cx: &App) -> Option<ResultOrder> {
+pub fn typed(window: &Window, cx: &App) -> Option<ResultOrder> {
     super::layer::get(window, cx)?
         .typed
         .iter()
@@ -43,7 +43,7 @@ pub(super) fn typed(window: &Window, cx: &App) -> Option<ResultOrder> {
 
 /// `at`: the place of the last letters of this field, or `None` when it has none that a key can
 /// take. Newer letters in another field on the screen stay the newest.
-pub(super) fn set_typed(
+pub fn set_typed(
     at: Option<ResultOrder>,
     field: &gpui::FocusHandle,
     window: &Window,
@@ -336,7 +336,7 @@ struct FieldSettings {
 type OnCopy = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
 #[derive(Clone)]
-pub(crate) struct SearchEdit {
+pub struct SearchEdit {
     input: Entity<InputState>,
     pub words: SharedString,
 }
@@ -423,7 +423,7 @@ impl TextField {
         })
     }
 
-    pub(crate) fn search_edit(&mut self, window: &mut Window, cx: &mut App) -> SearchEdit {
+    pub fn search_edit(&mut self, window: &mut Window, cx: &mut App) -> SearchEdit {
         let state = self.state(window, cx);
         let input = state.read(cx).input.clone();
         self.prepared = Some(state);
@@ -632,7 +632,7 @@ pub(super) fn empty(field: &Entity<InputState>, window: &mut Window, cx: &mut Ap
 
 /// GPUI lets the input finish its action before it dispatches the same press to key listeners.
 /// The rendered context still says who owned that press. Stop it before a form or picker gets it.
-pub(crate) fn stop_composing_escape(event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App) {
+pub fn stop_composing_escape(event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App) {
     let key = &event.keystroke;
     if key.key == "escape" && !key.modifiers.modified() && composing(window) {
         cx.stop_propagation();
@@ -640,7 +640,7 @@ pub(crate) fn stop_composing_escape(event: &gpui::KeyDownEvent, window: &mut Win
 }
 
 /// Escape first ends composition, then clears a search, then leaves the picker or panel.
-pub(crate) fn keeps_escape(window: &Window) -> bool {
+pub fn keeps_escape(window: &Window) -> bool {
     // Only a search inside the open layer can take Escape before that layer closes.
     composing(window)
         || window
@@ -652,11 +652,11 @@ pub(crate) fn keeps_escape(window: &Window) -> bool {
 }
 
 /// A field or its enclosing form handles Escape.
-pub(crate) fn has_own_escape(window: &Window) -> bool {
+pub fn has_own_escape(window: &Window) -> bool {
     in_context("OwnEscape", window)
 }
 
-pub(crate) fn in_context(name: &str, window: &Window) -> bool {
+pub fn in_context(name: &str, window: &Window) -> bool {
     let stack = window.context_stack();
     stack.iter().any(|context| context.contains(name))
 }
@@ -935,10 +935,10 @@ struct EditorSettings {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Links {
-    pub(super) from: Option<crate::lookup::NoteFile>,
-    pub(super) on_note: Option<OnChange>,
-    pub(super) on_table: Option<super::markdown::OnTable>,
+pub struct Links {
+    pub from: Option<crate::lookup::NoteFile>,
+    pub on_note: Option<OnChange>,
+    pub on_table: Option<super::markdown::OnTable>,
 }
 
 #[derive(Clone)]
@@ -1018,7 +1018,7 @@ impl TextEditor {
         }
     }
 
-    pub(crate) fn wrapped_line(mut self, enter: super::OnAct) -> Self {
+    pub fn wrapped_line(mut self, enter: super::OnAct) -> Self {
         self.set.rows = Some(2);
         self.set.wrapped_line = Some(enter);
         self
@@ -1180,7 +1180,7 @@ impl RenderOnce for TextEditor {
 
 const CLICK_SLOP: gpui::Pixels = gpui::px(3.0);
 
-pub(super) fn past_slop(at: gpui::Point<gpui::Pixels>, now: gpui::Point<gpui::Pixels>) -> bool {
+pub fn past_slop(at: gpui::Point<gpui::Pixels>, now: gpui::Point<gpui::Pixels>) -> bool {
     (now.x - at.x).abs().max((now.y - at.y).abs()) > CLICK_SLOP
 }
 
@@ -1197,7 +1197,7 @@ fn tab_keys(frame: Div) -> Div {
         })
 }
 
-pub(super) fn follow_links_in(
+pub fn follow_links_in(
     frame: Div,
     input: &Entity<TextareaState>,
     links: Links,
@@ -1222,7 +1222,7 @@ pub(super) fn follow_links_in(
         })
 }
 
-pub(super) fn link_press(
+pub fn link_press(
     input: &Entity<TextareaState>,
     whole: &LinkAt,
     event: &gpui::MouseDownEvent,
@@ -1237,10 +1237,10 @@ pub(super) fn link_press(
     Some((byte, whole(byte, cx)?))
 }
 
-pub(super) type LinkAt = Rc<dyn Fn(usize, &App) -> Option<super::markdown::LinkTarget>>;
-pub(super) type RepairLink = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+pub type LinkAt = Rc<dyn Fn(usize, &App) -> Option<super::markdown::LinkTarget>>;
+pub type RepairLink = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-pub(super) fn missing_link(target: &super::markdown::LinkTarget, links: &Links, cx: &App) -> bool {
+pub fn missing_link(target: &super::markdown::LinkTarget, links: &Links, cx: &App) -> bool {
     use super::markdown::LinkTarget;
     match target {
         LinkTarget::Missing(_) => true,
@@ -1261,7 +1261,7 @@ fn field_link_at(input: &Entity<TextareaState>, from: Option<crate::lookup::Note
     })
 }
 
-pub(super) fn character_at_point(
+pub fn character_at_point(
     input: &Entity<TextareaState>,
     position: gpui::Point<gpui::Pixels>,
     window: &mut Window,
@@ -1285,7 +1285,7 @@ pub(super) fn character_at_point(
 }
 
 /// The note or the entry that a link leads to, or the choices among several.
-pub(super) fn note_of(
+pub fn note_of(
     target: &super::markdown::LinkTarget,
     links: &Links,
     cx: &App,
@@ -1299,7 +1299,7 @@ pub(super) fn note_of(
     super::link::has_place_beside(&to).then_some(to)
 }
 
-pub(super) fn follow_link(
+pub fn follow_link(
     target: super::markdown::LinkTarget,
     links: &Links,
     window: &mut Window,
@@ -1326,7 +1326,7 @@ pub(super) fn follow_link(
     }
 }
 
-pub(super) struct AreaLines {
+pub struct AreaLines {
     pub shown: Range<usize>,
     bounds: gpui::Bounds<gpui::Pixels>,
     line: gpui::Pixels,
@@ -1398,7 +1398,7 @@ pub const CARET_WIDTH: gpui::Pixels = gpui::px(2.0);
 
 /// A selection can run across several parts of a note. Only mark the two outer ends.
 #[derive(Clone, Copy)]
-pub(super) struct SelectionEnds {
+pub struct SelectionEnds {
     pub start: bool,
     pub end: bool,
 }
@@ -1430,7 +1430,7 @@ pub(super) fn selection_edge(
     window.paint_quad(gpui::fill(bounds, colors().accent_fill));
 }
 
-pub(super) fn caret_mark<M: InputModeKind>(
+pub fn caret_mark<M: InputModeKind>(
     input: Entity<InputBaseState<M>>,
     ends: SelectionEnds,
 ) -> impl IntoElement {
@@ -1497,7 +1497,7 @@ fn caret_in_view<M: InputModeKind>(input: Entity<InputBaseState<M>>) -> impl Int
     })
 }
 
-pub(super) fn paint_caret(
+pub fn paint_caret(
     at: gpui::Bounds<gpui::Pixels>,
     room: gpui::Bounds<gpui::Pixels>,
     window: &mut Window,
@@ -1528,14 +1528,14 @@ fn focused_input() -> Entity<InputState> {
 
 /// Read the actual mask of this field after the keyboard has moved to a button.
 #[cfg(test)]
-pub(crate) fn field_mask() -> impl Fn(&App) -> bool {
+pub fn field_mask() -> impl Fn(&App) -> bool {
     let input = focused_input();
     move |cx| input.read(cx).presentation().is_masked()
 }
 
 /// Which whole characters of a shown paste fit in the field, without returning its words.
 #[cfg(test)]
-pub(crate) fn visible_paste() -> impl Fn(&App) -> Range<usize> {
+pub fn visible_paste() -> impl Fn(&App) -> Range<usize> {
     let input = focused_input();
     move |cx| {
         let input = input.read(cx);
@@ -1554,7 +1554,7 @@ pub(crate) fn visible_paste() -> impl Fn(&App) -> Range<usize> {
 }
 
 #[cfg(test)]
-pub(crate) fn compose_in_focused_field(text: &str, window: &mut Window, cx: &mut App) {
+pub fn compose_in_focused_field(text: &str, window: &mut Window, cx: &mut App) {
     use gpui::EntityInputHandler as _;
     focused_input().update(cx, |input, cx| {
         input.replace_and_mark_text_in_range(None, text, None, window, cx);
@@ -1562,12 +1562,12 @@ pub(crate) fn compose_in_focused_field(text: &str, window: &mut Window, cx: &mut
 }
 
 const TYPING: &str = "SplatTextField";
-pub(super) const UNEDITED: &str = "SplatUneditedField";
+pub const UNEDITED: &str = "SplatUneditedField";
 /// The place of the edit that Undo takes next, and of the one that Redo takes.
 const EDITED: [&str; 2] = ["SplatFieldUndo", "SplatFieldRedo"];
 const COMPOSING: &str = "Composing";
 
-pub(super) fn input_context(name: &'static str, composing: bool) -> gpui::KeyContext {
+pub fn input_context(name: &'static str, composing: bool) -> gpui::KeyContext {
     let mut context = gpui::KeyContext::default();
     context.add(name);
     if composing {
@@ -1578,18 +1578,18 @@ pub(super) fn input_context(name: &'static str, composing: bool) -> gpui::KeyCon
 
 /// The keyboard is in a field of one line or a note that the DM has not edited, so it has no Undo or
 /// Redo of its own. A document (`TextEditor`) always keeps its keys.
-pub(super) fn unedited(window: &Window) -> bool {
+pub fn unedited(window: &Window) -> bool {
     in_context(UNEDITED, window)
 }
 
 /// The place among the acts of the edit that the field with the keyboard takes next.
-pub(crate) fn next_edit(redo: bool, window: &Window) -> Option<ResultOrder> {
+pub fn next_edit(redo: bool, window: &Window) -> Option<ResultOrder> {
     let stack = window.context_stack();
     let words = stack.iter().find_map(|c| c.get(EDITED[usize::from(redo)]));
     words.and_then(|words| ResultOrder::of_word(words))
 }
 
-pub(super) fn edited(window: &Window) -> bool {
+pub fn edited(window: &Window) -> bool {
     EDITED.iter().any(|name| in_context(name, window))
 }
 
@@ -1602,7 +1602,7 @@ fn undo_from_control(frame: Div, field: Entity<InputState>) -> Div {
         if !keyboard.is_focused(window)
             && input.is_editable()
             && !input.is_composing()
-            && let Some(redo) = super::undo_key::direction(event, cx)
+            && let Some(redo) = super::key_table::undo_direction(event, cx)
             && !super::menu::behind_layer(&keyboard, window, cx)
         {
             keyboard.dispatch_action(if redo { &Redo } else { &Undo }, window, cx);
@@ -1629,12 +1629,12 @@ fn replays<M: InputModeKind>(frame: Div, state: &Entity<FieldState<M>>) -> Div {
         .capture_action(move |_: &Redo, _, cx| redo(cx))
 }
 
-pub(crate) fn composing(window: &Window) -> bool {
+pub fn composing(window: &Window) -> bool {
     in_context(COMPOSING, window)
 }
 
 /// A key that only moves the caret among the letters, so no act comes from it.
-pub(crate) fn moves_caret(key: &gpui::Keystroke, window: &Window) -> bool {
+pub fn moves_caret(key: &gpui::Keystroke, window: &Window) -> bool {
     let moves = matches!(&*key.key, "left" | "right" | "home" | "end");
     moves && !key.modifiers.alt && typing(window)
 }
@@ -1643,12 +1643,12 @@ pub fn typing(window: &Window) -> bool {
     in_context(TYPING, window) || in_context("NoteEditor", window)
 }
 
-pub(super) fn in_note(window: &Window) -> bool {
+pub fn in_note(window: &Window) -> bool {
     in_context("NoteEditor", window)
 }
 
 /// `fill`: a document. It has no box and no ring, and its text cursor shows the keyboard.
-pub(super) fn frame(focused: bool, height: gpui::Pixels, fill: bool) -> Div {
+pub fn frame(focused: bool, height: gpui::Pixels, fill: bool) -> Div {
     let c = colors();
     #[cfg(test)]
     let probe = focused.then(super::focus::probe_focused);

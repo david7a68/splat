@@ -159,7 +159,7 @@ impl Host {
     }
 }
 
-pub(crate) fn chip(id: ElementId, label: &str) -> Button {
+pub fn chip(id: ElementId, label: &str) -> Button {
     Button::quiet(id, label.to_owned())
         .icon(icons::CLOSE)
         .density(Density::Scan)
@@ -169,7 +169,7 @@ pub(crate) fn chip(id: ElementId, label: &str) -> Button {
         .fit()
 }
 
-pub(crate) fn remove_label(label: &str) -> String {
+pub fn remove_label(label: &str) -> String {
     format!("Remove filter {label}")
 }
 

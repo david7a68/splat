@@ -1,11 +1,10 @@
 use super::markdown::{Host, hash};
 use super::{focus, target};
-use crate::encounter_run::RollOwner;
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, TypeFace,
     XS, colors,
 };
-use crate::rolls::{self, ArmedAction, ArmedView};
+use crate::rolls::{self, ArmedAction, ArmedView, RollOwner};
 use crate::state_context::{Slot, StateContext};
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
@@ -24,7 +23,7 @@ type Offer = (Rc<rolls::Ask>, Option<RollOwner>);
 
 /// Keep the roll owner in every phase. Only a running fight has Amount.
 #[derive(Clone, Copy)]
-pub(crate) struct Fight {
+pub struct Fight {
     pub owner: RollOwner,
     pub running: bool,
 }
@@ -43,12 +42,12 @@ impl RollMenu {
     }
 }
 
-pub(crate) fn pressed(ctx: &StateContext, key: &gpui::FocusHandle, link: &RollLink) {
+pub fn pressed(ctx: &StateContext, key: &gpui::FocusHandle, link: &RollLink) {
     ctx.set(PRESSED, (key.downgrade(), link.clone()));
 }
 
 /// `rolled`: the last roll outside a fight. `live`: the last roll of a number in the fight.
-pub(crate) fn show(
+pub fn show(
     ctx: &StateContext,
     rolled: Option<Arc<rolls::NumberPreview>>,
     live: Option<&rolls::Rolled>,
@@ -82,7 +81,7 @@ pub(crate) fn show(
 }
 
 /// A roll can give the fight its keys without giving Enter to Amount or the roster.
-pub(crate) fn fight_heading(name: gpui::Div, armed: bool, window: &Window, cx: &App) -> gpui::Div {
+pub fn fight_heading(name: gpui::Div, armed: bool, window: &Window, cx: &App) -> gpui::Div {
     let heading = super::layer::get(window, cx).and_then(|layer| layer.rolls.heading.as_ref());
     let Some(heading) = heading else { return name };
     // The fight must take Escape before a panel beside it can close.
@@ -94,7 +93,7 @@ pub(crate) fn fight_heading(name: gpui::Div, armed: bool, window: &Window, cx: &
 
 /// A press or a key belongs to no pane until a pane takes it. A menu acts for the pane that
 /// opened it.
-pub(crate) fn leave_place(ctx: &StateContext, window: &Window, cx: &App) {
+pub fn leave_place(ctx: &StateContext, window: &Window, cx: &App) {
     if !super::menu::any_open(window, cx) {
         rolls::set_place(ctx, None);
     }
@@ -180,13 +179,13 @@ pub(super) fn answer(
     Some(target(target(line, "Roll result"), roll.detail.clone()))
 }
 
-pub(crate) fn dismiss(ctx: &StateContext, window: &mut Window) {
+pub fn dismiss(ctx: &StateContext, window: &mut Window) {
     if ctx.take(SHOWN).is_some() {
         window.refresh();
     }
 }
 
-pub(crate) fn result(
+pub fn result(
     ctx: Option<&StateContext>,
     focus: &gpui::FocusHandle,
     link: &RollLink,
@@ -199,7 +198,7 @@ pub(crate) fn result(
     })
 }
 
-pub(crate) fn armed_hint(view: &ArmedView) -> gpui::Div {
+pub fn armed_hint(view: &ArmedView) -> gpui::Div {
     let c = colors();
     super::flex_row()
         .items_start()
@@ -216,7 +215,7 @@ pub(crate) fn armed_hint(view: &ArmedView) -> gpui::Div {
 
 /// The words give the id: a double click on `Roll damage` does not press `Reroll damage`, which
 /// comes to its place.
-pub(crate) fn armed_actions(
+pub fn armed_actions(
     view: &ArmedView,
     id: impl Fn(&str) -> ElementId,
     mut bind: impl FnMut(super::Button, ArmedAction) -> super::Button,
@@ -285,7 +284,7 @@ impl RenderOnce for Modes {
     }
 }
 
-pub(crate) fn bind(
+pub fn bind(
     element: gpui::Stateful<gpui::Div>,
     owner: ElementId,
     ask: rolls::Ask,
@@ -297,7 +296,7 @@ pub(crate) fn bind(
     modes(element.relative(), owner, ask, keyboard, inspired)
 }
 
-pub(crate) fn press(
+pub fn press(
     click: rolls::Ask,
     control: Option<gpui::FocusHandle>,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
@@ -320,14 +319,14 @@ fn send(ask: rolls::Ask, control: Option<&gpui::FocusHandle>, window: &mut Windo
     }
 }
 
-pub(crate) fn button(button: super::Button, ask: rolls::Ask, inspired: bool) -> gpui::Div {
+pub fn button(button: super::Button, ask: rolls::Ask, inspired: bool) -> gpui::Div {
     let owner = button.element_id().clone();
     let button = button.on_click(press(ask.clone(), None));
     let host = super::v_flex().relative().flex_none().child(button);
     modes(host, owner, ask, None, inspired)
 }
 
-pub(crate) fn modes<E: InteractiveElement + ParentElement>(
+pub fn modes<E: InteractiveElement + ParentElement>(
     element: E,
     owner: ElementId,
     ask: rolls::Ask,
@@ -424,7 +423,7 @@ impl RollNumber {
     }
 
     /// The number in a document that has its own stops. `ring`: the keyboard is on it.
-    pub(crate) fn tracked(
+    pub fn tracked(
         self,
         keyboard: &gpui::FocusHandle,
         ring: bool,

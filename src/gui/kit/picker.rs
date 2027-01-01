@@ -29,18 +29,18 @@ const FOLDER_SHARE: f32 = 0.6;
 /// The widest a name can be when a detail shares its line.
 const TITLE_SHARE: f32 = 0.7;
 
-/// A key that names one object. A number has no `Identity`: it is the place of a row, and a sync
-/// can put another object there before Enter.
-pub trait Identity: Clone + PartialEq + std::fmt::Debug + 'static {}
+/// A key that names one object in a view. A row number can point to a different object
+/// after a sync. The view can supply keys from its own data model.
+pub trait Identity<V>: Clone + PartialEq + std::fmt::Debug + 'static {}
 
-impl Identity for uuid::Uuid {}
-impl Identity for String {}
+impl<V> Identity<V> for uuid::Uuid {}
+impl<V> Identity<V> for String {}
 /// The generation of its index, and the value.
-impl Identity for (u64, String) {}
-impl Identity for crate::world::WorldType {}
+impl<V> Identity<V> for (u64, String) {}
+impl<V> Identity<V> for crate::world::WorldType {}
 
 pub trait PickerSource<V>: 'static {
-    type Key: Identity;
+    type Key: Identity<V>;
     type Matches: 'static;
     type Revision: Clone + PartialEq + 'static;
 
@@ -215,7 +215,7 @@ impl<V, K, R> Indexed<V, K, R> {
 
 impl<V: 'static, K, R> PickerSource<V> for Indexed<V, K, R>
 where
-    K: Identity + Eq + std::hash::Hash,
+    K: Identity<V> + Eq + std::hash::Hash,
     R: Clone + PartialEq + 'static,
 {
     type Key = K;
@@ -1651,7 +1651,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         self.with(|choices| choices.alternates.push(made))
     }
 
-    pub(crate) fn suggestions(
+    pub fn suggestions(
         id: ElementId,
         (field, input): (Div, SearchEdit),
         width: Pixels,
@@ -1742,7 +1742,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         self.hosted_field(search_name, focus, true, |_, _| {}, cx)
     }
 
-    pub(crate) fn hosted_field(
+    pub fn hosted_field(
         &self,
         search_name: &str,
         focus: bool,

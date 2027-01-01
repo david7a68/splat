@@ -287,8 +287,8 @@ pub(crate) fn render(
     let active_end = keys.active(root) == Some(last);
     let id = &root.app.timeline.events()[rows[last]].id;
     let held = active_end.then(|| (id.clone(), scroll.viewport_bounds().size));
-    let reveal_last =
-        kit::results::follow_row(crate::Page::Timeline, id, target == Some(last), window, cx);
+    let page = crate::Page::Timeline as usize;
+    let reveal_last = kit::results::follow_row(page, id, target == Some(last), window, cx);
     let row_keys = keys.clone();
     let entity = cx.entity();
     let draw = move |row: usize, _: &mut gpui::Window, app: &mut gpui::App| {
@@ -314,7 +314,7 @@ pub(crate) fn render(
             && scroll.viewport_bounds().size != size
             && shows_whole(&scroll, last) == Some(true)
         {
-            kit::results::follow_row(crate::Page::Timeline, &id, true, window, cx);
+            kit::results::follow_row(page, &id, true, window, cx);
             kit::refresh_next_frame(window);
         }
         // The gap comes from the rows of the last frame. A row that was not measured then can stand

@@ -59,7 +59,7 @@ impl<const SWITCH: bool> Toggle<SWITCH> {
         self
     }
 
-    pub(super) fn counted(mut self, count: usize, row_width: gpui::Pixels) -> Self {
+    pub fn counted(mut self, count: usize, row_width: gpui::Pixels) -> Self {
         self.count = Some((count, row_width));
         self
     }

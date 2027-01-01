@@ -848,7 +848,7 @@ struct ItemKeys {
     rows: Arc<ItemRows>,
 }
 
-impl kit::RowIds for ItemKeys {
+impl kit::RowIds<SplatRoot> for ItemKeys {
     fn id(&self, row: usize) -> Option<gpui::SharedString> {
         kit::key_list::visit(1);
         self.rows

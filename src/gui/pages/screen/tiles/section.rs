@@ -989,7 +989,7 @@ fn editing(
     });
     let (on_edit, edits) = (room.cx.weak_entity(), room.key.clone());
     let (on_step, steps) = (on_edit.clone(), edits.clone());
-    let mut editor = kit::TileProse::editor(room.id("note"), snapshot, links, room.prose_size())
+    let mut editor = kit::note_editor::tile(room.id("note"), snapshot, links, room.prose_size())
         .handle(&handle)
         .find(&room.state().find)
         .document(document)

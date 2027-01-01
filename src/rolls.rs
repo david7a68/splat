@@ -11,6 +11,11 @@ use splat::memo::Memo;
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// A roll belongs to this fight, its last act and the selected participant.
+/// Reading HP from a sheet updates the fight without taking a turn or changing the roster.
+#[derive(Clone, Copy, PartialEq)]
+pub struct RollOwner(pub Uuid, pub splat_campaign::timeline::RunAct, pub usize);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Normal,
