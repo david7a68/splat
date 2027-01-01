@@ -1201,16 +1201,14 @@ fn a_panel_returns_to_the_last_fight_field_that_still_exists() {
         } else {
             shell.expect_no_target("Dice", "the compact head hides it");
         }
-        // The page gutter stays empty when the selected row's header moves.
-        let blank = shell.read_root_window(|root, window, cx| {
-            let x = root.rail_width(window, cx) + crate::gui::theme::XS;
-            gpui::point(x, window.viewport_size().height / 2.)
-        });
-        shell.click_at(blank);
+        // The rail splitter extends into the page gutter. Click just past it.
+        let splitter = shell.expect_bounds("Resize navigation column", "the rail's splitter");
+        let x = splitter.right() + crate::gui::theme::XS;
+        shell.click_at(gpui::point(x, splitter.center().y));
         let page = |shell: &mut Shell| {
             shell.read_root_window(|root, window, _| root.focus.is_focused(window))
         };
-        assert!(page(&mut shell));
+        assert!(page(&mut shell), "the page takes the keyboard at {width}");
         shell.click("id:nav-notes");
         assert!(!shell.notes_open());
         shell.capture_step("run-side-field__left-dice");
