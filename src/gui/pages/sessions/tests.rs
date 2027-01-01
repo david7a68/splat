@@ -1181,10 +1181,9 @@ fn a_resize_brings_a_short_note_back() {
     assert_eq!(place(&mut shell), px(0.));
 }
 
-/// The draft ends one page gutter before Lookup or the window edge.
-fn expect_draft_edge(shell: &mut Shell, edge: gpui::Pixels) {
+fn expect_draft_edge(shell: &mut Shell, splitter: Option<&str>) {
     let right = shell.expect_unclipped("Note text").right();
-    assert_eq!(right + crate::gui::theme::M, edge);
+    shell.expect_page_edge(right, splitter);
 }
 
 /// The text box can include blank space. Measure the words themselves.
@@ -1334,8 +1333,7 @@ fn notebook_layout() {
             let events = shell.read_app(|app| app.sessions.agenda_open());
             assert!(!events, "start in the draft");
             capture(shell, "pair");
-            let edge = shell.size().width;
-            expect_draft_edge(shell, edge);
+            expect_draft_edge(shell, None);
             let first = first_line(shell, "The flooded chapel");
             assert!(
                 first < px(145.),
@@ -1409,8 +1407,8 @@ fn notebook_layout() {
             let writing = shell.expect_unclipped("Note text");
             assert!(previous.right() < split.left() && split.right() < writing.left());
             assert!(writing.left() - split.right() <= L);
+            expect_draft_edge(shell, Some("Resize Lookup column"));
             let divider = shell.expect_unclipped("Resize Lookup column");
-            expect_draft_edge(shell, divider.center().x);
             // The panel folds and opens under one button. The header does not move.
             let toggle = shell.expect_unclipped("Hide left panel").center();
             shell.click_at(toggle);
@@ -1663,7 +1661,7 @@ fn resize_notebook(shell: &mut Shell, width: f32) {
     assert_eq!(shell.expect_unclipped(splitter).center().x, to.x + L);
     shell.press("home");
     assert_eq!(shell.expect_unclipped(splitter), edge);
-    expect_draft_edge(shell, px(width));
+    expect_draft_edge(shell, None);
     // Lookup takes its room from the draft, and gives it back.
     let before = shell.expect_unclipped("Note text");
     shell.press("ctrl-k");

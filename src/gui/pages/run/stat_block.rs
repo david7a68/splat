@@ -96,7 +96,7 @@ pub(super) fn render(
             }
         });
         let rolled = |counter: &_| effect::rolled_now(run.state(), index, counter);
-        view.combat(reading.card(&p.conditions, rolled, change))
+        view.combat(reading.card(p, rolled, change))
     } else {
         view
     };

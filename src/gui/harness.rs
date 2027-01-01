@@ -1308,6 +1308,21 @@ impl Shell {
         bounds
     }
 
+    /// The outer edge of a full-width pane leaves just the page gutter before the
+    /// window or the visible side panel. Measure both ends independently of page layout.
+    #[track_caller]
+    pub(crate) fn expect_page_edge(&mut self, right: Pixels, splitter: Option<&str>) {
+        let edge = match splitter {
+            Some(name) => self.expect_unclipped(name).center().x,
+            None => self.size().width,
+        };
+        assert_eq!(
+            right + super::theme::M,
+            edge,
+            "the pane must reach the page edge (splitter {splitter:?})"
+        );
+    }
+
     /// The icon of a button at the text edge starts where the button starts.
     #[track_caller]
     pub(crate) fn expect_flush(&mut self, button: &str, words: &str) {

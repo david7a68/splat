@@ -43,6 +43,7 @@ or the DM moves a splitter. A test window size is never a reason to cap a page.
 - With more width, show more of a table, restore useful columns, put related panes side by side
   or bring frequent actions out of a menu. Choose the change that helps the DM do the task.
 - Start at the left edge beside the rail. Keep each group of panes together as it grows.
+  Reserve space for a side pane and its gutter only while the pane is visible.
   Size it from the useful widths of its panes and their gutters. Use spare room for the
   next column or the related sheet before leaving space on the right.
 - Keep prose readable and related actions near their subject. Apply a limit to the part that
@@ -351,7 +352,7 @@ Read the part's doc comment and its callers. See
 | Adjust column width | [`EdgeColumn`](../src/gui/kit/edge.rs) and [`ListDetail`](../src/gui/kit/panes.rs) support drag, arrows, Home and double-click. They keep the automatic width until the edge moves | Supply a column, its natural width and its range |
 | Switch pages with tabs or a picker | [Tabs](../src/gui/kit/tabs.rs) keeps Ctrl+Tab and Ctrl+Shift+Tab in the same scope with either control | Give the row its choices, current index and action. Use `on_rename` for names the DM can change and `menus` for all actions of a tab |
 | Keep actions beside a selection | [Floating bar](../src/gui/kit/menu.rs) has the same frame as a popup and keeps pane and tab keys active | Place the bar and supply its actions |
-| Offer choices from a button, a status or an icon | [`MenuButton`](../src/gui/kit/menu.rs) shows a scroll bar for a long list and brings the focused choice into view. Escape returns to the button without clearing the search around it | Give stable keys, labels and any identifying details. Use `Button::fit` for a name that can be long. Use `MenuButton::more_labeled` to show a short status beside the dots. Use `menu::row_shortcuts` for a row with its own controls |
+| Offer choices from a button, a status or an icon | [`MenuButton`](../src/gui/kit/menu.rs) shows a scroll bar for a long list and brings the focused choice into view. Escape returns to the button without clearing the search around it | Give stable keys, labels and any identifying details. Use `Button::fit` for a name that can be long. Use `MenuButton::more_labeled` to show a short status beside the dots. Use `menu::row_shortcuts` for a row with its own controls. Use `menu::open_item` to link to one choice |
 | Open a menu at a point | [`LayerMenu::at`](../src/gui/kit/menu.rs) fits the menu inside the window | Supply a point relative to the parent and the actions |
 | Show matches beside a search on the page | [`Hosted::suggestions`](../src/gui/kit/picker.rs) for picker rows or [`layer::suggestions`](../src/gui/kit/layer.rs) for a list with its own commands. The list yields to menus and dialogs | Supply the search or its group as the focus owner. Keep the words and selected row while the list is hidden |
 | Drag an object | [`drag::source`](../src/gui/kit/drag.rs) shows a chip. `drag::in_place` leaves the moving object visible on its own | Choose the payload and draw the object where it will land |
@@ -527,7 +528,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Value (`value`) | `Value::new(id, name, shown)`, then `.on_click(f)` | A value that a press changes. It keeps its look, with a line under its words, and it is at least 24 px high. `name` says what the press does (`Change HP`) |
 | Popover (`menu`) | `MenuButton::popover(id, Button, content)`, `MenuButton::details(id, StatusLink, make)`, `MenuButton::value(id, Value, make)` | Content in a raised layer under a button, a status or a value. As it opens, its first Tab stop takes the keyboard. `menu::takes_keyboard(window, cx)` is true once while the layer opens, for a field that takes the keyboard with its text selected (`Stepper::focus_selected`). Down and Up move between its Tab stops and wrap; with no other stop, they scroll it by a line. Page Up, Page Down, Home and End scroll it. A text field and a key list keep their own keys. A press outside closes it, and a field that has the keyboard acts as when the DM leaves it. Escape closes it and gives the keyboard back to its button |
 | Drop-down (`menu`) | `Dropdown::keyed(id, name, rows, chosen)`, then `.placeholder(..).blocked(Option<reason>).blocked_choice(key, reason).group_at(n).letters().command(MenuItem).trigger_label(key, label).one_line().small().width(px).density(..).focus(bool).track(&handle).on_select(\|&key, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings). Use fixed words as keys only for fixed app choices. For data, supply (key, words) pairs: the value, the keyboard and the press follow the key. Give equal package and campaign names distinct folder labels. `letters()` is for a form, where a choice only fills the form: a letter then chooses in the closed menu too. A list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices come from data (`dropdown-from-data`): a new one is a reviewed raise that says what its list grows with. `small()` is for the rail's campaign switcher, which takes two lines, and with `one_line()` for the menus that say what a list shows |
-| Menu that code opens (`menu`) | `menu::row_shortcuts(row, menu_id)` for right-click and the Menu key, `menu::name_menu(name, menu_id, make, window, cx)` for a name with no button for its menu, or `menu::open_popup(id, window, cx)`, then draw `LayerMenu::new(id).top(element).item(MenuItem)` or `menu::layer_for(&id, content, window, cx)` while `menu::is_open(&id, window, cx)`; `.at(point)` for a menu at the pointer; `menu::any_open`, `menu::close_open_popup` | A row's right-click menu, or a question after a roll. It has the kit's keys, outside press and Escape. `top` is a line over the choices |
+| Menu that code opens (`menu`) | `menu::row_shortcuts(row, menu_id)` for right-click and the Menu key, `menu::name_menu(name, menu_id, make, window, cx)` for a name with no button for its menu, or `menu::open_popup(id, window, cx)`. Use `menu::open_item(id, item_key, window, cx)` to focus and reveal one keyed choice. Then draw `LayerMenu::new(id).top(element).item(MenuItem)` or `menu::layer_for(&id, content, window, cx)` while `menu::is_open(&id, window, cx)`; `.at(point)` for a menu at the pointer; `menu::any_open`, `menu::close_open_popup` | A row's right-click menu, or a question after a roll. It has the kit's keys, outside press and Escape. `top` is a line over the choices |
 | Search suggestions (`layer`) | `layer::suggestions(focused, width, window, cx)`, then `attach(field, &id, fill)` when available | Fits a raised list above or below its field. A press in the list leaves the keyboard with the search. Keep the field in place when the list hides |
 | Raised layer (`menu`, `layer`) | `raised()`; `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::in_window(menu)`, `layer::column_menu(menu, columns)`, `layer::room_start(px)` / `room_end()` | `raised` is the surface of every layer over the page: the fill, the hairline, the corners and the large shadow. Use `menu::floating_bar()` for a toolbar that leaves F6 and Ctrl+Tab active. A layer stays between the sides of its pane; `in_window` lets it use the window. A part that owns a room other than `Pane` and `EdgeColumn` puts `room_start` and `room_end` around its children |
 | Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).focus(bool).open_search(bool).title().on_value(shown, button).in_field(field, filter).search_name(..).search_heading(words).initial_search(words).clear(words).removal(Option<words>).create(verb).create_alternate(label, action).density(..).width(px).choices_width(px).wide_rows(px).stacked_rows(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. With `in_field`, the arrow sits inside the text field and the list starts at the field’s left edge. The field supplies the filter and the list takes the keyboard when it opens. The list announces its active choice, including the fixed last row. A Create row with `Detail::Path` says `No existing note matches.` when the search finds nothing. `PickerSource::no_match_for_create` can name the missing kind when other notes match. With `choices_width`, a long path for the active Create row wraps under the search. `Detail::PathThen` shows the folder and facts together on hover when either is cut. `Detail::Suffix` keeps a folder or number beside a cut name. Cut a long suffix at its start. `Detail::FileKey` shortens the file first. When keys share both ends, keep the part that differs in view. When the title, suffix or detail of an ordinary choice is cut, hover the cut text or Tab into the list for one hint with the full choice. Put that hint to the left of the list when it fits. Use `stacked_rows` to put the facts under the name with `S` before the next name. With `wide_rows` and `stacked_rows`, a cut title has a hint on hover and for the keyboard. Both use the whole row as the anchor. Leave the other choices visible when the hint fits beyond them. Keep an `XS` gap below the popup frame when it fits there. Use `search_heading` when the layer can hide the name of the person or object the choice affects. Use `open_search(true)` as a form opens to show the choice and focus its search. Escape returns to the choice. See [Pickers](#pickers) |
@@ -618,7 +619,8 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
 **Keys**
 
 - As a menu opens, its chosen item, else its first enabled one, has the keyboard. The menu of a right
-  click in a note starts at its first enabled one (`LayerMenu::opens_at_first`). Up and Down move over
+  click in a note starts at its first enabled one (`LayerMenu::opens_at_first`). A link to one choice starts
+  on that choice. If the choice is gone or blocked, the menu keeps the keyboard. Up and Down move over
   the enabled items and wrap. Home and End go to the ends, Page Up and Page Down move one view, and a
   letter or digit goes to the next enabled item that starts with it. Enter or Space acts and closes the
   menu, also when the item is out of view. These keys come before the page's own keys.
@@ -4486,9 +4488,12 @@ only the reviewed shares. The number in Amount stays.
   `Save needed: 9 damage`, and `Apply` in the footer refuses until the DM decides in the row's menu.
   Give each waiting save its caster and action in the menu heading, the accessible choices and the
   Drop dialog. Number several saves on the same target in the order of the actions, oldest first.
-  The refusal offers `Review Brannoch Vale’s save` to open that menu. The footer lists ready amounts
+  The refusal offers `Review Brannoch Vale’s save` to open that menu. A Review link focuses Full for that
+  save, even if a separate amount waits above it. The footer lists ready amounts
   separately so the DM can still apply each one on its row.
-- It is a local draft, so it comes back after a pause or a crash. A roll with no target ends with its action,
+- A local draft keeps each target’s share during entry and correction, even before the DM leaves Amount.
+  Recovery puts the shares on their rows without applying them. A number returned by Undo and left unchanged
+  stays out of the draft, including while its action is set aside. A roll with no target ends with its action,
   and the Log keeps it.
 
 **Letters and digits.** The DM looks at the table. A digit or a sign goes to Amount from every place of the
@@ -4609,6 +4614,8 @@ counter that is full does not show in the roster. The row's menu has the same mo
 A recharge or daily limit belongs to the action that lists it. When two actions have the same name,
 the card and the roll use the paragraph and list item to find the right counter. The title, shortcut,
 highlight and repeat use that same place, even if the dice match. Copies of the whole rule share one place.
+For counters with the same name, show the DC when it distinguishes them. Otherwise number them in printed
+order. Use that label on the roster, card controls, menu, Conditions, Log and Undo.
 The first roll or ruling spends the use, even when the DM stops the action and later chooses Full or Half
 on a target’s row. A correction keeps the original action. Its other targets share the cost and cannot
 restart concentration after it ends. An action with a recharge or with uses per day spends one, and one under
@@ -4618,7 +4625,11 @@ When both limits apply, spend both together.
 The creature rolls for recharge and regains its legendary uses at the start of its turn. Daily uses stay spent.
 The counter `Legendary actions` can be from the stat block or
 typed by the DM. One Undo step has the uses and the concentration that the roll starts. In one turn, a spell, a save
-or a legendary action spends its use one time, also when the DM arms it again. An attack with uses per day
+or a legendary action spends its use one time, also when the DM arms it again after a pause. The fight
+keeps the paid actions by actor and printed place, and each recharge result by its counter, until the next
+turn. Undo and Redo move them with the spend or turn. When an older file opens, use the current turn’s Log
+and reminders only for unique counters with matching counts or results. The next save writes these records.
+An attack with uses per day
 (`Spear (2/Day)`) spends one for each attack. A spell that its caster still holds spends no more, but a legendary
 action that casts it does.
 The card shows `Ready` or `Spent` on the line of the action's name. Undo names both the action and the
@@ -5680,8 +5691,8 @@ that crossed it. Show the next mark at the end. A press opens Trackers at the no
 
 **Header and filters.** The header gives the count and the campaign's clock (`Now: Day 2, 14:00`). Below stand a
 filter by kind, a search that fills the space and a filter that shows the short session name, always on one line.
-Where the search has less than 160 px, the kinds become one menu button. With no event open the line ends where
-the list ends.
+Where the search has less than 160 px, the kinds become one menu button. With no event open, the list and
+filters fill the page up to its right gutter, including beside Lookup. This gives long matches more room.
 Beside its title, a row shows each fact whole or not at all. A warning has its own line below the title. It
 comes and goes when the DM leaves `How long`, and never between a press and its release. So the rows below stay
 in place as the DM types, and a press meets the row under it. If the row was fully visible, keep it

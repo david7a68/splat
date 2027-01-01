@@ -105,7 +105,7 @@ fn render_notes(
                     let link = named(format!("{id}-folder-{at}"));
                     message = message.action(kit::OpenFile::Folder(path).link(link));
                 }
-                Some(Link::ReviewSave { key, name }) => {
+                Some(Link::ReviewSave { key, name, number }) => {
                     let label = format!("Review {name}’s save");
                     let review =
                         kit::Button::secondary("run-review-save", label).density(Density::Read);
@@ -116,7 +116,14 @@ fn render_notes(
                             };
                             run.page.keyboard_row = Some(key.clone());
                             run.page.scroll = true;
-                            kit::menu::open_popup(super::roster::row_menu_id(&key), window, cx);
+                            let full = crate::encounter_run::rolling::Share::Full;
+                            let item = super::roster::ruling_id(&key, number, full);
+                            kit::menu::open_item(
+                                super::roster::row_menu_id(&key),
+                                item,
+                                window,
+                                cx,
+                            );
                             cx.notify();
                         })));
                 }

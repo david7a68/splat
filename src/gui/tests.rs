@@ -3071,7 +3071,21 @@ fn the_kit_parts_work() {
     assert!(typed.contains('?') && typed.starts_with("Reset"), "{typed}");
     shell.press("backspace");
     assert_eq!(name(&mut shell), "Reset!");
+    shell.in_window(|window, cx| kit::menu::open_item("g-layer-menu", "gone", window, cx));
+    shell.expect_bounds(
+        "Roll the bite",
+        "the menu is open without its linked command",
+    );
+    shell.press("enter");
+    assert_eq!(
+        pressed(&mut shell),
+        "",
+        "Enter cannot run the first command instead"
+    );
+    shell.expect_bounds("Roll the bite", "the keyboard stayed in the menu");
+    shell.press("escape");
     for (opener, item, keys, acted) in [
+        ("Review skip", "Skip the bite", "enter", "Skip the bite"),
         ("Row actions", "Skip the bite", "enter", "Roll the bite"),
         (
             "Row actions",

@@ -49,6 +49,7 @@ pub(super) struct OpenPopup {
     /// The opener is a `Button::no_return`.
     no_return: bool,
     focus_in: bool,
+    initial_item: Option<SharedString>,
     mode: PopupMode,
     row: Option<Vec<MenuItem>>,
     /// Where the pointer was, when a press opened it.
@@ -234,6 +235,18 @@ pub(super) fn menu_asks<E: InteractiveElement>(
 
 pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
     open_layer(id.into(), window, cx);
+}
+
+/// Open a menu from a link to one particular choice. A missing or disabled choice
+/// leaves the keyboard on the frame so Enter cannot run an unrelated command.
+pub fn open_item(
+    id: impl Into<ElementId>,
+    item: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_layer(id.into(), window, cx);
+    state(window, cx).initial_item = Some(item.into());
 }
 
 pub(super) fn open_roll(
@@ -592,8 +605,10 @@ pub(super) fn open_fitting<E: IntoElement>(
         && focused == popup.opener
         && let Some(focus) = &focus
     {
+        // A link whose choice disappeared must not fall through to the first command.
+        let first_stop = popup.initial_item.is_none();
         give_keyboard(focus, window, cx);
-        state(window, cx).first_stop = true;
+        state(window, cx).first_stop = first_stop;
         crate::gui::kit::refresh_next_frame(window);
     }
     super::layer::attach(container, id, match_width, move |widest, tallest| {
@@ -916,8 +931,11 @@ fn items(
     let popup = state(window, cx);
     let open = popup.open.as_ref() == Some(menu);
     let reveal = open && popup.reveal;
-    let enabled = items.iter().enumerate().filter(|(_, item)| item.enabled());
-    let first = enabled.min_by_key(|(_, item)| !opens_at_first && item.checked != Some(true));
+    let mut enabled = items.iter().enumerate().filter(|(_, item)| item.enabled());
+    let first = match popup.initial_item.as_ref() {
+        Some(key) => enabled.find(|(_, item)| &item.id == key),
+        None => enabled.min_by_key(|(_, item)| !opens_at_first && item.checked != Some(true)),
+    };
     let target = first.filter(|_| open && popup.focus_in).map(|(i, _)| i);
     let mut rows = Vec::new();
     let elements = v_flex().children(items.into_iter().enumerate().map(|(i, item)| {

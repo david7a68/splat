@@ -703,7 +703,15 @@ fn controls<V: Host>(
         .child(
             kit::MenuButton::more_labeled("g-layer-menu", "g-layer-open", "Bite", "Row actions")
                 .item(kit::MenuItem::new("Roll the bite").on_click(press(cx, "Roll the bite")))
-                .item(kit::MenuItem::new("Skip the bite").on_click(press(cx, "Skip the bite"))),
+                .item(
+                    kit::MenuItem::keyed("skip", "Skip the bite")
+                        .on_click(press(cx, "Skip the bite")),
+                ),
+        )
+        .child(
+            kit::Button::quiet("g-review-skip", "Review skip").on_click(|_, window, cx| {
+                kit::menu::open_item("g-layer-menu", "skip", window, cx);
+            }),
         );
     // The die stands before the words of its roll. A page turns it with d20::turn().
     let die = |face, word: &'static str| {
