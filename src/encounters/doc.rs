@@ -542,6 +542,16 @@ impl<M: Kind> Doc<M> {
         Ok(doc)
     }
 
+    /// A draft exchange may remove only this opening with these exact inputs.
+    pub(super) fn same_draft(&self, other: &Self) -> bool {
+        self.key == other.key
+            && self.id == other.id
+            && self.baseline == other.baseline
+            && self.now == other.now
+            && self.notes.as_str() == other.notes.as_str()
+            && self.typed == other.typed
+    }
+
     pub fn dirty(&self) -> bool {
         self.baseline.is_none() || self.edited(None)
     }

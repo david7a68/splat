@@ -1193,7 +1193,7 @@ impl Encounters {
         &mut self,
         owner: Uuid,
         group: Doc<Team>,
-        note: DeletedNote,
+        mut note: DeletedNote,
         order: Arc<[Uuid]>,
     ) {
         let id = group.id;
@@ -1201,20 +1201,34 @@ impl Encounters {
         let words = format!("Deleted group “{name}”.");
         let label = format!("Undo delete group {name}");
         let ids = self.creature_ids(group.rows.iter().chain(&group.saved_form().rows));
-        let mut held = Some(group);
-        self.roster_undo(format!("note:{id}"), words, label, ids, move |world| {
-            let group = held.as_ref().expect("a deletion can be undone once");
-            world.can_come_back(id, &group.path, note.act())?;
-            if world.has_draft(id) || world.editors().flat_map(Open::groups).any(|g| g.id == id) {
-                return Err(format!("{} already has an open group.", group.path));
-            }
-            note.undo()?;
-            let mut group = held.take().unwrap();
-            group.disk = Default::default();
-            world.read_after_write();
-            world.restore_deleted_group(owner, group, &order);
-            Ok(())
-        });
+        self.roster_swap(
+            format!("note:{id}"),
+            words,
+            label,
+            ids,
+            move |world, restoring| {
+                if restoring {
+                    world.can_come_back(id, &group.path, note.act())?;
+                    if world.has_draft(id)
+                        || world.editors().flat_map(Open::groups).any(|g| g.id == id)
+                    {
+                        return Err(format!("{} already has an open group.", group.path));
+                    }
+                    note.undo()?;
+                    let mut restored = group.clone();
+                    restored.disk = Default::default();
+                    world.read_after_write();
+                    world.restore_deleted_group(owner, restored, &order);
+                } else {
+                    world.read_now()?;
+                    world.check_restored_group(owner, &group)?;
+                    note = world.delete_again(id, &group.path, &note)?;
+                    world.take_deleted_history(id);
+                    world.read_after_write();
+                }
+                Ok(())
+            },
+        );
         self.acts.owned_by(format!("note:{owner}"));
     }
 

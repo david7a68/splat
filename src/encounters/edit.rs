@@ -404,30 +404,6 @@ impl Encounters {
         self.open.row_acts.shown(|owner| self.owns_row_act(owner))
     }
 
-    /// A one-way Undo in the open editor. A later act on the object takes the
-    /// place of the result on screen, and Ctrl+Z still goes back through both. So `undo` compares
-    /// the object with what this act left, and answers `None` when it changed since.
-    pub(super) fn row_done(
-        &mut self,
-        owner: Owner,
-        object: &str,
-        words: String,
-        label: String,
-        undo: impl Fn(&mut Self) -> Option<()> + 'static,
-    ) {
-        let Some(key) = self.result_owner(owner) else {
-            return;
-        };
-        let undo = move |world: &mut Self| {
-            let mine = world.result_owner(owner) == Some(key);
-            let done = mine.then(|| undo(world)).flatten();
-            done.ok_or_else(|| CHANGED.into())
-        };
-        let object = format!("{key}:{object}");
-        self.open.row_acts.checked(object, words, label, undo);
-        self.open.row_acts.owned_by(key);
-    }
-
     /// The object changed by other means: its result ends.
     pub(super) fn row_changed(&mut self, owner: Owner, object: &str) {
         if let Some(key) = self.result_owner(owner) {
@@ -1316,6 +1292,32 @@ impl Encounters {
         self.row_changed(Owner::Rows(Table::Group(id)), &format!("group:{id}"));
     }
 
+    /// A change to the card follows its opening. A change to the list
+    /// follows the encounter, even while the card itself is absent.
+    fn card_swap(
+        &mut self,
+        key: Uuid,
+        id: Uuid,
+        words: String,
+        label: String,
+        mut exchange: impl FnMut(&mut Self, design::ResultOrder) -> Option<()> + 'static,
+    ) {
+        let step = design::ResultOrder::step(design::HasUndo::Now);
+        self.open.row_acts.swap_at(
+            step,
+            format!("{key}:group:{id}"),
+            words,
+            label,
+            design::acts::Redo::NoWords,
+            move |world| {
+                exchange(world, step).ok_or(CHANGED)?;
+                world.open.row_acts.show_result(step);
+                Ok(())
+            },
+        );
+        self.open.row_acts.owned_by(key);
+    }
+
     /// A new group for this encounter, with a copy of `source`.
     pub fn start_owned_group(&mut self, source: Option<&RunGroup>) {
         let from = source.map(|group| self.group_label(group));
@@ -1346,25 +1348,43 @@ impl Encounters {
             Some(_) => (format!("Copied “{name}” for later."), "Undo copy"),
             None => (format!("Added “{name}” for later."), "Undo add"),
         };
-        self.row_done(
-            Owner::Rows(Table::Group(id)),
-            &format!("group:{id}"),
-            words,
-            format!("{label} {name}"),
-            move |world| {
-                let draft = world.open.draft.as_mut()?;
-                let same = |group: &Doc<Team>| {
-                    group.id == id
-                        && group.typed.is_empty()
-                        && **group == *made
-                        && group.notes.as_str() == made.notes.as_str()
-                };
-                let at = draft.groups.iter().position(same)?;
+        let parent = draft.id;
+        let mut held = None;
+        let mut targeted = false;
+        let label = format!("{label} {name}");
+        let redo = label.replacen("Undo", "Redo", 1);
+        self.card_swap(made.key, id, words, label, move |world, step| {
+            let draft = world
+                .open
+                .draft
+                .as_mut()
+                .filter(|draft| draft.id == parent)?;
+            if held.is_some() {
+                if draft
+                    .groups
+                    .iter()
+                    .chain(&draft.deleted)
+                    .any(|group| group.id == id)
+                {
+                    return None;
+                }
+                draft.restore_card(made.clone(), &[]);
+                if targeted && draft.add_to.is_none() {
+                    draft.add_to = Some(id);
+                }
+                held = None;
+            } else {
+                let at = draft
+                    .groups
+                    .iter()
+                    .position(|group| group.same_draft(&made))?;
                 draft.groups.remove(at);
-                draft.add_to.take_if(|target| *target == id);
-                Some(())
-            },
-        );
+                targeted = draft.add_to.take_if(|target| *target == id).is_some();
+                let ids = world.creature_ids(made.rows.iter());
+                held = Some(world.hold_roster(ids, redo.clone(), Some(step)));
+            }
+            Some(())
+        });
         self.focus_group = Some(id);
         self.pane = NarrowPane::Roster;
     }
@@ -1389,21 +1409,24 @@ impl Encounters {
 
     pub fn set_owner(&mut self, id: Uuid, to: Option<Uuid>) {
         let Some(group) = self.group(id) else { return };
-        let (from, name) = (group.more.encounter.clone(), group.name.clone());
-        let owner = to.map(EntryRef::id);
+        let key = group.key;
+        let (mut from, name) = (group.more.encounter.clone(), group.name.clone());
+        let mut owner = to.map(EntryRef::id);
         if from == owner {
             return;
         }
-        let owned = self.open.group.as_ref().is_none_or(|open| open.id != id);
         let to = to.and_then(|to| self.encounter_label(to));
         let to = to.unwrap_or_else(|| "any encounter".into());
-        self.edit_group(id, |group| group.more.encounter.clone_from(&owner));
-        if !owned {
-            return;
-        }
-        if let Some(draft) = &mut self.open.draft {
-            draft.add_to.take_if(|target| *target == id);
-        }
+        self.group_mut(id)
+            .unwrap()
+            .more
+            .encounter
+            .clone_from(&owner);
+        let mut targeted = self
+            .open
+            .draft
+            .as_mut()
+            .and_then(|draft| draft.add_to.take_if(|target| *target == id));
         let name = if name.trim().is_empty() {
             "This group"
         } else {
@@ -1411,18 +1434,19 @@ impl Encounters {
         };
         let words = format!("{name} moves to {to} when you save.");
         let label = format!("Undo move {name}");
-        let object = format!("group:{id}");
-        self.row_done(
-            Owner::Rows(Table::Group(id)),
-            &object,
-            words,
-            label,
-            move |world| {
-                let group = world.group_mut(id).filter(|g| g.more.encounter == owner);
-                group?.more.encounter.clone_from(&from);
-                Some(())
-            },
-        );
+        self.card_swap(key, id, words, label, move |world, _| {
+            let group = world
+                .group_mut(id)
+                .filter(|g| g.key == key && g.more.encounter == owner)?;
+            group.more.encounter.clone_from(&from);
+            std::mem::swap(&mut from, &mut owner);
+            if let Some(draft) = &mut world.open.draft
+                && (draft.add_to.is_none() || draft.add_to == Some(id))
+            {
+                std::mem::swap(&mut draft.add_to, &mut targeted);
+            }
+            Some(())
+        });
     }
 
     /// Keep the named file and put its edits back, just like the row Undo.
@@ -1470,16 +1494,40 @@ impl Encounters {
             return;
         };
         let group = draft.groups.remove(at);
+        let key = draft.id;
+        let expected = group.clone();
+        let mut targeted = draft.add_to.take_if(|target| *target == id);
         let words = if group.baseline.is_some() {
             "Save to delete the group file.".into()
         } else {
             format!("Removed “{}”.", group.name)
         };
         draft.deleted.push(group);
-        let object = format!("group:{id}");
         let label = "Undo delete group".into();
-        self.row_done(Owner::Groups, &object, words, label, move |world| {
-            world.restore_group(id)
+        self.card_swap(key, id, words, label, move |world, step| {
+            if world.result_owner(Owner::Groups) != Some(key) {
+                return None;
+            }
+            let restoring = world.open.row_acts.applied(step)?;
+            let draft = world.open.draft.as_mut()?;
+            if restoring {
+                let at = draft
+                    .deleted
+                    .iter()
+                    .position(|group| group.same_draft(&expected))?;
+                let group = draft.deleted.remove(at);
+                draft.restore_card(group, &[]);
+            } else {
+                let at = draft
+                    .groups
+                    .iter()
+                    .position(|group| group.same_draft(&expected))?;
+                draft.deleted.push(draft.groups.remove(at));
+            }
+            if draft.add_to.is_none() || draft.add_to == Some(id) {
+                std::mem::swap(&mut draft.add_to, &mut targeted);
+            }
+            Some(())
         });
     }
 
