@@ -1262,7 +1262,7 @@ impl Encounters {
         let noun = if group { "group" } else { "encounter" };
         let undo = format!("Undo copy {noun} {name}");
         self.read_after_write();
-        self.record_creation(id, name, path.clone(), act, (words, undo), None);
+        self.record_creation(id, name, path.clone(), act, (noun, words, undo), None);
         self.edit_file(&path, group, active)?;
         self.refocus_draft();
         Ok(())
@@ -1362,7 +1362,7 @@ impl Encounters {
     pub(super) fn created(&mut self, id: Uuid, name: String, path: String, act: FileAct) {
         let words = format!("Created “{name}”.");
         let label = format!("Undo create {name}");
-        self.record_creation(id, name, path, act, (words, label), None);
+        self.record_creation(id, name, path, act, ("encounter", words, label), None);
     }
 
     pub(super) fn created_group(&mut self, group: Doc<Team>, act: FileAct) {
@@ -1375,7 +1375,7 @@ impl Encounters {
             name,
             group.path.clone(),
             act,
-            (words, label),
+            ("group", words, label),
             owner.map(|_| group),
         );
         if let Some(owner) = owner.filter(|owner| self.open.id() == Some(*owner)) {
@@ -1389,7 +1389,7 @@ impl Encounters {
         name: String,
         path: String,
         mut act: FileAct,
-        (words, label): (String, String),
+        (noun, words, label): (&'static str, String, String),
         card: Option<Doc<Team>>,
     ) {
         // A new encounter can take the DM's group notes with it.
@@ -1408,7 +1408,8 @@ impl Encounters {
             design::acts::Redo::Note(design::acts::RedoWords::Retry(text.into())),
             move |world| {
                 let ids = if redo.is_some() {
-                    world.can_come_back(id, &path, &act)?;
+                    let back = |why: String| format!("The {noun} did not come back: {why}");
+                    world.can_come_back(id, &path, &act).map_err(back)?;
                     let snapshot = world.snapshot.as_ref().ok_or(STILL_READING)?;
                     let root = &world.active.as_ref().ok_or(STILL_READING)?.path;
                     let files = disk::Files::new(root, snapshot)?;
