@@ -67,6 +67,23 @@ impl RedoWords {
             Self::Retry(text) | Self::Copy(text) => text,
         }
     }
+
+    fn advise(&self, why: &mut String) {
+        if matches!(self, Self::Copy(_)) {
+            why.push_str(" Copy the text from Recent actions.");
+            return;
+        }
+        // The file repair can end with a system quotation. Keep that detail verbatim.
+        let repair = why
+            .split_once(" (The system said: ")
+            .map_or(why.as_str(), |(s, _)| s);
+        if repair.ends_with(" try again.") || repair.ends_with("Try again.") {
+            why.insert_str(repair.len() - " again.".len(), " Redo");
+            why.push_str(" You can also copy the text from Recent actions.");
+        } else {
+            why.push_str(" Try Redo again or copy the text from Recent actions.");
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -857,18 +874,7 @@ impl<W: ?Sized> Acts<W> {
                 && let State::Undone(undone) | State::RefusedRedo { undone, .. } = act.state
                 && act.live()
             {
-                match words {
-                    RedoWords::Retry(_)
-                        if why.ends_with(" try again.") || why.ends_with("Try again.") =>
-                    {
-                        why.insert_str(why.len() - " again.".len(), " Redo");
-                        why.push_str(" You can also copy the text from Recent actions.");
-                    }
-                    RedoWords::Retry(_) => {
-                        why.push_str(" Try Redo again or copy the text from Recent actions.");
-                    }
-                    RedoWords::Copy(_) => why.push_str(" Copy the text from Recent actions."),
-                }
+                words.advise(why);
                 act.state = State::RefusedRedo {
                     undone,
                     tried: ResultOrder::issue(),

@@ -1324,6 +1324,23 @@ fn redo_of_a_log_line_waits_for_its_note_and_keeps_unrelated_edits() {
     assert!(retry(&mut desk).is_some());
     assert_eq!(desk.read(HOB), edited);
     fs::set_permissions(&file, writable).unwrap();
+    // An unclassified I/O error adds system detail after the repair instruction.
+    let error = std::io::Error::from_raw_os_error(5);
+    let fault = splat_content::file_fault::FileFault::write(HOB, &error);
+    crate::note_draft::FAILING_WRITES.set(error.raw_os_error());
+    let refused = retry(&mut desk);
+    crate::note_draft::FAILING_WRITES.set(None);
+    let repair = fault
+        .message()
+        .replace("then try again.", "then try Redo again.");
+    assert!(repair.contains("(The system said: "));
+    assert_eq!(
+        refused.unwrap(),
+        format!("{repair} You can also copy the text from Recent actions.")
+    );
+    assert_eq!(desk.read(HOB), edited);
+    let (id, _, copy) = desk.reader.acts.copies().next().unwrap();
+    assert_eq!((id, copy.as_ref()), (step, words));
     assert_eq!(retry(&mut desk), None);
     assert_eq!(
         desk.read(HOB),
