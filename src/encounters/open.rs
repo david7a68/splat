@@ -534,9 +534,9 @@ impl Encounters {
         self.take_rolls();
     }
 
-    pub(super) fn restore_deleted_group(&mut self, owner: Uuid, group: Doc<Team>) {
+    pub(super) fn restore_deleted_group(&mut self, owner: Uuid, group: Doc<Team>, order: &[Uuid]) {
         if let Some(draft) = self.open.draft.as_mut().filter(|draft| draft.id == owner) {
-            draft.groups.push(group);
+            draft.restore_card(group, order);
             self.open.saved.take_if(|result| result.is_ok());
         } else if group.dirty() {
             // Never switch away from another editor. If the parent is gone,
@@ -544,7 +544,7 @@ impl Encounters {
             let parent = self.take_parked(owner).or_else(|| self.read_note(owner));
             if let Some(mut open) = parent {
                 if let Some(draft) = &mut open.draft {
-                    draft.groups.push(group);
+                    draft.restore_card(group, order);
                     open.saved.take_if(|result| result.is_ok());
                     self.park(owner, open);
                     return;
@@ -781,9 +781,15 @@ impl Encounters {
             let files = disk::Files::new(&active.path, snapshot).ok();
             for open in std::iter::once(&mut kept.active).chain(kept.waiting.values_mut()) {
                 if let Some(draft) = &mut open.draft {
-                    // A restart loses the row Undo. Cancel its queued removals
-                    // before following files, keeping even unfinished group edits.
-                    draft.groups.append(&mut draft.deleted);
+                    // Only a file deletion waits for Save. A new group that the DM
+                    // removed was already gone. Cancel the pending file deletions.
+                    draft.groups.extend(
+                        draft
+                            .deleted
+                            .drain(..)
+                            .filter(|group| group.baseline.is_some()),
+                    );
+                    draft.order_groups();
                     draft.doc.resume(snapshot);
                 }
                 open.release_clean_groups(&mut self.rolls);

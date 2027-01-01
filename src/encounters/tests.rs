@@ -1638,6 +1638,46 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
 }
 
 #[test]
+fn a_removed_middle_group_keeps_its_place_through_save_and_recovery() {
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+    for save in [false, true] {
+        let mut desk = Desk::arena();
+        for name in ["Second", "Third"] {
+            desk.page.start_owned_group(None);
+            desk.page.add_creature(Roster::Encounter, desk.scout, true);
+            desk.draft().groups.last_mut().unwrap().name = name.into();
+        }
+        desk.saves();
+        let middle = &mut desk.draft().groups[1];
+        middle.notes.loaded("Wait for the signal.");
+        let id = middle.id;
+        desk.page.delete_owned(id);
+        desk.draft().notes.loaded("Watch the west gate.");
+        if save {
+            let home = tempfile::tempdir().unwrap();
+            set_test_trash(TestTrash {
+                data: Some(home.path().into()),
+                top: None,
+            });
+            desk.saves();
+            set_test_trash(Default::default());
+            assert_eq!(desk.group_names(), ["Rivals", "Third"]);
+            assert_eq!(desk.undo("Undo delete group Second"), None);
+        } else {
+            let mut drafts = Drafts::new(Some(desk.active.id));
+            desk.restart(&mut drafts);
+            desk.page.read_owned_groups();
+        }
+        assert_eq!(desk.group_names(), ["Rivals", "Second", "Third"]);
+        assert_eq!(
+            desk.page.group(id).unwrap().notes.as_str(),
+            "Wait for the signal."
+        );
+        assert_eq!(desk.draft().notes.as_str(), "Watch the west gate.");
+    }
+}
+
+#[test]
 fn a_deleted_group_goes_with_the_save_and_only_its_own_file() {
     for undo_reload in [false, true] {
         let mut desk = Desk::arena();
@@ -3004,6 +3044,9 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
         desk.page.set_count(&member, &Err("2d".into()));
         desk.group().notes.loaded("The reserve hides here.");
         desk.draft().notes.loaded("The party arrives.");
+        desk.page.start_owned_group(None);
+        let new = desk.draft().target().unwrap().id;
+        desk.page.delete_owned(new);
         desk.page.delete_owned(id);
         if parked {
             desk.page.new_group();

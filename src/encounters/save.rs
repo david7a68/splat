@@ -477,12 +477,14 @@ impl Encounters {
             self.asks
                 .push(Ask::PlanLink(session, file_link(&draft.path, &draft.name)));
         }
+        let order =
+            (!removed.is_empty()).then(|| Arc::<[Uuid]>::from(draft.group_order.as_slice()));
         if let Some((id, name, path)) = made {
             self.created(id, name, path, act);
         }
-        if !removed.is_empty() {
+        if let Some(order) = order {
             for (group, note) in removed {
-                self.deleted_group(own, group, note);
+                self.deleted_group(own, group, note, order.clone());
             }
             self.reading.want();
         }
