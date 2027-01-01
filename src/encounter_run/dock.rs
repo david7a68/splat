@@ -872,10 +872,11 @@ impl Run {
 
     fn type_words(&mut self, words: String) {
         self.dock.forget_defended();
-        for share in self.dock.shares.values_mut() {
-            if *share == Share::RuledZero {
-                *share = Share::Zero;
-            }
+        // Only an exact amount replaces a ruling. A shared total changes no target's choice.
+        if self.page.also.is_empty()
+            && let Some(share @ Share::RuledZero) = self.dock.shares.get_mut(&self.page.selected)
+        {
+            *share = Share::Zero;
         }
         self.dock.refused = None;
         let held = self.held().map(|number| number.id);

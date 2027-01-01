@@ -105,7 +105,7 @@ pub enum Share {
     Full,
     Half,
     Zero,
-    /// The DM chose No damage after typing this amount. Another edit ends its priority.
+    /// The DM chose No damage after typing. A new exact amount ends its priority.
     RuledZero,
     Defended(i64),
 }
@@ -2888,6 +2888,26 @@ mod tests {
         assert_eq!(run.badge_of(1), "9 damage");
         run.enter();
         assert_eq!(life(&run), (Some(11), 0));
+
+        // Changing the shared total leaves the rulings in order, with the new total on Undo.
+        let mut run = started();
+        run.use_link(breath());
+        for row in [1, 2] {
+            run.add_save_target(row);
+        }
+        run.edit_amount("10".into());
+        run.choose(2, "Full damage");
+        run.choose(1, "No damage");
+        run.edit_amount("9".into());
+        assert_eq!(run.badge_of(1), "0 damage");
+        assert_eq!(run.undo_label(), "Undo: ruling on Guard 2");
+        run.undo();
+        assert_eq!(run.amount(), "9");
+        assert_eq!(
+            [run.badge_of(1), run.badge_of(2)],
+            ["Save needed", "9 damage"]
+        );
+        assert_eq!(run.undo_label(), "Undo: ruling on Guard 3");
     }
 
     #[test]

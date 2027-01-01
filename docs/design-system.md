@@ -4574,7 +4574,8 @@ the keyboard goes to the next one. With Notes open, a letter outside Amount
 is a word for the note, so the hint names no key there (`Run::letters_are_keys`). `Others failed` records the rest. A made save takes half or nothing by the
 spell's rule. `Roll damage` rolls once for all targets, and `Reroll damage` keeps the marks. Each row shows its
 own share, and Enter applies them all. For a single target the DM types the exact damage. A later
-`No damage` ruling sets that share to zero until the DM types again. A narrow row keeps the room
+`No damage` ruling sets that share to zero until the DM types again. With several targets, editing
+the shared total keeps the ruling and its place in Undo. A narrow row keeps the room
 of the answers for the result, with the number first and the full explanation in the hint.
 While damage waits for a ruling, Apply has no Enter key. The card, strip and Log name the next
 save and show the keys that can answer it. A refused Enter lists the names and keeps the keys.
