@@ -3882,10 +3882,8 @@ fn undo_of_a_group_act_keeps_the_other_edits() {
     assert_eq!(desk.page.take_parked_row(owner, step), None);
     assert!(desk.page.resume_draft(owner));
     assert_eq!(desk.group_names(), ["Patrol"]);
-    assert_eq!(
-        desk.group().rows[0].creature.as_ref().unwrap().id,
-        Some(desk.scout)
-    );
+    let restored = desk.group().rows[0].creature.as_ref().unwrap().id;
+    assert_eq!(restored, Some(desk.scout));
 
     // A saved group joins the roster with its side.
     let mut desk = Desk::patrol();
