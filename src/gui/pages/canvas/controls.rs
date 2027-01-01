@@ -1116,7 +1116,7 @@ pub(super) fn card_actions(
         .map(|_| {
             let shown = id.clone();
             let hint = format!("Show selected card · {name}");
-            kit::IconButton::new("canvas-reveal-source", icons::OPEN_OUT, hint.clone())
+            kit::IconButton::new("canvas-reveal-source", icons::ARMED, hint.clone())
                 .hint(hint)
                 .on_click(kit::clicked(cx, move |root| {
                     root.pages.canvas.viewport().return_to(&shown);
