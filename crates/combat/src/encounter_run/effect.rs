@@ -2,7 +2,7 @@
 use super::State;
 use serde::{Deserialize, Serialize};
 pub use splat_content::combat::CONDITIONS;
-use splat_content::content::dice_text;
+pub use splat_content::content::dice_text::ActionPlace;
 use splat_content::content::overrides::{one_condition, same_condition};
 use splat_content::content::spell_list;
 use splat_content::dice::Random;
@@ -404,28 +404,6 @@ pub fn passed(state: &super::State, spans: &[(i64, i64)]) -> Vec<String> {
         Vec::from_iter(passed.map(|(_, condition)| condition.words()))
     };
     spans.iter().flat_map(own).collect()
-}
-
-/// Where an action is printed in the visible stat block. The first list item keeps
-/// the paragraph's place in a saved fight.
-#[derive(Clone, Copy)]
-pub struct ActionPlace {
-    pub paragraph: usize,
-    pub item: usize,
-}
-
-impl ActionPlace {
-    pub fn in_body(body: &str) -> impl Iterator<Item = (Self, &str)> {
-        dice_text::paragraphs(body)
-            .map(|(paragraph, item, words)| (Self { paragraph, item }, words))
-    }
-
-    pub fn source(self) -> String {
-        match self.item {
-            0 => format!("action {}", self.paragraph),
-            item => format!("action {}.{item}", self.paragraph),
-        }
-    }
 }
 
 /// The counters of the words that the reader shows. A counter says its paragraph there, and the

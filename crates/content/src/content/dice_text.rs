@@ -465,6 +465,27 @@ fn sentence_end(text: &str, from: usize) -> usize {
     text.len()
 }
 
+/// Where an action is printed in the visible stat block. The first list item keeps
+/// the paragraph's place in a saved fight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ActionPlace {
+    pub paragraph: usize,
+    pub item: usize,
+}
+
+impl ActionPlace {
+    pub fn in_body(body: &str) -> impl Iterator<Item = (Self, &str)> {
+        paragraphs(body).map(|(paragraph, item, words)| (Self { paragraph, item }, words))
+    }
+
+    pub fn source(self) -> String {
+        match self.item {
+            0 => format!("action {}", self.paragraph),
+            item => format!("action {}.{item}", self.paragraph),
+        }
+    }
+}
+
 /// The paragraphs of a stat block: the place of each, the item in it, and its words. The items of a
 /// list are paragraphs of their own when each has a name and one of them rolls: `- **Toll.** …`.
 pub fn paragraphs(text: &str) -> impl Iterator<Item = (usize, usize, &str)> {

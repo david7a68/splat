@@ -284,7 +284,7 @@ impl Run {
         self.arm(
             armed.actor,
             armed.link.clone(),
-            armed.occurrence,
+            armed.occurrence(),
             Mode::Normal,
             false,
         );

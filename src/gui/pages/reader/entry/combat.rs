@@ -495,8 +495,11 @@ fn spell_rolls(
     let of_part = |part: &DamagePart| (part.dice.clone(), RollLink::damage(name, part));
     if let Some((chip, ctx)) = chip.zip(out.ctx.clone()) {
         let adjusted = plain::adjusted(&ctx, &chip.link);
-        let (entry, link, occurrence) =
-            (out.text.rolls.clone(), chip.link.clone(), spell.occurrence);
+        let (entry, link, occurrence) = (
+            out.text.rolls.clone(),
+            chip.link.clone(),
+            spell.occurrence.map(rolls::Occurrence::Spell),
+        );
         let action = if second || matches!(link, RollLink::SaveDc { .. }) {
             "Choose targets"
         } else {

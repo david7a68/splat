@@ -73,7 +73,14 @@ impl Prose {
                 places.get(paragraph).map(|place| place.source())
             };
             if let Some((_, chip)) = here.iter().find(|(place, _)| *place == at) {
-                let action = (plain::place_of(&all, chip), chip.clone());
+                let place = plain::place_of(&all, chip);
+                let mut chip = chip.clone();
+                chip.occurrence = place.and_then(|index| all[index].1.occurrence);
+                let counter = match chip.occurrence {
+                    Some(rolls::Occurrence::Action(place)) => Some(place.source()),
+                    _ => counter,
+                };
+                let action = (place, chip);
                 steps.push(Step::Action(
                     paragraph.to_owned(),
                     Box::new(action),
@@ -238,7 +245,7 @@ fn action(out: &mut Out<'_>, paragraph: &str, action: &Action, counter: Option<&
         .children(view.keys.map(kit::secondary_text));
     let row = if rolls::roller(&ctx).is_some() || chip.can_preview() {
         let (source, link) = (&out.text.rolls, chip.link.clone());
-        let ask = rolls::Ask::action(Some(&ctx), source, link, chip.spell_occurrence);
+        let ask = rolls::Ask::action(Some(&ctx), source, link, chip.occurrence);
         let row = row
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
@@ -261,7 +268,10 @@ fn action(out: &mut Out<'_>, paragraph: &str, action: &Action, counter: Option<&
         .entry(source.to_owned())
         .or_insert_with(|| action_text(&ctx, source, chip, &name))
         .clone();
-    out.prose(&text);
+    let id = out.next_id("prose");
+    let prose = kit::Markdown::new(id, text).roll_occurrence(chip.occurrence);
+    let prose = out.document_of(prose);
+    out.items.push(prose);
 }
 
 fn title_of(chip: &Chip) -> &str {
@@ -420,7 +430,7 @@ fn spell_tiles(out: &mut Out<'_>, tiles: &[SpellTile]) {
             effects.push(action_tile::Roll {
                 view: roll,
                 link: effect.link.clone(),
-                occurrence: effect.spell_occurrence,
+                occurrence: effect.occurrence,
                 ctx: Some(ctx),
                 source: &out.text.rolls,
             });

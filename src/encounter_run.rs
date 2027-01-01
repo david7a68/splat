@@ -345,6 +345,7 @@ pub struct Run {
     unsaved: bool,
     fault: Option<Fault>,
     steps: Vec<RunStep>,
+    committed: rolling::Committed,
     pub added: crate::design::Acts<Run>,
     last_act: RunAct,
     revision: Revised<u64>,

@@ -1170,7 +1170,7 @@ fn pair_attacks(record: &EntitySnapshot, entries: &mut [SheetEntry]) {
 
 pub fn sheet_chips(record: &EntitySnapshot) -> Vec<Chip> {
     let chips = attacks(record).enumerate().map(|(at, (mut chip, _))| {
-        chip.spell_occurrence = Some(sheet_occurrence(at));
+        chip.occurrence = Some(crate::rolls::Occurrence::Spell(sheet_occurrence(at)));
         chip
     });
     chips.collect()

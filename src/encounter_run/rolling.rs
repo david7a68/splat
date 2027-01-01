@@ -6,13 +6,13 @@ use super::effect::{ActionPlace, Move};
 use super::{Command, Condition, FocusTarget, Panel, Participant, Phase, Run};
 use crate::design::{HasUndo, ResultOrder};
 use crate::rolls::{
-    self, ArmedAction, ArmedView, Ask, Chip, Mode, Natural, Outcome, Rolled, SpellOccurrence,
+    self, ArmedAction, ArmedView, Ask, Chip, Mode, Natural, Occurrence, Outcome, Rolled,
 };
 use splat::content::Entry;
 use splat::content::dice_text::{self, D20, DamagePart, OnSave, RollLink, When};
 use splat::content::inspiration::Inspiration;
 use splat::dice::Random;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Clone, Debug)]
 pub struct Armed {
@@ -25,25 +25,68 @@ pub struct Armed {
     pub inspired: bool,
     /// The damage that it rolled, by kind.
     kinds: Vec<Kind>,
-    pub(super) occurrence: Option<SpellOccurrence>,
-    /// The use that it spends. All the rolls of a spell in one turn have the same one.
-    use_id: u64,
+    pub(super) usage: Option<Box<Usage>>,
     concentrates: bool,
     pub(super) stage: Stage,
 }
 
-/// A use that a step spent.
-#[derive(Clone)]
-pub(super) struct Used {
-    id: u64,
+/// Charge the turn in which the DM armed the action, even if a save waits until later.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+enum Allowance {
+    Attack(u64),
+    Strike {
+        id: u64,
+        round: u64,
+        current: String,
+    },
+    Turn {
+        round: u64,
+        current: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub(super) struct Usage {
     actor: String,
-    occurrence: Option<SpellOccurrence>,
-    /// The action, when one use is for the whole turn. A creature can make an attack that has uses
-    /// per day two times in a turn, and each one spends a use.
-    link: Option<RollLink>,
+    occurrence: Occurrence,
+    allowance: Allowance,
+    legendary: Option<usize>,
+}
+
+/// The costs and spells of a roll or ruling. Commit these with its damage, as one Undo step.
+#[derive(Default)]
+pub(super) struct FirstUse {
+    pub commands: Vec<Command>,
+    spells: Vec<u64>,
+    used: Vec<Usage>,
+}
+
+impl FirstUse {
+    pub fn record(self, step: &mut super::Step) {
+        step.spells.extend(self.spells);
+        step.used.extend(self.used);
+    }
+}
+
+/// Costs and casts that still stand after a sheet update or the Undo limit removes their step.
+#[derive(Default)]
+pub(super) struct Committed {
+    spells: BTreeSet<u64>,
+    used: HashSet<Usage>,
+}
+
+impl Committed {
+    pub fn keep(&mut self, step: &mut super::Step) {
+        self.spells.extend(step.spells.drain(..));
+        self.used.extend(step.used.drain(..));
+    }
 }
 
 impl Armed {
+    pub(super) fn occurrence(&self) -> Option<Occurrence> {
+        self.usage.as_ref().map(|usage| usage.occurrence)
+    }
+
     pub(super) fn can_target(&self, row: usize) -> bool {
         self.actor != row || self.saves()
     }
@@ -446,50 +489,36 @@ pub(super) fn save_bonus(entry: &Entry, ability: &str) -> Option<i64> {
     save.or_else(|| entry.stat(&ability).map(modifier))
 }
 
-/// The personal and shared costs come from the same printed action.
-struct Limits {
-    source: String,
-    legendary: Option<usize>,
+fn action_place(occurrence: Occurrence) -> ActionPlace {
+    match occurrence {
+        Occurrence::Spell(at) => ActionPlace {
+            paragraph: at.paragraph,
+            item: 0,
+        },
+        Occurrence::Action(at) => at,
+    }
 }
 
-fn limits_of(armed: &Armed, body: &str) -> Option<Limits> {
-    let (place, words) = match armed.occurrence {
-        Some(at) => (
-            ActionPlace {
-                paragraph: at.paragraph,
-                item: 0,
-            },
-            body.split("\n\n").nth(at.paragraph)?,
-        ),
-        None => {
-            let actions = rolls::actions_of(body);
-            let primary = actions.iter().find(|(_, chip)| chip.link == armed.link);
-            // A save after a hit can also be armed from the text of its attack.
-            let secondary = || {
-                actions.iter().find(|(_, chip)| {
-                    rolls::Reading::of(&chip.text)
-                        .is_some_and(|read| read.rolls.iter().any(|span| span.link == armed.link))
-                })
-            };
-            let (at, _) = primary.or_else(secondary)?;
-            ActionPlace::in_body(body).nth(*at)?
+fn legendary_cost(occurrence: Occurrence, body: &str) -> Option<usize> {
+    let place = action_place(occurrence);
+    let before = body.split("\n\n").take(place.paragraph).map(str::trim);
+    let heading = before.filter(|words| words.starts_with('#')).last()?;
+    if !heading.to_lowercase().contains("legendary actions") {
+        return None;
+    }
+    let (words, line) = match occurrence {
+        Occurrence::Spell(_) => {
+            // A paragraph offers only the first spell it casts.
+            let words = body.split("\n\n").nth(place.paragraph)?.trim_start();
+            let cast = words.find(" casts ").unwrap_or_default();
+            (words, words[..cast].matches('\n').count())
+        }
+        Occurrence::Action(at) => {
+            let (_, words) = ActionPlace::in_body(body).find(|(place, _)| *place == at)?;
+            (words, 0)
         }
     };
-    let before = body.split("\n\n").take(place.paragraph).map(str::trim);
-    let heading = before.filter(|words| words.starts_with('#')).last();
-    let legendary =
-        heading.is_some_and(|heading| heading.to_lowercase().contains("legendary actions"));
-    let legendary = legendary.then(|| {
-        // A paragraph offers only the first spell that it casts. A roll is of its first title.
-        let words = words.trim_start();
-        let cast = armed.occurrence.and_then(|_| words.find(" casts "));
-        let line = cast.map_or(0, |at| words[..at].matches('\n').count());
-        printed_cost(&item_at(words, line)).unwrap_or(1)
-    });
-    Some(Limits {
-        source: place.source(),
-        legendary,
-    })
+    Some(printed_cost(&item_at(words, line)).unwrap_or(1))
 }
 
 /// The item of a list with this line, from its title to the next one. Items with no empty line
@@ -670,6 +699,9 @@ impl Run {
             return;
         };
         let old = std::mem::replace(&mut armed.id, id);
+        if self.committed.spells.contains(&old) {
+            self.committed.spells.insert(id);
+        }
         for step in &mut self.steps {
             if step.spells.contains(&old) {
                 step.spells.push(id);
@@ -735,7 +767,7 @@ impl Run {
     /// A step that stands cast the spell of this attack or save.
     pub(super) fn is_cast(&self, id: u64) -> bool {
         let mut stands = self.steps.iter().filter(|step| step.applied());
-        stands.any(|step| step.spells.contains(&id))
+        self.committed.spells.contains(&id) || stands.any(|step| step.spells.contains(&id))
     }
 
     fn uncast(&self) -> Option<&Armed> {
@@ -753,78 +785,81 @@ impl Run {
         let Some(armed) = self.armed() else {
             return;
         };
-        let (id, use_id) = (armed.id, armed.use_id);
-        let p = &self.rows()[armed.actor];
-        let limits = limits_of(armed, &p.definition.shown_body());
-        let legendary = limits
-            .as_ref()
-            .is_some_and(|limits| limits.legendary.is_some());
-        let spell = rolls::link_label(&armed.link);
-        // A spell that the caster still holds is the same cast: its roll on a later turn is free. A
-        // legendary action casts it again.
-        let holds = !legendary && armed.concentrates && p.conc_spell() == Some(spell);
-        let stands = self.steps.iter().filter(|step| step.applied());
-        let mut used = stands.filter_map(|step| step.used.as_ref());
-        let spends = match limits {
-            Some(limits) if !holds && used.all(|used| used.id != use_id) => {
-                self.uses_of(armed, &limits)
-            }
-            _ => Vec::new(),
-        };
-        let one_for_the_turn = legendary || armed.saves();
-        let used = (!spends.is_empty()).then(|| Used {
-            id: use_id,
-            actor: p.key.clone(),
-            occurrence: armed.occurrence,
-            link: one_for_the_turn.then(|| armed.link.clone()),
-        });
-        let starts = self.uncast().is_some();
-        let spell = starts.then(|| self.concentration_command(armed.actor, spell));
-        let commands: Vec<_> = spends.into_iter().chain(spell.flatten()).collect();
-        let casts = !commands.is_empty();
-        if (!casts || self.try_command(super::view::on_each(commands)))
+        let mut first = FirstUse::default();
+        let spell = self.spell_of(armed);
+        self.first_use(&mut first, armed.id, armed.usage.as_deref(), spell.as_ref());
+        let commands = std::mem::take(&mut first.commands);
+        let changes = !commands.is_empty();
+        if (!changes || self.try_command(super::view::on_each(commands)))
             && let Some(step) = self.steps.iter_mut().rfind(|step| step.applied())
         {
-            step.spells.extend(starts.then_some(id));
-            step.used = used.or(step.used.take());
-            if casts {
+            first.record(step);
+            if changes {
                 // This step belongs to the action, so the choices for the action stay.
                 self.dock.chosen = std::mem::take(&mut step.chosen);
             }
         }
     }
 
-    /// The use that this action spent in this turn: for the rays of a spell, for its attack and its
-    /// save, or for an action that the DM armed again.
-    fn use_in_turn(
+    pub(super) fn has_used(&self, usage: &Usage) -> bool {
+        self.steps
+            .iter()
+            .any(|step| step.applied() && step.used.contains(usage))
+            || self.committed.used.contains(usage)
+    }
+
+    /// Both a live roll and a later ruling can be the first decision on this action.
+    pub(super) fn first_use(
         &self,
-        actor: usize,
-        link: &RollLink,
-        occurrence: Option<SpellOccurrence>,
-    ) -> Option<u64> {
-        let key = &self.rows().get(actor)?.key;
-        let same = |used: &&Used| match occurrence {
-            Some(_) => used.occurrence == occurrence,
-            None => used.occurrence.is_none() && used.link.as_ref() == Some(link),
-        };
-        let stands = self.steps.iter().rev().filter(|step| step.applied());
-        let turn = stands.take_while(|step| !step.starts_turn);
-        let mut turn = turn.filter_map(|step| step.used.as_ref());
-        let used = turn.find(|used| used.actor == *key && same(used))?;
-        Some(used.id)
+        first: &mut FirstUse,
+        id: u64,
+        usage: Option<&Usage>,
+        spell: Option<&(String, String)>,
+    ) {
+        if self.is_cast(id) || first.spells.contains(&id) {
+            return;
+        }
+        let cast = spell.and_then(|(key, name)| Some((self.row_of(key)?, name)));
+        let holds = cast.is_some_and(|(row, name)| self.rows()[row].conc_spell() == Some(name));
+        // A spell that the caster still holds is the same cast. A legendary action casts it again.
+        if let Some(usage) = usage
+            && (!holds || usage.legendary.is_some())
+            && !self.has_used(usage)
+            && !first.used.contains(usage)
+            && let Some(actor) = self.row_of(&usage.actor)
+        {
+            let commands = self.uses_of(actor, usage, &first.commands);
+            if !commands.is_empty() {
+                first.commands.extend(commands);
+                // A save printed in this attack shares its cost. The next attack has its own id.
+                let mut paid = usage.clone();
+                if let Allowance::Strike { round, current, .. } = paid.allowance {
+                    first.used.push(usage.clone());
+                    paid.allowance = Allowance::Turn { round, current };
+                }
+                first.used.push(paid);
+            }
+        }
+        if let Some((caster, name)) = cast {
+            first.spells.push(id);
+            first
+                .commands
+                .extend(self.concentration_command(caster, name));
+        }
     }
 
     /// Spend the action's own recharge or daily use and any legendary uses it costs.
-    fn uses_of(&self, armed: &Armed, limits: &Limits) -> Vec<Command> {
+    fn uses_of(&self, actor: usize, usage: &Usage, pending: &[Command]) -> Vec<Command> {
         use super::effect::{Effect, Time};
+        let source = action_place(usage.occurrence).source();
         let own = |effect: &Effect| {
             let Some(from) = effect.from.as_deref() else {
                 return false;
             };
-            if from == limits.source {
+            if from == source {
                 return true;
             }
-            armed.occurrence.is_some_and(|at| {
+            usage.occurrence.spell().is_some_and(|at| {
                 let line = format!("spells {}.{}", at.paragraph, at.line);
                 from == line || from == format!("{line}.{}", at.item)
             })
@@ -835,24 +870,28 @@ impl Run {
             None => effect.name.eq_ignore_ascii_case("legendary actions"),
         };
         let spend = |own: &dyn Fn(&Effect) -> bool, cost: usize| {
-            let conditions = self.rows()[armed.actor].conditions.iter();
+            let conditions = self.rows()[actor].conditions.iter();
             conditions.enumerate().find_map(|(at, condition)| {
                 let Condition::Effect(effect) = condition else {
                     return None;
                 };
-                let (press, times) = match effect.time {
+                let (press, left): (_, usize) = match effect.time {
                     _ if !own(effect) => return None,
                     Time::Recharge { spent: false, .. } => (Move::Recharge, 1),
-                    Time::Uses {
-                        left: left @ 1.., ..
-                    } => (Move::Spend, cost.min(left.try_into().unwrap_or(1))),
+                    Time::Uses { left, .. } => (Move::Spend, left.try_into().unwrap_or(1)),
                     _ => return None,
                 };
-                Some(vec![Command::Counter(armed.actor, at, press); times])
+                // A batch can already have spent this shared counter. A second Recharge
+                // command would roll for a new charge.
+                let reserved = pending.iter().filter(|command| {
+                    matches!(command, Command::Counter(row, slot, _) if *row == actor && *slot == at)
+                }).count();
+                let times = cost.min(left.saturating_sub(reserved));
+                Some(vec![Command::Counter(actor, at, press); times])
             })
         };
         let mut commands = spend(&own, 1).unwrap_or_default();
-        if let Some(shared) = limits.legendary.and_then(|cost| spend(&shared, cost)) {
+        if let Some(shared) = usage.legendary.and_then(|cost| spend(&shared, cost)) {
             commands.extend(shared);
         }
         commands
@@ -875,7 +914,7 @@ impl Run {
         &mut self,
         actor: usize,
         link: RollLink,
-        occurrence: Option<SpellOccurrence>,
+        occurrence: Option<Occurrence>,
         mode: Mode,
         inspired: bool,
     ) {
@@ -891,26 +930,49 @@ impl Run {
         if self.armed().is_some() || matches!(link, RollLink::SaveDc { .. }) {
             self.clear_targets();
         }
-        let concentrates = occurrence.is_some_and(|occurrence| {
+        let concentrates = occurrence.and_then(Occurrence::spell).is_some_and(|at| {
             if let Some(record) = self.actor_sheet(actor) {
-                return crate::party::sheet_concentration(record, occurrence);
+                return crate::party::sheet_concentration(record, at);
             }
             let mut chips = self.chips(actor).into_iter();
-            chips.any(|chip| chip.spell_occurrence == Some(occurrence) && chip.concentration)
+            chips.any(|chip| chip.occurrence == occurrence && chip.concentration)
         });
         let id = self.next_id();
-        let use_id = self.use_in_turn(actor, &link, occurrence);
+        let usage = occurrence.map(|occurrence| {
+            let row = &self.rows()[actor];
+            let legendary = legendary_cost(occurrence, &row.definition.shown_body());
+            let shared = legendary.is_some()
+                || matches!(link, RollLink::SaveDc { .. })
+                || occurrence.spell().is_some();
+            let allowance = match self.current() {
+                Some(current) if shared || is_attack(&link) => {
+                    let round = self.state.round;
+                    let current = self.rows()[current].key.clone();
+                    if shared {
+                        Allowance::Turn { round, current }
+                    } else {
+                        Allowance::Strike { id, round, current }
+                    }
+                }
+                _ => Allowance::Attack(id),
+            };
+            Box::new(Usage {
+                actor: row.key.clone(),
+                occurrence,
+                allowance,
+                legendary,
+            })
+        });
         let words = format!("choose {}", rolls::link_label(&link));
         self.dock = Dock {
             armed: Some(Armed {
                 id,
-                use_id: use_id.unwrap_or(id),
+                usage,
                 actor,
                 link,
                 mode,
                 inspired,
                 kinds: Vec::new(),
-                occurrence,
                 concentrates,
                 stage: Stage::Aim,
             }),
@@ -1981,7 +2043,7 @@ impl Run {
         actions.push((stop, ArmedAction::Stop));
         Some(ArmedView {
             link: armed.link.clone(),
-            occurrence: armed.occurrence,
+            occurrence: armed.occurrence(),
             status,
             actions,
         })
@@ -2275,7 +2337,7 @@ impl Run {
     pub fn arm_by_number(&mut self, number: usize) {
         let row = self.panel_row();
         if let Some(chip) = self.chips(row).into_iter().nth(number.saturating_sub(1)) {
-            self.arm(row, chip.link, chip.spell_occurrence, Mode::Normal, false);
+            self.arm(row, chip.link, chip.occurrence, Mode::Normal, false);
         }
     }
 
@@ -3069,6 +3131,21 @@ mod tests {
             assert_eq!(run.unapplied_note(), None);
         }
 
+        // A draft from before action ids still has the ruling, source and concentration.
+        let mut old = started();
+        let key = old.row(1).key.clone();
+        let draft = json!([{
+            "words": "6", "from": "Guard 1, Moonbeam", "open": {"half": true},
+            "spell": [old.row(ACTOR).key, "Moonbeam"]
+        }]);
+        old.recover_numbers(Some(&key), serde_json::from_value(draft).unwrap());
+        let converted = serde_json::to_value(old.numbers_to_keep(Some(&key))).unwrap();
+        assert!(converted[0]["origin"].as_u64().unwrap() > 0);
+        old.choose(1, "Half: apply 3 damage");
+        assert_eq!(old.row(1).temporary_hp, 0);
+        assert_eq!(old.row(ACTOR).conc_spell(), Some("Moonbeam"));
+        assert!(old.last_log().contains("Guard 1, Moonbeam"));
+
         // Same target and amount, different casters. The chosen save owns the Log line.
         let repeated = |words: &str| {
             let mut run = started();
@@ -3124,6 +3201,37 @@ mod tests {
         assert_eq!(
             lines,
             ["6 damage for Guard 2 (save needed) · Guard 1, Odd Light"]
+        );
+
+        // A correction gets a separate amount while the second target still waits.
+        // The menu and Drop must keep the actions in the order in which they started.
+        let mut split = started();
+        for words in ["5-", "6"] {
+            split.use_link(breath());
+            split.add_save_target(1);
+            if words == "5-" {
+                split.add_save_target(2);
+            }
+            split.edit_amount(words.into());
+            split.disarm();
+        }
+        split.choose(1, "Correct “5-”");
+        assert!(split.choice(2, "Correct “5-”").is_some());
+        split.edit_amount("8".into());
+        split.enter();
+        let ordered = [
+            "Save needed for 8 damage · 1 of 2 · Guard 1, Fire Breath",
+            "Save needed for 6 damage · 2 of 2 · Guard 1, Fire Breath",
+        ];
+        assert_eq!(headings(&split), ordered);
+        let mut restored = started();
+        restored.recover_numbers(Some(&key), split.numbers_to_keep(Some(&key)));
+        assert_eq!(headings(&restored), ordered);
+        restored.choose(1, "Drop 8 damage");
+        let (lines, _) = restored.dropping().unwrap();
+        assert_eq!(
+            lines,
+            ["8 damage for Guard 2 (save needed) · 1 of 2 · Guard 1, Fire Breath"]
         );
 
         // Two actions left the same unfinished words. Correct the second after recovery.
@@ -4001,7 +4109,7 @@ mod tests {
                 .into_iter()
                 .find(|chip| chip.label == label)
                 .unwrap();
-            run.use_link(chip.link);
+            run.arm(ACTOR, chip.link, chip.occurrence, Mode::Normal, false);
             run.row_choice(1, RowChoice::Save(true));
             run.disarm();
         };
@@ -4014,6 +4122,29 @@ mod tests {
         roll(&mut run, "Gaze DC 14");
         assert_eq!(left(&run), ["Legendary actions 2 of 4", "Gaze spent"]);
 
+        // The same DC also gives identical roll links. Re-arming the legendary Gaze is
+        // still the same use in this turn. The ordinary Gaze has its own use.
+        let mut run = started();
+        let body = format!(
+            "## Actions\n\n{regular}\n\n## Legendary Actions\n\nLegendary Action Uses: 4.\n\n{}",
+            legendary.replace("17", "14")
+        );
+        let row = run.fixture_row(ACTOR);
+        row.conditions = super::super::effect::from_stat_block(&body);
+        Arc::make_mut(&mut row.definition).body = body.into();
+        for row in [1, 2] {
+            run.arm_by_number(2);
+            run.row_choice(row, RowChoice::Save(false));
+            run.disarm();
+            assert_eq!(left(&run), ["Legendary actions 2 of 4", "Gaze ready"]);
+        }
+        run.undo();
+        assert_eq!(left(&run), ["Legendary actions 4 of 4", "Gaze ready"]);
+        run.redo();
+        run.arm_by_number(1);
+        run.row_choice(1, RowChoice::Save(true));
+        assert_eq!(left(&run), ["Legendary actions 2 of 4", "Gaze spent"]);
+
         // Two items of one paragraph each have a personal limit.
         let body = "- **Gaze (Recharge 6).** Wisdom Saving Throw: DC 14.\n- **Gaze (3/Day).** Wisdom Saving Throw: DC 17.";
         let mut run = started();
@@ -4022,6 +4153,89 @@ mod tests {
         Arc::make_mut(&mut row.definition).body = body.into();
         roll(&mut run, "Gaze DC 17");
         assert_eq!(left(&run), ["Gaze ready", "Gaze 2 of 3"]);
+    }
+
+    #[test]
+    fn repeating_a_bonus_attack_spends_its_own_daily_use() {
+        let claw = "Claw (3/Day). Melee Attack Roll: +4. Hit: 7 (2d6) Slashing damage, and the target must make a DC 12 Constitution saving throw.";
+        let body = format!(
+            "## Actions\n\nClaw. Melee Attack Roll: +4. Hit: 3 (1d6) Slashing damage.\n\n## Bonus Actions\n\n{claw}\n\n## Source text\n\n{claw}"
+        );
+        let fight = || {
+            let mut run = started();
+            let row = run.fixture_row(ACTOR);
+            row.conditions = super::super::effect::from_stat_block(&body);
+            Arc::make_mut(&mut row.definition).body = body.clone().into();
+            run
+        };
+        let mut run = fight();
+        let left = |run: &Run| run.row(ACTOR).conditions[0].words();
+        let claws = run.chips(ACTOR);
+        assert_eq!(
+            claws.len(),
+            2,
+            "only a copy of the whole rule shares its shortcut"
+        );
+        assert_eq!(left(&run), "Claw 3 of 3");
+        run.arm_by_number(2);
+        let view = run.armed_view().unwrap();
+        assert!(!view.marks(&claws[0]) && view.marks(&claws[1]));
+        run.faces([1, 2, 3]);
+        run.target(1, None);
+        assert_eq!(left(&run), "Claw 2 of 3");
+        run.enter(); // A natural 1 misses, so Enter finishes this attack.
+        assert!(run.again().is_some());
+        run.faces([1, 3, 4]);
+        run.attack_again();
+        assert_eq!(left(&run), "Claw 1 of 3");
+        run.disarm();
+        run.undo();
+        assert_eq!(left(&run), "Claw 2 of 3");
+        run.redo();
+        assert_eq!(left(&run), "Claw 1 of 3");
+        run.select(ACTOR);
+        run.arm_by_number(1);
+        assert!(run.armed_view().unwrap().marks(&claws[0]));
+        run.faces([1, 3]);
+        run.target(2, None);
+        assert_eq!(run.strike().unwrap().row, 2);
+        assert_eq!(left(&run), "Claw 1 of 3");
+
+        // The hit and the save printed in the same Claw share its use. Another hit does not.
+        let mut run = fight();
+        with_field(
+            &mut run,
+            1,
+            "splat_stats",
+            "constitution",
+            serde_yaml_ng::from_str("value: 10").unwrap(),
+        );
+        let save = dice_text::find(claw, "Claw")
+            .into_iter()
+            .map(|span| span.link)
+            .find(|link| matches!(link, RollLink::SaveDc { dc: 12, .. }))
+            .unwrap();
+        for (remaining, hp) in [("Claw 2 of 3", 15), ("Claw 1 of 3", 10)] {
+            run.select(ACTOR);
+            run.arm_by_number(2);
+            run.faces([15, 2, 3]);
+            run.target(1, None);
+            run.enter();
+            assert_eq!(run.row(1).hp(), Some(hp));
+            assert_eq!(left(&run), remaining);
+            run.arm(
+                ACTOR,
+                save.clone(),
+                claws[1].occurrence,
+                Mode::Normal,
+                false,
+            );
+            run.faces([3]);
+            run.target(1, None);
+            assert_eq!(run.save_outcome(1).as_deref(), Some("Failed (3)"));
+            assert_eq!(left(&run), remaining, "the hit paid for this save");
+            run.disarm();
+        }
     }
 
     /// The first roll spends what the stat block gives the action, one time.
@@ -4036,7 +4250,7 @@ mod tests {
             let conditions = run.row(ACTOR).conditions.iter();
             conditions.map(Condition::words).collect::<Vec<_>>()
         };
-        run.use_link(breath());
+        run.arm_by_number(1);
         run.add_save_target(1);
         assert_eq!(left(&run), ["Fire Breath ready", "Spear 2 of 2"]);
         run.damage(&[3, 3, 3, 3]);
@@ -4056,7 +4270,8 @@ mod tests {
             ("0 of 2", [9, 3, 3]),
             ("0 of 2", [2, 3, 3]),
         ] {
-            run.use_link(spear());
+            run.select(ACTOR);
+            run.arm_by_number(2);
             run.faces(faces);
             run.target(1, None);
             assert_eq!(
@@ -4088,7 +4303,7 @@ mod tests {
         ];
         for (now, next) in turns {
             let chip = run.chips(ACTOR).remove(0);
-            run.arm(ACTOR, chip.link, None, Mode::Normal, false);
+            run.arm(ACTOR, chip.link, chip.occurrence, Mode::Normal, false);
             let steps = run.step_count();
             run.row_choice(1, RowChoice::Save(true));
             assert!(run.step_count() <= steps + 1, "two uses are one step");
@@ -4122,7 +4337,7 @@ mod tests {
             let steps = run.step_count();
             for _ in 0..2 {
                 let chip = run.chips(ACTOR).remove(0);
-                run.arm(ACTOR, chip.link, None, Mode::Normal, false);
+                run.arm(ACTOR, chip.link, chip.occurrence, Mode::Normal, false);
                 run.row_choice(1, RowChoice::Save(true));
                 run.disarm();
                 assert_eq!(left(&run), both(2, spent));
@@ -4237,6 +4452,196 @@ mod tests {
         run.toggle_target(2);
         assert_eq!(undone(&mut run), (took("target", 2), vec![1]));
         assert_eq!(run.strike().map(|strike| strike.row), Some(1));
+    }
+
+    fn moonbeam() -> Run {
+        let mut run = started();
+        let druid = "definitions/creatures/druid.md";
+        let source = splat::content::definitions::source_file(druid).unwrap();
+        let row = run.fixture_row(ACTOR);
+        row.definition = Arc::new(Entry::parse(druid, source).unwrap());
+        row.conditions = super::super::effect::from_stat_block(&row.definition.body);
+        run.content = Some(Arc::new(
+            crate::lookup::ContentIndex::load(&[], None).unwrap(),
+        ));
+        let at = run
+            .chips(ACTOR)
+            .iter()
+            .position(|chip| chip.label == "Moonbeam DC 13")
+            .unwrap();
+        run.arm_by_number(at + 1);
+        run.fixture_row(1).side = "party".into();
+        run.target(1, None);
+        assert!(run.save_open(1));
+        run
+    }
+
+    #[test]
+    fn ruling_on_a_stopped_spell_spends_its_use_with_the_damage() {
+        let left = |run: &Run| {
+            run.row(ACTOR)
+                .conditions
+                .iter()
+                .find(|it| it.name() == "Moonbeam")
+                .unwrap()
+                .words()
+        };
+        for recover in [false, true] {
+            let mut run = moonbeam();
+            run.type_amount("6");
+            run.armed_action(ArmedAction::Stop);
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = stored(&mut run, dir.path());
+            if recover {
+                let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
+                assert!(run.request_close());
+                run.recover(&mut drafts);
+                drafts.restart();
+                run = Run::open(run.path().unwrap(), campaign).unwrap();
+                run.recover(&mut drafts);
+            }
+            assert_eq!(run.unruled(1).as_deref(), Some("6 damage"));
+            assert_eq!(run.row(ACTOR).conc_spell(), None);
+            assert_eq!(left(&run), "Moonbeam 1 of 1");
+            run.play(Command::Note(2, "Unrelated".into()));
+            let before = run.step_count();
+            run.choose(1, "Full: apply 6 damage");
+            assert_eq!(run.step_count(), before + 1);
+            assert_eq!(run.row(1).hp(), Some(14));
+            assert_eq!(run.row(ACTOR).conc_spell(), Some("Moonbeam"));
+            assert_eq!(left(&run), "Moonbeam 0 of 1");
+            run.undo();
+            assert_eq!(run.row(1).hp(), Some(17));
+            assert_eq!(run.row(ACTOR).conc_spell(), None);
+            assert_eq!(left(&run), "Moonbeam 1 of 1");
+            assert_eq!(run.unruled(1).as_deref(), Some("6 damage"));
+            assert!(run.row(2).notes.contains("Unrelated"));
+            run.redo();
+            assert_eq!(run.row(1).hp(), Some(14));
+            assert_eq!(run.row(ACTOR).conc_spell(), Some("Moonbeam"));
+            assert_eq!(left(&run), "Moonbeam 0 of 1");
+            assert_eq!(run.unruled(1), None);
+
+            // A refused Undo leaves the first-use decision on the original step.
+            let mut outside = Run::open(run.path().unwrap(), campaign).unwrap();
+            outside.play(Command::Note(2, "Outside change".into()));
+            outside.save().unwrap();
+            run.undo();
+            assert!(run.has_disk_conflict());
+            assert_eq!(run.row(1).hp(), Some(14));
+            assert_eq!(run.unruled(1), None);
+            assert_eq!(left(&run), "Moonbeam 0 of 1");
+        }
+    }
+
+    #[test]
+    fn a_stopped_save_spends_both_limits_once_across_targets() {
+        let mut run = started();
+        let body = "## Legendary Actions\n\nLegendary Action Uses: 4.\n\nGaze (Recharge 5–6; Costs 2 Actions). Wisdom Saving Throw: DC 14. Failure: 7 (2d6) Psychic damage. Success: Half damage.";
+        let row = run.fixture_row(ACTOR);
+        row.conditions = super::super::effect::from_stat_block(body);
+        Arc::make_mut(&mut row.definition).body = body.into();
+        let limits = |run: &Run| {
+            run.row(ACTOR)
+                .conditions
+                .iter()
+                .map(Condition::words)
+                .collect::<Vec<_>>()
+        };
+        let full = ["Legendary actions 4 of 4", "Gaze ready"];
+        let spent = ["Legendary actions 2 of 4", "Gaze spent"];
+        run.fixture_row(1).name = "Mira".into();
+        run.arm_by_number(1);
+        for row in [1, 2] {
+            run.fixture_row(row).side = "party".into();
+            run.target(row, None);
+        }
+        run.type_amount("6");
+        run.armed_action(ArmedAction::Stop);
+        assert_eq!(limits(&run), full);
+        run.choose(1, "Half: apply 3 damage");
+        assert_eq!(run.row(1).temporary_hp, 0);
+        assert_eq!(limits(&run), spent);
+        run.undo();
+        assert_eq!(limits(&run), full);
+        run.redo();
+        assert_eq!(limits(&run), spent);
+
+        // Sync takes the first ruling out of Undo, but the caster has paid for both targets.
+        let steps = run.step_count();
+        run.note_sheet_update(&["Mira: HP changed".into()]);
+        assert!(run.step_count() < steps);
+        run.choose(2, "Full: apply 6 damage");
+        assert_eq!(run.row(2).hp(), Some(14));
+        assert_eq!(limits(&run), spent);
+        run.undo();
+        assert_eq!(run.unruled(2).as_deref(), Some("6 damage"));
+        assert_eq!(limits(&run), spent);
+
+        // Re-arming in the same turn and a remaining share after a restart are both free.
+        run.select(ACTOR);
+        run.arm_by_number(1);
+        run.row_choice(1, RowChoice::Save(true));
+        run.disarm();
+        assert_eq!(limits(&run), spent);
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = stored(&mut run, dir.path());
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
+        assert!(run.request_close());
+        run.recover(&mut drafts);
+        drafts.restart();
+        let mut reopened = Run::open(run.path().unwrap(), campaign).unwrap();
+        reopened.recover(&mut drafts);
+        reopened.choose(2, "Full: apply 6 damage");
+        assert_eq!(reopened.row(2).hp(), Some(14));
+        assert_eq!(limits(&reopened), spent);
+    }
+
+    #[test]
+    fn correcting_one_share_does_not_cast_a_broken_spell_again() {
+        let mut run = moonbeam();
+        run.row_choice(2, RowChoice::Save(false));
+        assert_eq!(run.row(ACTOR).conc_spell(), Some("Moonbeam"));
+        run.edit_amount("5-".into());
+        run.armed_action(ArmedAction::Stop);
+        run.play(Command::Concentration(ACTOR, false));
+        run.choose(1, "Correct “5-”");
+        assert_eq!(run.incomplete(2).as_deref(), Some("“5-”"));
+        run.edit_amount("8".into());
+        run.enter();
+        run.choose(1, "Full: apply 8 damage");
+        assert_eq!(run.row(1).hp(), Some(12));
+        assert_eq!(
+            run.row(ACTOR).conc_spell(),
+            None,
+            "the cast already happened"
+        );
+        run.undo();
+        assert_eq!(run.unruled(1).as_deref(), Some("8 damage"));
+        run.concentrate_on(ACTOR, "Hold Person");
+        let key = run.row(1).key.clone();
+        let saved = serde_json::to_string(&run.numbers_to_keep(Some(&key))).unwrap();
+        let mut reopened = started();
+        reopened.concentrate_on(ACTOR, "Hold Person");
+        reopened.recover_numbers(Some(&key), serde_json::from_str(&saved).unwrap());
+        reopened.choose(1, "Full: apply 8 damage");
+        assert_eq!(reopened.row(1).hp(), Some(12));
+        assert_eq!(reopened.row(ACTOR).conc_spell(), Some("Hold Person"));
+
+        // A sheet change can remove the step that first cast a stopped spell.
+        let mut run = moonbeam();
+        run.fixture_row(1).name = "Mira".into();
+        run.fixture_row(2).side = "party".into();
+        run.target(2, None);
+        run.type_amount("6");
+        run.armed_action(ArmedAction::Stop);
+        run.choose(1, "Full: apply 6 damage");
+        assert_eq!(run.row(ACTOR).conc_spell(), Some("Moonbeam"));
+        run.note_sheet_update(&["Mira: HP changed".into()]);
+        run.concentrate_on(ACTOR, "Hold Person");
+        run.choose(2, "Full: apply 6 damage");
+        assert_eq!(run.row(2).hp(), Some(14));
+        assert_eq!(run.row(ACTOR).conc_spell(), Some("Hold Person"));
     }
 
     #[test]
@@ -4379,7 +4784,7 @@ mod tests {
                 let mut chips = run.chips(ACTOR).into_iter();
                 let chip = chips.find(|chip| chip.label.starts_with(spell)).unwrap();
                 let attack = is_attack(&chip.link);
-                run.arm(ACTOR, chip.link, chip.spell_occurrence, Mode::Normal, false);
+                run.arm(ACTOR, chip.link, chip.occurrence, Mode::Normal, false);
                 if attack {
                     run.target(1, None);
                 } else {

@@ -355,7 +355,7 @@ impl Run {
     pub(super) fn push_step(&mut self, label: command::StepWords, mut step: Step) {
         self.steps.retain(RunStep::applied);
         if self.steps.len() == UNDO_LIMIT {
-            self.steps.remove(0);
+            self.committed.keep(&mut self.steps.remove(0));
         }
         let undo = Some(format!("Undo: {}", label.whole));
         step.short = label.short;

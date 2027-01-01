@@ -148,10 +148,7 @@ fn creature_stat_block_and_its_dice() {
         shell.paints(&picture, foot, colors().rule)
     });
     assert_eq!(dotted, [true, true, false, false], "dots of {numbers:?}");
-    let action = crate::rolls::plain::actions_of(&dragon.body)[0]
-        .1
-        .link
-        .clone();
+    let action = crate::rolls::plain::actions_of(&dragon.body)[0].1.clone();
     for (name, roll) in [
         ("Initiative +12", "Initiative check"),
         ("Hit Points 195 (17d12 + 85)", "Hit Points, 17d12+85"),
@@ -195,8 +192,8 @@ fn creature_stat_block_and_its_dice() {
     let arm = |shell: &mut Shell, words, act| {
         shell.update_and_notify(|root| {
             let armed = crate::rolls::ArmedView {
-                link: action.clone(),
-                occurrence: None,
+                link: action.link.clone(),
+                occurrence: action.occurrence,
                 status: "Click a target. Escape stops.".into(),
                 actions: vec![(words, act)],
             };
