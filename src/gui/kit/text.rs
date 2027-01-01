@@ -12,7 +12,7 @@ pub fn text(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
         words
     };
     let element = div().ty(ty).text_color(color);
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     let element = element.child(super::probe::text(words.clone()));
     element.child(super::markdown::select::label(words))
 }
@@ -47,7 +47,7 @@ pub fn parted(
 ) -> Div {
     let words = words.into();
     let element = div().ty(ty).text_color(color);
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     let element = element.child(super::probe::text(words.clone()));
     element.child(super::markdown::select::parted(words, parts))
 }
@@ -294,7 +294,7 @@ pub fn still_line(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div 
 
 pub(super) fn hinted_line(ty: Type, color: Hsla, words: SharedString, hint: CutHint) -> Div {
     let element = div().ty(ty).text_color(color).truncate();
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     let element = element.child(super::probe::text(words.clone()));
     element.child(super::markdown::select::label(words).cut_hint(hint))
 }

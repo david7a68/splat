@@ -179,7 +179,7 @@ impl RenderOnce for Link {
             let mark = div().flex_none().text_color(color).underline().child(mark);
             mark.text_decoration_color(gpui::transparent_black())
         }));
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         let link = super::shown_text(link, &self.words);
         let link = match self.opens {
             Some(to) => {
@@ -268,6 +268,3 @@ pub fn open_beside(to: &super::link_card::Destination, window: &mut Window, cx: 
     }
     window.refresh();
 }
-
-#[cfg(test)]
-mod tests;

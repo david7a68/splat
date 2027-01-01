@@ -1,5 +1,5 @@
 use super::WithTooltip as _;
-use super::{Button, IconButton, Message, OnClick, Status};
+use super::{Button, IconButton, Message, OnClick, Status, event_handler, properties};
 use crate::design::acts::{Act, Acts, RedoPreview, refused_undo, undo};
 use crate::design::{NO_CHANGES, Save, SaveWord, Tone};
 use crate::gui::SplatRoot;

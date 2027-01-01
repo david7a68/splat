@@ -703,7 +703,7 @@ impl RenderOnce for TextField {
         if let Some(left) = left.filter(|_| focused) {
             super::menu::writes_in(&keyboard, left, window, cx);
         }
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         if focused {
             FOCUSED_INPUT.with(|kept| *kept.borrow_mut() = Some(input.clone()));
         }
@@ -856,7 +856,7 @@ impl RenderOnce for TextField {
         };
         words = on_key(words, "enter", set.on_enter);
         frame = on_key(frame, "escape", escape);
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         let words = target(words, format!("{name} words"));
         frame = frame
             .child(words)
@@ -885,7 +885,7 @@ impl RenderOnce for TextField {
         let frame = super::row_control(frame)
             .children(super::focus::field_ask(&keyboard, window, cx))
             .children(focused.then(super::focus::keep_field_visible));
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         let frame = if value.is_empty() && !set.placeholder.is_empty() {
             let hint = input.read(cx).presentation().placeholder().clone();
             target(frame, format!("Hint for {name}: {hint}"))
@@ -969,7 +969,7 @@ impl EditorHandle {
         (input.selected_range(), input.is_selection_reversed())
     }
 
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     pub fn compose(&self, text: &str, window: &mut Window, cx: &mut App) {
         use gpui::EntityInputHandler as _;
         self.1.update(cx, |input, cx| {
@@ -977,7 +977,7 @@ impl EditorHandle {
         });
     }
 
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     pub fn commit(&self, text: &str, window: &mut Window, cx: &mut App) {
         use gpui::EntityInputHandler as _;
         self.1.update(cx, |input, cx| {
@@ -1469,7 +1469,7 @@ pub fn caret_mark<M: InputModeKind>(
             return;
         };
         paint_caret(at.cursor_bounds(), at.input_bounds(), window);
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         if selected.is_empty() {
             let view = window.content_mask().bounds;
             super::probe::note_caret((at.cursor_bounds(), at.input_bounds(), view));
@@ -1513,13 +1513,13 @@ pub fn paint_caret(
     });
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 thread_local! {
     static FOCUSED_INPUT: std::cell::RefCell<Option<Entity<InputState>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 fn focused_input() -> Entity<InputState> {
     FOCUSED_INPUT
         .with(|kept| kept.borrow().clone())
@@ -1527,14 +1527,14 @@ fn focused_input() -> Entity<InputState> {
 }
 
 /// Read the actual mask of this field after the keyboard has moved to a button.
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 pub fn field_mask() -> impl Fn(&App) -> bool {
     let input = focused_input();
     move |cx| input.read(cx).presentation().is_masked()
 }
 
 /// Which whole characters of a shown paste fit in the field, without returning its words.
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 pub fn visible_paste() -> impl Fn(&App) -> Range<usize> {
     let input = focused_input();
     move |cx| {
@@ -1553,7 +1553,7 @@ pub fn visible_paste() -> impl Fn(&App) -> Range<usize> {
     }
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 pub fn compose_in_focused_field(text: &str, window: &mut Window, cx: &mut App) {
     use gpui::EntityInputHandler as _;
     focused_input().update(cx, |input, cx| {
@@ -1650,9 +1650,9 @@ pub fn in_note(window: &Window) -> bool {
 /// `fill`: a document. It has no box and no ring, and its text cursor shows the keyboard.
 pub fn frame(focused: bool, height: gpui::Pixels, fill: bool) -> Div {
     let c = colors();
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     let probe = focused.then(super::focus::probe_focused);
-    #[cfg(not(test))]
+    #[cfg(not(feature = "test-support"))]
     let probe: Option<gpui::Empty> = None;
     div()
         .children(probe)
@@ -1719,6 +1719,3 @@ fn field_block(
 pub fn help(words: impl Into<SharedString>) -> Div {
     super::text::secondary_text(words).max_w(READER_MEASURE)
 }
-
-#[cfg(test)]
-mod tests;

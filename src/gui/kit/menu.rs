@@ -366,7 +366,7 @@ pub(super) fn behind_layer(field: &FocusHandle, window: &Window, cx: &App) -> bo
     focused_layer(window, cx).is_some_and(|frame| !frame.contains(field, window))
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 pub fn keyboard_inside(window: &Window, cx: &App) -> bool {
     focused_layer(window, cx).is_some()
 }
@@ -505,12 +505,7 @@ pub fn layer_scroll(window: &Window, cx: &App) -> Option<ScrollHandle> {
 }
 
 /// Moves the keyboard to the next stop inside `frame`.
-pub(super) fn step_in(
-    frame: &FocusHandle,
-    forward: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> bool {
+pub fn step_in(frame: &FocusHandle, forward: bool, window: &mut Window, cx: &mut App) -> bool {
     let start = window.focused(cx);
     for _ in 0..WALK {
         if forward {
@@ -549,7 +544,7 @@ fn reveal_row(row: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
 
 pub fn raised() -> Div {
     let surface = floating_bar().child(super::layer::raised_mark());
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     let surface = surface.child(super::probe::raised());
     surface
 }
@@ -857,7 +852,7 @@ impl MenuItem {
             })
             .children(icon_slot.then(|| {
                 let slot = div().w(ICON_SLOT).flex_none().icon_font(Type::Body);
-                #[cfg(test)]
+                #[cfg(feature = "test-support")]
                 let slot = slot.when_some(mark, super::shown_text);
                 slot.children(mark)
             }))
@@ -893,7 +888,7 @@ impl MenuItem {
             words: self.label.clone(),
             bounds,
         });
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         let row = match self.accessible_name.filter(|name| *name != self.label) {
             Some(name) => super::target_as(row, name, Some(gpui::Role::MenuItem)),
             None => row,
@@ -1453,7 +1448,7 @@ impl ChoiceFrame {
                 target(value, label.clone()).child(super::markdown::select::label(label))
             }
             None => {
-                #[cfg(test)]
+                #[cfg(feature = "test-support")]
                 let value = super::shown_text(value, &words);
                 value.child(super::markdown::select::label(words.clone()))
             }

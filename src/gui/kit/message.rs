@@ -337,7 +337,7 @@ impl RenderOnce for Message {
         let (icon, color) = self.tone.parts_in(colors().result);
         let ty = if self.small { Type::Small } else { Type::Body };
         let words = div().ty(ty).text_color(colors().text).min_w_0();
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         let words = super::shown_text(words, &self.words);
         let words = words.child(self.words.clone());
         let text = match self.whole {

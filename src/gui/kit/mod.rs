@@ -1,4 +1,5 @@
 /// Builder methods that set a field of the part, or of its `in` part.
+#[macro_export]
 macro_rules! properties {
     (@set [$(#[$doc:meta])*] [$($part:ident)?] $name:ident) => {
         $(#[$doc])*
@@ -52,16 +53,16 @@ macro_rules! properties {
     };
 }
 
+#[macro_export]
 macro_rules! event_handler {
     ($(#[$doc:meta])* $name:ident($($arg:ty),*)) => {
         $crate::gui::kit::properties!($(#[$doc])* $name(fn($($arg),*)),);
     };
 }
 
-pub(crate) use {event_handler, properties};
+pub use crate::{event_handler, properties};
 
 pub mod action_tile;
-pub mod acts;
 pub mod button;
 pub mod checkbox;
 pub mod columns;
@@ -97,23 +98,20 @@ pub mod message;
 pub mod motion;
 pub mod nav;
 pub mod new_key;
-pub mod note_editor;
-pub(crate) mod note_outline;
-pub mod npc_card;
+pub mod note_outline;
 mod pager;
-pub(crate) mod results;
+pub mod results;
 pub use pager::Pager;
 pub mod pane_step;
 pub mod panes;
 pub mod picker;
 pub mod portrait;
 pub mod reveal;
-pub(crate) mod rich_paste;
 pub mod roll_link;
 pub mod scroll;
 pub mod section;
 pub mod spell;
-pub(crate) mod spelling;
+pub mod spelling;
 pub mod status;
 pub mod stepper;
 pub mod surface;
@@ -121,12 +119,9 @@ pub mod tabs;
 pub mod text;
 pub mod title;
 pub mod tooltip;
-pub(crate) mod undo_key;
 pub mod value;
 pub mod virtual_list;
-pub mod world_type;
 
-pub use acts::{SaveBar, acts};
 pub use button::{Button, IconButton, undo_button};
 pub use checkbox::{Checkbox, Switch};
 pub use columns::{ColumnsTop, columns};
@@ -146,14 +141,10 @@ pub use list::{Row, selected_look, selected_mark, two_line_row, unsaved_mark};
 pub use list_input::ListCommand;
 pub use list_place::{ListPlaces, PlaceKey, RowKey};
 pub use markdown::{Markdown, markdown};
-pub(crate) use markdown::{ProseSize, TileProse};
+pub use markdown::{ProseSize, TileProse};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, raised};
 pub use message::{Message, Tone};
 pub use nav::NavItem;
-pub use note_editor::{
-    Attached, EditAnswer, Made, MadeFile, MadeKind, MadeStep, NewImage, NewNote, NoteEditor,
-    NoteHandle, NoteKey, NoteLink, NoteLinks, NoteRead,
-};
 pub use pane_step::PaneStop;
 pub use panes::{FormLayout, ListDetail, Pane};
 pub use picker::{Answer, Identity, Pick, Picker, PickerRow, PickerSource};
@@ -181,7 +172,7 @@ pub fn flex_row() -> gpui::Div {
     gpui::div().flex().flex_row()
 }
 
-pub(crate) fn child(id: &gpui::ElementId, name: impl Into<SharedString>) -> gpui::ElementId {
+pub fn child(id: &gpui::ElementId, name: impl Into<SharedString>) -> gpui::ElementId {
     gpui::ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.into())
 }
 
@@ -195,15 +186,15 @@ pub fn wrapping_row() -> gpui::Div {
     flex_row().flex_wrap().items_center()
 }
 
-pub(crate) fn refresh_next_frame(window: &gpui::Window) {
-    #[cfg(test)]
+pub fn refresh_next_frame(window: &gpui::Window) {
+    #[cfg(feature = "test-support")]
     probe::REDRAW.set(true);
     window.on_next_frame(|window, _| window.refresh());
 }
 
 /// A whole control may touch any edge. Rebuilding its size from an intersection
 /// can lose a fraction of a pixel at display scales such as 125%.
-pub(crate) fn fully_visible(bounds: gpui::Bounds<gpui::Pixels>, window: &gpui::Window) -> bool {
+pub fn fully_visible(bounds: gpui::Bounds<gpui::Pixels>, window: &gpui::Window) -> bool {
     let view = window.content_mask().bounds;
     !bounds.is_empty()
         && bounds.left() >= view.left()
@@ -212,13 +203,13 @@ pub(crate) fn fully_visible(bounds: gpui::Bounds<gpui::Pixels>, window: &gpui::W
         && bounds.bottom() <= view.bottom()
 }
 
-pub(crate) fn on_prepaint(
+pub fn on_prepaint(
     observe: impl FnOnce(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> gpui::Canvas<()> {
     covering_canvas(gpui::canvas(observe, |_, _, _, _| {}))
 }
 
-pub(crate) fn on_paint(
+pub fn on_paint(
     paint: impl FnOnce(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> gpui::Canvas<()> {
     covering_canvas(gpui::canvas(
@@ -231,7 +222,7 @@ fn covering_canvas<T>(canvas: gpui::Canvas<T>) -> gpui::Canvas<T> {
     canvas.absolute().top_0().left_0().size_full()
 }
 
-pub(crate) fn row_control<E: gpui::InteractiveElement>(element: E) -> E {
+pub fn row_control<E: gpui::InteractiveElement>(element: E) -> E {
     element.on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
@@ -312,7 +303,7 @@ pub fn target_as<E: ParentElement>(
     name: impl Into<SharedString>,
     role: Option<gpui::Role>,
 ) -> E {
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     let element = element.child(probe::target(name.into(), role));
     element
 }
@@ -325,7 +316,7 @@ fn control_as<E: ParentElement>(
     name: impl Into<SharedString>,
     role: gpui::Role,
 ) -> E {
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     let element = element.child(probe::control(id.clone(), name.into(), role));
     element
 }
@@ -343,30 +334,30 @@ pub fn expanded<E: gpui::StatefulInteractiveElement + ParentElement>(
     }
 }
 
-#[cfg(test)]
-pub(crate) fn shown_text<E: ParentElement>(element: E, words: &str) -> E {
+#[cfg(feature = "test-support")]
+pub fn shown_text<E: ParentElement>(element: E, words: &str) -> E {
     element.child(probe::text(words.to_owned().into()))
 }
 
 /// Reports the words of `text` as drawn, as a `Label` does for its own.
-#[cfg(test)]
-pub(crate) fn drawn_text<E: ParentElement>(element: E, text: &gpui::StyledText) -> E {
+#[cfg(feature = "test-support")]
+pub fn drawn_text<E: ParentElement>(element: E, text: &gpui::StyledText) -> E {
     let layout = text.layout().clone();
     element.child(on_paint(move |_, window, _| {
         probe::layout::label(&layout, window)
     }))
 }
 
-#[cfg(test)]
-pub(crate) fn covered<E: ParentElement>(element: E) -> E {
+#[cfg(feature = "test-support")]
+pub fn covered<E: ParentElement>(element: E) -> E {
     element.child(probe::cover())
 }
 
-#[cfg(test)]
-pub(crate) mod probe {
-    pub(crate) mod layout;
+#[cfg(feature = "test-support")]
+pub mod probe {
+    pub mod layout;
     mod query;
-    pub(crate) use query::Query;
+    pub use query::Query;
 
     use gpui::{Bounds, Pixels, SharedString};
     use std::cell::RefCell;
@@ -400,20 +391,20 @@ pub(crate) mod probe {
         CARET.set(Some(caret));
     }
 
-    pub(crate) fn caret() -> Option<Caret> {
+    pub fn caret() -> Option<Caret> {
         CARET.get()
     }
 
     /// Who took the keyboard of a control that went away, when nobody named another one.
-    pub(in crate::gui) fn note_landed(on: &'static str) {
+    pub fn note_landed(on: &'static str) {
         LANDED.set(Some(on));
     }
 
-    pub(crate) fn take_landed() -> Option<&'static str> {
+    pub fn take_landed() -> Option<&'static str> {
         LANDED.take()
     }
 
-    pub(crate) fn names_at(bounds: Bounds<Pixels>) -> Vec<String> {
+    pub fn names_at(bounds: Bounds<Pixels>) -> Vec<String> {
         TARGETS.with_borrow(|parts| {
             let here = parts.iter().filter(|part| part.bounds == bounds);
             here.map(|part| part.name.to_string()).collect()
@@ -424,16 +415,23 @@ pub(crate) mod probe {
         FOCUSED.set(Some((bounds, view)));
     }
 
-    pub(crate) fn focused() -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
+    pub fn focused() -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
         FOCUSED.get()
     }
 
-    pub(crate) fn window() -> u64 {
+    pub fn window() -> u64 {
         NEXT_WINDOW.with(|next| {
             let window = next.get();
             next.set(window + 1);
             window
         })
+    }
+
+    // Cargo examples can enable test-support. Only the harness starts a frame with clear().
+    fn push<T: 'static>(store: &'static std::thread::LocalKey<RefCell<Vec<T>>>, item: T) {
+        if drawn().is_some() {
+            store.with_borrow_mut(|items| items.push(item));
+        }
     }
 
     fn record(
@@ -454,16 +452,17 @@ pub(crate) mod probe {
             (bounds, mask, &TARGETS)
         };
         window.with_global_id("splat-probe".into(), |path, _| {
-            store.with_borrow_mut(|parts| {
-                parts.push(Target {
+            push(
+                store,
+                Target {
                     name,
                     role,
                     bounds,
                     view,
                     path: path.clone(),
                     above: layout::surfaces(),
-                })
-            });
+                },
+            );
         });
     }
 
@@ -515,7 +514,7 @@ pub(crate) mod probe {
         })
     }
 
-    pub(crate) fn texts() -> Vec<(String, Bounds<Pixels>)> {
+    pub fn texts() -> Vec<(String, Bounds<Pixels>)> {
         PAINTED.with_borrow(|painted| {
             painted
                 .iter()
@@ -526,7 +525,7 @@ pub(crate) mod probe {
 
     /// True for painted words and for the label of a button in view, which is a target and not a painted
     /// text. So a check that some words are gone cannot pass while a button still shows them.
-    pub(crate) fn has_text(matches: impl Fn(&str) -> bool) -> bool {
+    pub fn has_text(matches: impl Fn(&str) -> bool) -> bool {
         PAINTED.with_borrow(|parts| parts.iter().any(|part| matches(&part.name)))
             || TARGETS.with_borrow(|parts| {
                 let shown = parts
@@ -538,7 +537,7 @@ pub(crate) mod probe {
             })
     }
 
-    pub(crate) fn unique_text(
+    pub fn unique_text(
         matches: impl Fn(&str, Bounds<Pixels>) -> bool,
     ) -> Option<(String, Bounds<Pixels>)> {
         PAINTED.with_borrow(|parts| {
@@ -547,7 +546,7 @@ pub(crate) mod probe {
         })
     }
 
-    pub(crate) fn text_bounds(matches: impl Fn(&str) -> bool) -> Option<Bounds<Pixels>> {
+    pub fn text_bounds(matches: impl Fn(&str) -> bool) -> Option<Bounds<Pixels>> {
         unique_text(|name, _| matches(name)).map(|(_, bounds)| bounds)
     }
 
@@ -569,14 +568,14 @@ pub(crate) mod probe {
         static LAST_PAINTED: RefCell<Vec<Target>> = const { RefCell::new(Vec::new()) };
     }
 
-    pub(crate) fn layout_changed() -> bool {
+    pub fn layout_changed() -> bool {
         REDRAW.get()
             || REVEALS.get() > 0
             || TARGETS.with_borrow(|now| LAST_TARGETS.with_borrow(|last| now != last))
             || PAINTED.with_borrow(|now| LAST_PAINTED.with_borrow(|last| now != last))
     }
 
-    pub(crate) fn clear(window: u64) {
+    pub fn clear(window: u64) {
         layout::clear();
         REDRAW.set(false);
         TARGETS.with(|now| LAST_TARGETS.with(|last| now.swap(last)));
@@ -589,37 +588,37 @@ pub(crate) mod probe {
         DRAWN.set(Some(window));
     }
 
-    pub(crate) fn drawn() -> Option<u64> {
+    pub fn drawn() -> Option<u64> {
         DRAWN.get()
     }
 
-    pub(crate) fn has_target(name: &str) -> bool {
+    pub fn has_target(name: &str) -> bool {
         TARGETS.with_borrow(|parts| parts.iter().any(|part| part.name.as_ref() == name))
     }
 
-    pub(crate) fn find(name: &str) -> Option<Bounds<Pixels>> {
+    pub fn find(name: &str) -> Option<Bounds<Pixels>> {
         find_in_view(name).map(|(bounds, _)| bounds)
     }
 
-    pub(crate) fn find_in_view(name: &str) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
+    pub fn find_in_view(name: &str) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
         TARGETS.with_borrow(|parts| {
             query::unique(parts, |part| part.name.as_ref() == name)
                 .map(|part| (part.bounds, part.view))
         })
     }
 
-    pub(crate) fn seen(name: &str) -> Vec<(Bounds<Pixels>, Bounds<Pixels>)> {
+    pub fn seen(name: &str) -> Vec<(Bounds<Pixels>, Bounds<Pixels>)> {
         TARGETS.with_borrow(|parts| {
             let named = parts.iter().filter(|part| part.name.as_ref() == name);
             named.map(|part| (part.bounds, part.view)).collect()
         })
     }
 
-    pub(crate) fn whole_targets(prefix: &str, window: Bounds<Pixels>) -> usize {
+    pub fn whole_targets(prefix: &str, window: Bounds<Pixels>) -> usize {
         whole_targets_where(prefix, window, |_| true)
     }
 
-    pub(crate) fn whole_targets_where(
+    pub fn whole_targets_where(
         prefix: &str,
         window: Bounds<Pixels>,
         visible: impl Fn(Bounds<Pixels>) -> bool,
@@ -636,7 +635,7 @@ pub(crate) mod probe {
         })
     }
 
-    pub(crate) fn for_each_target(mut visit: impl FnMut(&str, Bounds<Pixels>)) {
+    pub fn for_each_target(mut visit: impl FnMut(&str, Bounds<Pixels>)) {
         TARGETS.with_borrow(|targets| {
             for target in targets {
                 visit(&target.name, target.bounds);
@@ -644,17 +643,17 @@ pub(crate) mod probe {
         });
     }
 
-    pub(crate) fn find_all(name: &str) -> Vec<Bounds<Pixels>> {
+    pub fn find_all(name: &str) -> Vec<Bounds<Pixels>> {
         seen(name).into_iter().map(|(bounds, _)| bounds).collect()
     }
 
-    pub(crate) fn unique_name(mut matches: impl FnMut(&str) -> bool) -> Option<String> {
+    pub fn unique_name(mut matches: impl FnMut(&str) -> bool) -> Option<String> {
         TARGETS.with_borrow(|parts| {
             query::unique(parts, |part| matches(&part.name)).map(|part| part.name.to_string())
         })
     }
 
-    pub(crate) fn names() -> Vec<String> {
+    pub fn names() -> Vec<String> {
         TARGETS.with_borrow(|targets| {
             targets
                 .iter()

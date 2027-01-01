@@ -1,7 +1,5 @@
 mod forms;
 mod results;
-#[cfg(test)]
-mod tests;
 use crate::gui::kit::{EdgeColumn, edge::Side, v_flex};
 use crate::gui::theme::{L, M, S};
 pub use forms::FormLayout;
@@ -347,7 +345,7 @@ impl RenderOnce for ListDetail {
                 let least = *panel.range.start();
                 let room = (spare + least).max(Pixels::ZERO);
                 let content = column.content;
-                #[cfg(test)]
+                #[cfg(feature = "test-support")]
                 let content = super::target(
                     div().size_full().child(content),
                     format!("column {}", panel.key),

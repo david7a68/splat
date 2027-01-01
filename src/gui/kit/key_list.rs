@@ -596,16 +596,16 @@ impl<V: 'static> RowCommand<V> {
 }
 
 // Tests: a frame and a key cost the rows on screen, whatever the count of rows.
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 thread_local! { static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) } }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 pub fn take_visits() -> usize {
     VISITS.replace(0)
 }
 
 pub fn visit(_rows: usize) {
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     VISITS.set(VISITS.get() + _rows);
 }
 
@@ -696,7 +696,7 @@ impl KeptIndex {
 
 /// In each test: a row that moves takes its key along. A key that stays at the place, such as
 /// `row-3`, gives Enter another object when a sync puts a row above.
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 mod keys_move {
     use gpui::{ElementId, EntityId, SharedString};
     use std::{cell::RefCell, collections::HashMap};
@@ -1410,7 +1410,7 @@ impl<V: 'static> Keys<V> {
         let list = (self.owner)(view);
         list.id = Some(list_id.clone());
         let entity = cx.entity().downgrade();
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         keys_move::check(entity.entity_id(), &list_id);
         let focus = list.focus_handle(cx);
         // Each row that the keys reach from the field opens, so the chosen look is its mark.
@@ -1438,7 +1438,7 @@ impl<V: 'static> Keys<V> {
             visit(1);
             let c = colors();
             let object = index.id(at);
-            #[cfg(test)]
+            #[cfg(feature = "test-support")]
             if let Some(key) = &object {
                 let name = row.name.as_ref().expect("an object needs a named row");
                 assert!(!name.is_empty(), "{list_id}: an unnamed object at {at}");

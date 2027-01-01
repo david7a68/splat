@@ -6670,7 +6670,6 @@ name = "splat"
 version = "0.1.0"
 dependencies = [
  "arboard",
- "ashpd 0.13.13",
  "directories",
  "gpui",
  "gpui-base",
@@ -6698,6 +6697,7 @@ dependencies = [
  "splat-content-ui",
  "splat-design",
  "splat-encounters-ui",
+ "splat-gui-kit",
  "splat-library-page",
  "splat-note-editor",
  "splat-party",
@@ -6898,6 +6898,31 @@ dependencies = [
  "splat-party",
  "splat-session-records",
  "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "splat-gui-kit"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "ashpd 0.13.13",
+ "gpui",
+ "gpui-base",
+ "gpui-component",
+ "image",
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+ "splat-assets",
+ "splat-campaign",
+ "splat-content",
+ "splat-content-ui",
+ "splat-design",
+ "splat-gui-kit",
+ "splat-note-editor",
+ "tempfile",
+ "url",
  "uuid",
 ]
 

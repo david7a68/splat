@@ -769,7 +769,7 @@ impl Element for Label {
             return None;
         }
         let silent = matches!(self.cut_hint, CutHint::Silent);
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         if (silent || !self.links.is_empty()) && self.cut(window).is_some() {
             kit::probe::layout::cut(&self.words, bounds, window);
         }
@@ -825,7 +825,7 @@ impl Element for Label {
         if let Some(hit) = self.hit {
             paint(state(window, cx), hit, window);
         }
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         if self.position.is_none() {
             kit::probe::layout::label(self.text.layout(), window);
         }
@@ -886,7 +886,7 @@ fn paint(state: &State, (reader, hit): (usize, usize), window: &mut Window) {
     let lines = Drawn::of(&hit.layout);
     let bytes = from.byte..to.byte;
     let parts = || Drawn::parts(&lines, &bytes);
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     for part in parts() {
         let seen = part.intersect(&hit.seen);
         if !seen.is_empty() {

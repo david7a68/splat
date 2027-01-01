@@ -152,7 +152,7 @@ pub fn note_focus(window: &Window, cx: &mut App) {
 
 /// Returning to a control keeps the pane's place. A list still shows its active row.
 pub fn restored(focus: &FocusHandle, window: &Window, cx: &mut App) {
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     super::probe::note_landed("back");
     super::layer::of(window, cx).focus.restored = Some(focus.downgrade());
 }
@@ -250,7 +250,7 @@ where
         element
     };
     // Tests: where the control with the keyboard is, each frame (`probe::focused`).
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     let element = if focus.is_focused(window) {
         element.child(probe_focused())
     } else {
@@ -259,7 +259,7 @@ where
     element
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 pub(crate) fn probe_focused() -> impl IntoElement {
     super::on_prepaint(|bounds, window, _| {
         super::probe::note_focused(bounds, window.content_mask().bounds)
@@ -351,7 +351,7 @@ pub(super) fn keep_field_visible() -> impl IntoElement {
 }
 
 fn ask_to_be_seen() -> impl IntoElement {
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     super::probe::note_reveal();
     super::on_prepaint(|bounds, window, cx| {
         if window.last_input_was_keyboard() {

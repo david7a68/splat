@@ -104,10 +104,10 @@ pub fn card(
             .flex_none()
             .line_clamp(fit)
             .text_ellipsis();
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         let line = kit::shown_text(line, &text);
         let label = StyledText::new(text);
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         let line = kit::drawn_text(line, &label);
         hits.lines.push((label.layout().clone(), map));
         column = column.child(line.child(label));

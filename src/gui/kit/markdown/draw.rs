@@ -854,7 +854,7 @@ impl Draw {
         if let Some((recorder, source)) = recording {
             part.source = Some((recorder, source.range.clone(), map.clone()));
         }
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         let block = kit::shown_text(block, text);
         if paragraph.links.is_empty() {
             return block.child(part).into_any_element();

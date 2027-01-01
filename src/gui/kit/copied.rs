@@ -7,7 +7,6 @@ pub struct Copied<T> {
     owner: T,
     at: Instant,
     // On Linux the last clipboard handle must stay alive to serve paste requests.
-    #[cfg(not(test))]
     _files: Option<Box<arboard::Clipboard>>,
 }
 
@@ -26,15 +25,12 @@ impl<T> Copied<T> {
         if !path.is_file() {
             return Err(format!("Cannot find {}.", path.display()));
         }
-        #[cfg(test)]
-        {
+        if cx.is_test() {
             cx.write_to_clipboard(
                 gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(vec![path].into())).into(),
             );
             Ok(Self::receipt(owner, window, cx))
-        }
-        #[cfg(not(test))]
-        {
+        } else {
             let failed = |error| format!("Could not copy {}. {error}", path.display());
             let mut clipboard = arboard::Clipboard::new().map_err(failed)?;
             clipboard
@@ -60,7 +56,6 @@ impl<T> Copied<T> {
         Self {
             owner,
             at,
-            #[cfg(not(test))]
             _files: None,
         }
     }

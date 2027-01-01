@@ -256,4 +256,16 @@ fn column_id(id: &ElementId) -> ElementId {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    #[test]
+    fn only_rows_that_reach_into_the_range_are_in_view() {
+        let spans: Vec<(f32, f32)> = (0..100)
+            .map(|at| (at as f32 * 10.0, at as f32 * 10.0 + 10.0))
+            .collect();
+        assert_eq!(super::in_view(&spans, -50.0, 25.0), 0..3);
+        assert_eq!(super::in_view(&spans, 100.0, 130.0), 10..13);
+        assert_eq!(super::in_view(&spans, 995.0, 2000.0), 99..100);
+        assert_eq!(super::in_view(&spans, 2000.0, 3000.0), 100..100);
+        assert_eq!(super::in_view(&[], 0.0, 10.0), 0..0);
+    }
+}

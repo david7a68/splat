@@ -28,6 +28,7 @@ default-members = [
     "src/content_ui",
     "src/design",
     "src/encounters_ui",
+    "src/gui_kit",
     "src/library_page",
     "src/note_editor",
     "src/session_records",
@@ -45,6 +46,7 @@ proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 gpui = { path = ".devenv/gpui" }
 
 [dependencies]
+splat-gui-kit = { path = "src/gui_kit" }
 splat-canvas = { path = "src/canvas" }
 splat-note-editor = { path = "src/note_editor" }
 splat-party = { path = "src/party_support" }
@@ -76,7 +78,7 @@ htmd = "0.7"
 rfd = "0.15"
 libc = "0.2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-# `file:` URLs by the platform's rules (`gui::kit::file::file_url`).
+# `file:` URLs by the platform's rules (`gui::kit::rich_paste`).
 url = "2.5"
 # The GPUI UI (`src/gui/`, docs/development.md). gpui-component wraps the hard widgets; pages use
 # only `gui::kit`.
@@ -93,10 +95,9 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tikv-jemallocator = "0.7.0"
-# GPUI does not read the desktop's choice of less motion (`gui::kit::motion`). GPUI uses this too.
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
 
 [dev-dependencies]
+splat-gui-kit = { path = "src/gui_kit", features = ["test-support"] }
 # Match the design lint's target features. Otherwise switching between gui-test
 # and workspace tests rebuilds the desktop and its dependency tree.
 proc-macro2.workspace = true
@@ -121,6 +122,9 @@ tikv-jemallocator = "0.7.0"
 [profile.release.package.splat]
 opt-level = "s"
 
+[profile.release.package.splat-gui-kit]
+opt-level = "s"
+
 [profile.release.package.splat-canvas]
 opt-level = "s"
 
@@ -140,9 +144,11 @@ codegen-units = 16
 opt-level = 2
 incremental = false
 
-# All page views live in this crate. Smaller units let a change to one view
-# reuse more of the previous build.
+# Smaller units let a change to one view reuse more of the previous build.
 [profile.dev.package.splat]
+codegen-units = 256
+
+[profile.dev.package.splat-gui-kit]
 codegen-units = 256
 
 # Level 1 saves time compiling the test binaries. The GUI suite draws
@@ -156,6 +162,9 @@ opt-level = 1
 lto = "off"
 
 [profile.test.package.splat]
+opt-level = 2
+
+[profile.test.package.splat-gui-kit]
 opt-level = 2
 
 [profile.test.package.splat-content]

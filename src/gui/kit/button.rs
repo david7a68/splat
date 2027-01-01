@@ -612,7 +612,7 @@ impl RenderOnce for Button {
             }
             button = button.pl(if flush { before } else { padding }).pr(padding);
             let words = div().min_w_0().when(!value, |words| words.truncate());
-            #[cfg(test)]
+            #[cfg(feature = "test-support")]
             let words = match value {
                 true => super::shown_text(words, &self.label),
                 false => target(words, format!("label:{}", self.label)),
@@ -637,7 +637,7 @@ impl RenderOnce for Button {
                 content = content.child(shown.invisible().child(key));
                 continue;
             }
-            #[cfg(test)]
+            #[cfg(feature = "test-support")]
             let shown = super::shown_text(shown, &key);
             // The hint is no part of a text that the DM selects.
             content = content.child(shown.child(key));
@@ -660,7 +660,7 @@ impl RenderOnce for Button {
                 })
                 .active(move |s| s.bg(pressed));
         }
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         if self.kind == Kind::Secondary {
             button = target(button, format!("framed:{}", self.label));
         }
@@ -673,7 +673,7 @@ impl RenderOnce for Button {
             }
         }
         if primary {
-            #[cfg(test)]
+            #[cfg(feature = "test-support")]
             {
                 button = target(button, format!("primary:{}", self.label));
             }

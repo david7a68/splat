@@ -269,11 +269,7 @@ impl<'a> Events<'a, '_> {
     }
 }
 
-pub(crate) fn relative_note(
-    url: &str,
-    index: &ContentIndex,
-    from: Option<&NoteFile>,
-) -> Option<String> {
+pub fn relative_note(url: &str, index: &ContentIndex, from: Option<&NoteFile>) -> Option<String> {
     Some(match index.relative_link(url, from)?.target(index) {
         Ok(note) => format!("{NOTE_LINK}{note}"),
         Err(missing) => format!("{MISSING_LINK}{missing}"),

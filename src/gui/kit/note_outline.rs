@@ -4,11 +4,7 @@ use gpui::{App, ElementId, Window};
 use splat_content_ui::note_draft::headings::{Heading, HeadingKey, Headings};
 use std::collections::HashMap;
 
-pub(crate) fn button(
-    id: impl Into<ElementId>,
-    trigger: impl Into<ElementId>,
-    words: usize,
-) -> MenuButton {
+pub fn button(id: impl Into<ElementId>, trigger: impl Into<ElementId>, words: usize) -> MenuButton {
     let noun = if words == 1 { "word" } else { "words" };
     let count = crate::design::components::grouped_number(words);
     let trigger = IconButton::new(trigger, crate::gui::icons::OUTLINE, "Sections");

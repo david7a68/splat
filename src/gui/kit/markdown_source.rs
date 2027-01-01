@@ -50,12 +50,7 @@ pub fn link_ranges(text: &str) -> impl Iterator<Item = (Range<usize>, LinkTarget
     links(text).filter(|(_, target)| !matches!(target, LinkTarget::Roll(_)))
 }
 
-pub(crate) fn link_at(
-    text: &str,
-    at: usize,
-    from: Option<&NoteFile>,
-    cx: &App,
-) -> Option<LinkTarget> {
+pub fn link_at(text: &str, at: usize, from: Option<&NoteFile>, cx: &App) -> Option<LinkTarget> {
     resolve(written_target(text, at)?, from, cx)
 }
 

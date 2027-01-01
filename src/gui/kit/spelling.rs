@@ -35,7 +35,7 @@ pub(super) struct State {
 
 const EVERY: Duration = Duration::from_secs(2);
 
-pub(crate) fn poll<'a>(
+pub fn poll<'a>(
     ctx: &StateContext,
     campaign: Option<&'a Campaign>,
     revisions: (Revision, Revision),

@@ -10,7 +10,7 @@ use gpui::{
     ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, prelude::FluentBuilder, px,
 };
-use splat::content::dice_text::RollLink;
+use splat_content::content::dice_text::RollLink;
 
 type Control = gpui::Stateful<gpui::Div>;
 

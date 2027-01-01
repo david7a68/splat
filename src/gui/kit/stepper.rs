@@ -370,4 +370,36 @@ impl RenderOnce for Stepper {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_formats_typed_numbers() {
+        let typed = |words: &str, amounts| {
+            let entry = Entry {
+                value: 41,
+                typed: Some(words.to_owned()),
+                amounts,
+                ..Entry::default()
+            };
+            entry.current(Shown::Plain, &(0..=50))
+        };
+        assert_eq!(typed("-9", true), Some(32));
+        assert_eq!(typed("\u{2212}60", true), Some(0));
+        assert_eq!(typed("+20", true), Some(50));
+        assert_eq!((typed("-", true), typed("-9", false)), (None, None));
+        assert_eq!(digits(0), 1);
+        assert_eq!(digits(145), 3);
+        assert_eq!(digits(-12), 3);
+        assert_eq!(parse(" −3 "), Some(-3));
+        assert_eq!(parse("1,000"), Some(1000));
+        assert_eq!(Shown::Change.words(-1), "\u{2212}1");
+        assert_eq!(Shown::Change.words(3), "+3");
+        assert_eq!(Shown::Plain.words(12_345), "12,345");
+        assert_eq!(Shown::Change.step(1, -1), -1);
+        assert_eq!(Shown::Change.step(-1, 1), 1);
+        assert_eq!(Shown::Plain.step(1, -1), 0);
+        assert_eq!(Shown::Signed.words(0), "+0");
+        assert_eq!(Shown::Signed.step(1, -1), 0);
+    }
+}

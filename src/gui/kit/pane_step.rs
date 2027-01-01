@@ -158,10 +158,7 @@ pub fn no_return(window: &Window, cx: &App) -> bool {
 
 /// A picker inside the form takes Escape first. The next Escape belongs to
 /// the whole form, including the control that opened the picker.
-pub(crate) fn form(
-    mut context: KeyContext,
-    leave: impl Fn(&mut Window, &mut App) + 'static,
-) -> gpui::Div {
+pub fn form(mut context: KeyContext, leave: impl Fn(&mut Window, &mut App) + 'static) -> gpui::Div {
     context.add("OwnEscape");
     super::v_flex()
         .key_context(context)
@@ -449,11 +446,7 @@ pub(super) fn entering(window: &Window, cx: &mut App) -> bool {
 }
 
 /// For a page that chooses which of its editors receives the keyboard.
-pub(crate) fn home_action(
-    act: impl Fn(&mut Window, &mut App) + 'static,
-    window: &Window,
-    cx: &mut App,
-) {
+pub fn home_action(act: impl Fn(&mut Window, &mut App) + 'static, window: &Window, cx: &mut App) {
     drawn(window, cx, |d| {
         d.home
             .get_or_insert_with(|| Home::Action(std::rc::Rc::new(act)));
@@ -586,11 +579,7 @@ pub fn before_act(part: &FocusHandle, window: &Window, cx: &mut App) -> Option<F
 }
 
 /// As `before_act`, else the latest one that is still drawn.
-pub(crate) fn before_lost(
-    part: &FocusHandle,
-    window: &Window,
-    cx: &mut App,
-) -> Option<FocusHandle> {
+pub fn before_lost(part: &FocusHandle, window: &Window, cx: &mut App) -> Option<FocusHandle> {
     let near = |held: &&Origin| !held.text && part.contains(&held.focus, window);
     before_act(part, window, cx).or_else(|| {
         found(window, cx, |d| {
@@ -711,7 +700,7 @@ pub fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
             match drawn(window, cx, |d| d.home.take()) {
                 Some(Home::Control(home)) if page.contains(&home, window) => {
                     if start.as_ref() != Some(&home) {
-                        #[cfg(test)]
+                        #[cfg(feature = "test-support")]
                         super::probe::note_landed("home");
                         wait_on(&home, window, cx);
                         window.focus(&home, cx);
@@ -720,7 +709,7 @@ pub fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
                 }
                 _ if waits => return,
                 Some(Home::Action(act)) => {
-                    #[cfg(test)]
+                    #[cfg(feature = "test-support")]
                     super::probe::note_landed("home act");
                     return act(window, cx);
                 }
@@ -737,7 +726,7 @@ pub fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
                 && !no_return(window, cx)
                 && (!enter || super::field::in_context(READER, window))
             {
-                #[cfg(test)]
+                #[cfg(feature = "test-support")]
                 super::probe::note_landed(if enter { "reader" } else { "first" });
                 return if !enter {
                     wait_on(&now, window, cx);
@@ -746,7 +735,7 @@ pub fn settle(page: &FocusHandle, window: &mut Window, cx: &mut App) {
             first.get_or_insert(now);
         }
         if let Some(first) = start.or(first) {
-            #[cfg(test)]
+            #[cfg(feature = "test-support")]
             super::probe::note_landed("first");
             window.focus(&first, cx);
         }
@@ -829,7 +818,7 @@ pub(super) fn keyboard_pane_of(window: &Window) -> Option<SharedString> {
         .find_map(|context| context.get(STOP_ID).cloned())
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 pub fn keyboard_pane(window: &Window) -> Option<String> {
     keyboard_pane_of(window).map(|name| name.to_string())
 }

@@ -150,7 +150,7 @@ impl RenderOnce for Dialog {
             .bg(c.backdrop)
             .occlude();
         // Tests: text painted before the backdrop is covered (`kit::covered`).
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         let backdrop = super::covered(backdrop);
         deferred(
             anchored().position(point(px(0.0), px(0.0))).child(
