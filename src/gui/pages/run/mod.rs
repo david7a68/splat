@@ -225,9 +225,11 @@ pub(crate) fn render(
         cx.notify();
         return div().into_any_element();
     }
+    let at = keys::keyboard_at(root, window, cx);
     let Some(run) = root.app.encounters.run_mut() else {
         return div().into_any_element();
     };
+    run.page.show_keys_at(at);
     let ended = run.ended();
     let running = is_running(run);
     let card = Side::Live.width(room, whole, cx);

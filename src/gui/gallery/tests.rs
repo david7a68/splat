@@ -221,6 +221,7 @@ fn gallery_layouts() {
         // Return from the Find example to the start of the folder question.
         shell.scroll_into_view("id:g-replace-fight");
         shell.click("id:g-create-folder");
+        shell.expect_words("You cannot undo this.");
         shell.expect_focus(harness::Query::menu("Cancel"));
         shell.press("escape");
         shell.expect_focus("id:g-create-folder");

@@ -300,6 +300,21 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     shell.press("space h 9");
     assert_eq!(aim(&mut shell).1, [key_row]);
     let held = aim(&mut shell);
+    // The keyboard can leave both targets while the dock still addresses the pair.
+    shell.press("ctrl-up");
+    assert!(shell.read_run(|run| !run.is_target(run.key_row())));
+    assert_eq!(aim(&mut shell), held);
+    for (button, hint) in [
+        ("Conditions for 2 targets", "Conditions for 2 targets"),
+        (
+            "Effect on 2 targets",
+            "Effect on 2 targets, such as Bless 10 rounds",
+        ),
+    ] {
+        assert_eq!(shell.accessible("Button", button)["description"], hint);
+    }
+    shell.press("ctrl-down");
+    assert_eq!(shell.read_run(Run::key_row), key_row);
     // Letters find a condition by its name. Space goes on, and Enter ends the visit.
     shell.press("c");
     assert_eq!(panel(&mut shell), Panel::Conditions);
@@ -327,15 +342,22 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     assert_eq!(before[0], before[1]);
     give(&mut shell, CASTER, "Frightened");
     let one = both(&mut shell);
+    shell.click("Amount");
+    shell.expect_focus("Amount");
+    assert_eq!(
+        shell.accessible("Button", "Effect on 2 targets")["description"],
+        "Effect on 2 targets, such as Bless 10 rounds (E)"
+    );
     shell.press("c");
     whole(
         &mut shell,
         &["Selected: 2 targets", "Conditions for 2 targets"],
     );
     shell.expect_words("1 of 2 targets");
+    shell.expect_accessible_focus("Blinded");
     assert_eq!(
         shell.accessible("Button", "Effect on 2 targets")["description"],
-        "Effect on 2 targets, such as Bless 10 rounds (E)"
+        "Effect on 2 targets, such as Bless 10 rounds"
     );
     shell.expect_unclipped("Other effect on 2 targets");
     shell.capture("encounter-run__08-conditions-for-two-targets__1200x800");
@@ -1338,6 +1360,23 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
     });
     shell.click(OTHER);
     shell.right_click(WOLF);
+    assert_eq!(shell.read_run(Run::key_row), index(&mut shell, OTHER));
+    for (item, key) in [
+        ("Conditions", "C"),
+        ("Mark concentration", "Alt+C"),
+        ("Mark absent", "Alt+A"),
+        ("Remove from fight", "Delete"),
+    ] {
+        let area = shell.expect_unclipped(Query::menu(item));
+        let words: Vec<_> = shell
+            .drawn_words()
+            .into_iter()
+            .filter(|(_, bounds)| area.contains(&bounds.center()))
+            .map(|(words, _)| words)
+            .collect();
+        // Query::menu checks the visible label. Only shortcuts and details use kit::text.
+        assert!(!words.iter().any(|word| word == key), "{key}: {words:?}");
+    }
     shell.click(Query::menu("Remove from fight"));
     shell.capture("fight-dead__03-show-the-note__1200x800");
     shell.click("Show the note");
@@ -1459,7 +1498,30 @@ fn a_concentration_save_waits_on_its_row() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     open_saved(&mut shell, RUN);
     shell.click(CASTER);
-    shell.press("alt-c 2 enter");
+    shell.screen_reader();
+    shell.press("alt-c");
+    let hint =
+        |shell: &mut Shell| shell.accessible("Button", "Concentrating")["description"].clone();
+    assert_eq!(
+        hint(&mut shell),
+        "Clear concentration (Alt+C). It records your ruling only."
+    );
+    shell.press("ctrl-up");
+    let other = shell.read_run(|run| run.keyboard_mark().unwrap());
+    assert_eq!(selected(&mut shell), CASTER);
+    assert_eq!(
+        hint(&mut shell),
+        "Clear concentration. It records your ruling only."
+    );
+    assert!(!shell.read_run(|run| run.rows()[other].concentrates()));
+    shell.press("alt-c");
+    assert!(shell.read_run(|run| run.rows()[other].concentrates()));
+    assert!(row(&mut shell, CASTER).concentrates());
+    shell.press("ctrl-z");
+    assert!(!shell.read_run(|run| run.rows()[other].concentrates()));
+    assert!(row(&mut shell, CASTER).concentrates());
+    shell.click(CASTER);
+    shell.press("2 enter");
     let at = index(&mut shell, CASTER);
     let due = |shell: &mut Shell| shell.read_run(|run| run.conc_save_dc(at));
     assert_eq!(due(&mut shell), Some(10));
@@ -2324,6 +2386,22 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     let late = HERO;
     let at = index(&mut shell, late);
     play(&mut shell, Command::Presence(at, false));
+    let member = row(&mut shell, late).definition.id.to_string();
+    let here = format!("Here: {late}");
+    on_run(&mut shell, |run| run.type_in(&member, Field::Total, "19x"));
+    shell.click(&here);
+    assert!(!row(&mut shell, late).present);
+    shell.expect_contains(&format!("Initiative for {late}: Enter a whole number"));
+    on_run(&mut shell, |run| run.type_in(&member, Field::Total, "+19"));
+    shell.click(&here);
+    assert_eq!(row(&mut shell, late).initiative, Some(19));
+    on_run(&mut shell, Run::undo);
+    on_run(&mut shell, |run| {
+        assert_eq!(
+            run.take_typed(&member, Field::Total).as_deref(),
+            Some("+19")
+        );
+    });
     let players = [PLAYER, "Kestrel Dunmoor", "Oren Thistlewick", SABLE];
     for (name, total) in players.iter().zip(["19", "21", "11", "x"]) {
         shell.type_in(&format!("Initiative for {name}"), total);
@@ -2556,6 +2634,19 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     assert!(sides.contains(&more.center().x), "{item:?} from {more:?}");
     shell.capture("run-absent-player__07-menu-at-button__1200x800");
     shell.click(Query::menu("Mark present"));
+    assert_eq!(there(&mut shell), (true, Some(23), now.clone()));
+    shell.click("id:run-undo");
+    on_run(&mut shell, |run| {
+        assert_eq!(run.typed(&member, Field::Total), Some("23"));
+        run.select(run.row_of(&key).unwrap());
+    });
+    shell.press("alt-a");
+    assert_eq!(there(&mut shell), (true, Some(23), now.clone()));
+    shell.click("id:run-undo");
+    on_run(&mut shell, |run| {
+        assert_eq!(run.take_typed(&member, Field::Total).as_deref(), Some("23"));
+        run.toggle_turns(run.row_of(&key).unwrap());
+    });
     shell.click(&format!("No initiative for {late}"));
     shell.type_text("20");
     shell.press("enter");
@@ -3884,6 +3975,19 @@ fn row_max(shell: &mut Shell) -> i64 {
     row(shell, PLAYER).max_hp.unwrap()
 }
 
+fn result_below_arrivals(shell: &mut Shell) {
+    let id = shell.read_run(|run| super::panel::body_id(run, Panel::Groups, run.page.selected));
+    let panel = shell.read(|root| root.pages.run.panel_scroll(&id).bounds());
+    let result = shell.expect_unclipped("Window results");
+    let search = shell.expect_unclipped("Find a creature or a group");
+    assert!(
+        result.left() >= panel.left()
+            && result.right() <= panel.right()
+            && result.top() > search.bottom(),
+        "{result:?} outside {panel:?} or over {search:?}"
+    );
+}
+
 #[test]
 fn late_players_of_one_name_keep_their_files_and_totals() {
     let views = crate::gui::harness::layouts("run-party-files", Seed::Campaign, |shell| {
@@ -3920,6 +4024,14 @@ fn late_players_of_one_name_keep_their_files_and_totals() {
             shell.accessible("TextInput", &field);
             shell.accessible("Button", &add);
             shell.expect_words(&format!("Not in this fight · {file}"));
+            let detail = shell
+                .text_bounds(|text| text == format!("Not in this fight · {file}"))
+                .unwrap();
+            let drawn = shell.drawn_in(detail);
+            assert!(
+                drawn.contains(&format!("Not in this fight · {file}")),
+                "{drawn}"
+            );
         }
         let id = shell.read_run(|run| super::panel::body_id(run, Panel::Groups, run.page.selected));
         let room = shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size);
@@ -3937,6 +4049,7 @@ fn late_players_of_one_name_keep_their_files_and_totals() {
         shell.expect_unclipped("Add Mira · Ash.md to this fight");
         enter(shell, "Initiative total for Mira · Ash.md", "19");
         assert_eq!(shell.read_run(Run::undo_label), "Undo: add Mira 2");
+        result_below_arrivals(shell);
         shell.right_click("Mira 2");
         shell.expect_words("Mira 2 · Characters/Ash.md");
         shell.capture_layout("run-party-files-setup-menu");
@@ -4119,14 +4232,33 @@ fn undo_of_a_long_group_name_keeps_the_folder() {
             note(shell, &path, &fields);
             id
         });
+        sessions::new_session_on_page(shell, "The crossing");
         open_saved(shell, RUN);
         shell.screen_reader();
         shell.press("ctrl-g escape");
+        let check_session = |shell: &mut Shell| {
+            let redo = shell.expect_unclipped("id:run-redo");
+            if shell.size().width >= px(1920.) {
+                assert!(
+                    shell.drawn_words().iter().any(|(words, at)| {
+                        words == "Bridge Ambush · Session 1: The crossing"
+                            && at.left() >= redo.right()
+                            && (redo.top()..redo.bottom()).contains(&at.center().y)
+                    }),
+                    "the destination fits beside Redo"
+                );
+            }
+            redo
+        };
+        let redo = check_session(shell);
+        shell.capture_layout("run-group-files-session");
         on_run(shell, |run| {
             run.type_in(&north.to_string(), Field::Total, "23");
             run.add_group_from_panel(north);
         });
+        assert_eq!(check_session(shell), redo, "adding a group moved Redo");
         let label = format!("Undo: add {name} · Encounter Groups/North");
+        assert!(last_log(shell).contains(&format!("{name} · Encounter Groups/North joined")));
         assert_eq!(shell.read_run(Run::undo_label), label);
         shell.accessible("Button", &label);
         let undo = shell.expect_unclipped("id:run-undo");
@@ -4137,6 +4269,14 @@ fn undo_of_a_long_group_name_keeps_the_folder() {
         );
         shell.capture_layout("run-group-files");
         if shell.size().width == px(960.) && shell.size().height == px(640.) {
+            assert!(
+                shell.drawn_words().iter().any(|(text, _)| text == "STATES"),
+                "the final heading can use the space above the menu"
+            );
+        }
+        result_below_arrivals(shell);
+        shell.expect_unclipped(CASTER);
+        if shell.size().width == px(960.) && shell.size().height == px(640.) {
             shell.tab_into("id:run-undo", 80);
             shell.expect_contains(&label);
             shell.press("tab");
@@ -4144,6 +4284,25 @@ fn undo_of_a_long_group_name_keeps_the_folder() {
         shell.hint_at(undo.center(), &label);
         let id = shell.read_run(|run| super::panel::body_id(run, Panel::Groups, run.page.selected));
         let room = shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size);
+        // Repeat with the group visible. Click the last name while the result is
+        // still on screen, without scrolling it clear or dismissing the result.
+        if shell.size().height <= px(800.) {
+            shell.click("id:run-undo");
+            shell.press("ctrl-g escape");
+            on_run(shell, |run| assert!(run.pick_group(north)));
+            let group = format!("{name} · Encounter Groups/North");
+            if shell.size().height == px(640.) {
+                shell.click(&format!("Add {group} to the initiative list"));
+            } else {
+                shell.click(&format!("Initiative total for {group}"));
+                shell.press("enter");
+            }
+            assert_eq!(shell.read_run(Run::undo_label), label);
+            result_below_arrivals(shell);
+            let last = shell.expect_unclipped(&format!("Name of {CASTER}"));
+            shell.click_at(last.center());
+            assert_eq!(selected(shell), CASTER);
+        }
         (shown.len(), room)
     });
     assert!(views.minimum.0 < views.desktop.0 && views.desktop.0 <= views.full_4k.0);
@@ -4277,7 +4436,16 @@ fn matching_creatures_keep_their_files_in_the_list_and_form() {
         let picked = shell.read_run(|run| run.ad_hoc.picked.as_ref().unwrap().entry.id);
         let at = ids.iter().position(|id| *id == picked).unwrap();
         shell.expect_contains(&format!("Twin Hound {at}.md"));
+        shell.expect_unclipped("Discard creature…");
         shell.capture_layout("run-hound-files-form");
+        shell.click("Discard creature…");
+        shell.expect_unclipped(Query::menu("Discard creature and edits"));
+        shell.capture_layout("run-hound-files-discard");
+        shell.press("down enter");
+        assert!(!shell.read_run(|run| run.ad_hoc.has_input()));
+        shell.type_text("twin hound");
+        hound_choices(shell);
+        shell.press("escape");
         shell.read(|root| root.pages.run.roster_scroll.bounds().size)
     });
     assert!(views.minimum.height < views.narrow.height);
@@ -4324,6 +4492,44 @@ fn a_creature_is_found_or_made_up_and_joins() {
     // The new row has a still mark.
     shell.expect_unclipped("New in the fight: Ghost of the Mill");
     shell.capture("run-add-creature__04-arrivals-made-up-added__1200x800");
+
+    // Undo gives back the entire entry. Reset keeps the name, discard ends only this draft.
+    shell.click("id:run-undo");
+    shell.press("ctrl-g");
+    shell.click("Reset to defaults");
+    let key = row(&mut shell, HERO).key;
+    on_run(&mut shell, |run| {
+        run.type_in(&key, Field::Effect, "Held at the gate")
+    });
+    let owner = format!("run/{}", shell.read_run(Run::id));
+    let draft = splat_content::recovery::key::run(&owner, "arrival");
+    assert!(crate::unsaved::tests::checkpoint(&mut shell, &draft).is_some());
+    shell.click("Discard creature…");
+    shell.press("enter");
+    assert_eq!(
+        shell.read_run(|run| run.ad_hoc.query.clone()),
+        "Ghost of the Mill"
+    );
+    shell.click_through(&["Discard creature…", "Discard creature and edits"]);
+    assert!(crate::unsaved::tests::checkpoint(&mut shell, &draft).is_none());
+    shell.type_text("West gate");
+    shell.expect_unclipped("Make up “West gate”");
+    // Escape clears the search first. Close the picker before pressing Redo.
+    shell.press("escape");
+    assert!(shell.has_target("Search creatures and groups"));
+    shell.press("escape");
+    assert!(!shell.has_target("Search creatures and groups"));
+    shell.click("id:run-redo");
+    assert_eq!(count(&mut shell), before + 1);
+    shell.click("id:run-undo");
+    assert_eq!(count(&mut shell), before);
+    assert!(!shell.read_run(|run| run.ad_hoc.has_input()));
+    assert_eq!(
+        typed(&mut shell, HERO, Field::Effect).as_deref(),
+        Some("Held at the gate")
+    );
+    on_run(&mut shell, |run| run.take_typed(&key, Field::Effect));
+    shell.click("id:run-redo");
 
     // Two creatures of one name are two choices, and the DM's fields stay when they choose.
     let ids = twin_hounds(&mut shell);
@@ -5042,8 +5248,14 @@ fn keys_go_to_the_pane_that_has_them() {
             "the key shows"
         );
     };
+    shell.screen_reader();
     shell.press("ctrl-k");
     key(&mut shell);
+    let hint = |shell: &mut Shell| shell.accessible("Button", EFFECT)["description"].clone();
+    assert_eq!(
+        hint(&mut shell),
+        "Pin words to this row, such as Bless 10 rounds"
+    );
     shell.type_text("fire");
     shell.press("ctrl-enter");
     moves(&mut shell, true, "from the search of Lookup");
@@ -5064,6 +5276,10 @@ fn keys_go_to_the_pane_that_has_them() {
     // E opens Effect in the head beside Lookup, and the keyboard goes there from Amount.
     shell.click("Amount");
     shell.type_text("9");
+    assert_eq!(
+        hint(&mut shell),
+        "Pin words to this row, such as Bless 10 rounds (E)"
+    );
     let held = aim(&mut shell);
     let (from, before) = (shell.read_window(Window::focused), row_now(&mut shell));
     shell.press("e");
@@ -5108,6 +5324,10 @@ fn keys_go_to_the_pane_that_has_them() {
             shell.click_at(blank);
         }
         let before = (aim(&mut shell), panel(&mut shell));
+        assert_eq!(
+            hint(&mut shell),
+            "Pin words to this row, such as Bless 10 rounds"
+        );
         shell.type_text("he came if a");
         assert_eq!((aim(&mut shell), panel(&mut shell)), before, "{place}");
         let open = shell.read_run(|run| run.page.effect_open.clone());

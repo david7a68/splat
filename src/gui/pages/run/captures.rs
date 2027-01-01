@@ -1155,6 +1155,20 @@ fn a_save_hits_each_target_by_its_own_result() {
     dice(&mut shell, &[3, 14, 3, 4]);
     shell.click_through(&[WOLF, OTHER]);
     shell.expect_unclipped(&ember_result(OTHER, "Saved (16)"));
+    shell.screen_reader();
+    let half_hint = |shell: &mut Shell, name: &str| {
+        let mark = format!("Half damage for {name}");
+        shell.accessible("Button", &mark)["description"].clone()
+    };
+    assert_eq!(shell.read_run(Run::key_row), index(&mut shell, WOLF));
+    assert_eq!(
+        half_hint(&mut shell, WOLF),
+        "Press for half damage, rounded down (H)."
+    );
+    assert_eq!(
+        half_hint(&mut shell, OTHER),
+        "Half damage, rounded down. Press for full damage."
+    );
     shell.capture("run-rolls__07-save-targets__1200x800");
     let chosen = shell.expect_unclipped(OTHER).center();
     let words = shell.texts().len();
@@ -1324,6 +1338,11 @@ fn a_save_hits_each_target_by_its_own_result() {
     shell.key_up("f");
     shell.repeat_key("h");
     shell.expect_contains("Brannoch Vale: F failed, H saved.");
+    assert_eq!(shell.read_run(Run::key_row), index(&mut shell, HERO));
+    assert_eq!(
+        half_hint(&mut shell, HERO),
+        "Press for half damage, rounded down."
+    );
     shell.press("h");
     shell.expect_contains("Iselle Marrowind: F failed, H saved.");
     whole(&mut shell, &[&*failed]);
@@ -2290,6 +2309,9 @@ fn long_names_keep_the_header_and_the_roster_readable() {
             let first = shell.expect_unclipped(&*format!("Review conflict for {name}"));
             assert!(first.size.width >= px(48.0) && first.right() <= states.left());
         } else {
+            let error = shell.expect_unclipped(&format!("Review sync error for {name}"));
+            assert!(error.right() <= states.left());
+            assert!(shell.drawn_in(error).to_lowercase().contains("error"));
             let wolf = shell.expect_unclipped("Name of Cinder Wolf 5");
             let mut words = shell.drawn_words().into_iter();
             assert!(
@@ -2300,17 +2322,84 @@ fn long_names_keep_the_header_and_the_roster_readable() {
         shell.capture(&format!("run-roster-conflict__06{size}-long-name__960x640"));
         shell.click(&format!("Read all conditions for {name}"));
         assert_eq!(shell.read_run(|run| run.page.panel), Panel::Conditions);
+        if state == SyncState::Error {
+            on_run(&mut shell, |run| run.simulate_sync_conflict(PLAYER));
+            let mut sizes = Vec::new();
+            for (width, height) in [
+                (960., 640.),
+                (960., 1080.),
+                (1200., 800.),
+                (1920., 1080.),
+                (1920., 2160.),
+                (3840., 2160.),
+            ] {
+                shell.resize(width, height);
+                shell.expect_unclipped(&format!("Review conflict for {PLAYER}"));
+                let error = shell.expect_unclipped(&format!("Review sync error for {name}"));
+                sizes.push(error.size.width);
+                shell.capture_step("run-roster-conflict__07-both-alerts");
+            }
+            assert!(
+                sizes[0] < sizes[3],
+                "the full status fits in the larger type"
+            );
+            shell.click(&format!("Review sync error for {name}"));
+            assert_eq!(selected(&mut shell), name);
+            assert_eq!(shell.read_run(|run| run.page.panel), Panel::Record);
+        }
     }
-    let mut shell = Shell::new("run-roster-conflict", Seed::LargeRosters);
-    open_saved(&mut shell, RUN_12);
-    connected(&mut shell);
-    on_run(&mut shell, |run| {
-        run.simulate_sync_state(HERO, SyncState::Conflict);
-        let changed = "Brannoch Vale HP 58 → 54, Iselle Marrowind HP 27 → 18";
-        run.note_sheet_update(&[changed.to_owned()]);
-        run.simulate_error("The turn order cannot change here.");
+}
+
+#[test]
+fn stacked_notices_leave_all_twelve_rows_in_place() {
+    let views = layouts("run-roster-conflict", Seed::LargeRosters, |shell| {
+        open_saved(shell, RUN_12);
+        connected(shell);
+        let positions = |shell: &mut Shell| {
+            shell.settle();
+            let view = shell.read(|root| root.pages.run.roster_scroll.bounds());
+            let names = shell.read_run(|run| {
+                run.state()
+                    .listed()
+                    .into_iter()
+                    .map(|i| run.rows()[i].name.clone())
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(names.len(), 12);
+            names
+                .iter()
+                .map(|name| {
+                    let row = shell.expect_unclipped(name);
+                    assert!(
+                        view.top() <= row.top() && row.bottom() <= view.bottom(),
+                        "{name} at {row:?} outside {view:?}"
+                    );
+                    row.center().y
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = positions(shell);
+        on_run(shell, |run| {
+            run.simulate_sync_state(HERO, SyncState::Conflict);
+            let changed = "Brannoch Vale HP 58 → 54, Iselle Marrowind HP 27 → 18";
+            run.note_sheet_update(&[changed.to_owned()]);
+            run.simulate_error("The turn order cannot change here.");
+        });
+        shell.expect_contains("The turn order cannot change here.");
+        shell.expect_contains("sheet changed");
+        shell.expect_unclipped(&format!("Review conflict for {HERO}"));
+        shell.capture_step("run-roster-conflict__04-loaded-roster-of-12");
+        assert_eq!(positions(shell), before);
+        on_run(shell, |run| {
+            run.fix(crate::encounter_run::notes::Fix::Dismiss);
+            run.simulate_sync_state(HERO, SyncState::Matching);
+        });
+        assert_eq!(positions(shell), before);
+        shell.capture_step("run-roster-conflict__05-cleared-notices");
+        before[1] - before[0]
     });
-    shell.capture("run-roster-conflict__04-loaded-roster-of-12__1200x800");
+    assert!(views.minimum < views.compact && views.compact < views.desktop);
+    assert!(views.desktop < views.tall && views.tall == views.full_4k);
 }
 
 /// The words of a name on its row.
@@ -3014,11 +3103,27 @@ fn fight_layouts() {
             ],
         );
         enter_is_on(shell, "Damage");
+        shell.expect_focus("Amount");
+        let shortcut = |shell: &mut Shell, button: &str, key: &str| {
+            let area = shell.expect_unclipped(button);
+            let mut texts = shell.texts().into_iter();
+            assert!(
+                texts.any(|(text, at)| text == key && area.contains(&at.center())),
+                "missing {key} on {button}"
+            );
+        };
+        shortcut(shell, "Make it a miss", "M");
+        if shell.size().width >= px(1920.0) {
+            shortcut(shell, "Conditions for this participant", "C");
+            shortcut(shell, "Effect: words for this row", "E");
+        }
         shell.capture_step("fight-phases__06-beside-lookup");
-        on_run(shell, |run| run.make_it(false));
+        shell.press("m");
+        shortcut(shell, "Make it a hit", "I");
         enter_is_on(shell, "Go on");
         // After the attack the actions still say whose they are.
         on_run(shell, Run::enter);
+        shortcut(shell, "id:run-again", "Alt+Enter");
         if shell.shows_text("Ember Cultist:") {
             let actor = shell.expect_text(Query::from("Ember Cultist:"));
             let action = shell.target_starting("Scorching Sickle");
@@ -3363,6 +3468,11 @@ fn fight_layouts() {
             assert!(shown, "{name} hides {last} and does not say so");
         }
         shell.capture_step("fight-phases__18-two-conditions");
+        if shell.size().width >= px(1200.0) {
+            shell.expect_unclipped(&*due);
+            shell.expect_unclipped(&ember_result("Cinder Wolf 6", "DEX saved (16)"));
+            shell.expect_unclipped("Half damage for Cinder Wolf 6");
+        }
         shell.click("Stop action");
         // The note keeps its icon beside a long effect and beside what waits. A press opens its
         // field. A narrow row can have no room for the icon beside a count or two states that always

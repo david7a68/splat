@@ -224,7 +224,8 @@ impl FightDraft {
                 let row = p.key.clone();
                 run.take_typed(&row, field)?;
             } else {
-                run.ad_hoc = AdHoc::default();
+                run.discard_creature(Some(drafts));
+                return Some(());
             }
             // End its checkpoint even while the end of the fight is saving.
             if let Some(claim) = drafts.open(&run.draft_editor, key.to_owned()) {
@@ -302,6 +303,16 @@ impl Run {
 
     pub(super) fn arrival_key(&self) -> String {
         key::run(&format!("run/{}", self.id), "arrival")
+    }
+
+    /// A deliberate discard ends this draft even while an unrelated step is saving.
+    pub fn discard_creature(&mut self, drafts: Option<&mut Drafts>) {
+        self.ad_hoc = AdHoc::default();
+        if let Some(drafts) = drafts
+            && let Some(claim) = drafts.open(&self.draft_editor, self.arrival_key())
+        {
+            claim.resolved(drafts);
+        }
     }
 
     fn owns_draft(&self, key: &str) -> bool {

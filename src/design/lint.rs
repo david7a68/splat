@@ -27,6 +27,15 @@ const GUI: &[&str] = &["src/gui/"];
 const PAGES: &[&str] = &["src/gui/pages/"];
 
 const RULES: &[Rule] = &[
+    Rule {
+        name: "confirm-action",
+        within: GUI,
+        except: &["src/gui/kit/menu.rs"],
+        find: Any(&[r#". heading ( "You cannot undo this.""#]),
+        fix: "Use MenuButton::confirm or Message::confirm_action so Cancel comes first",
+        bad: &[r#"fn f() { menu.heading("You cannot undo this."); }"#],
+        good: &["fn f() { kit::MenuButton::confirm(button, item); }"],
+    },
     // What a page looks like.
     Rule {
         name: "raw-colour",

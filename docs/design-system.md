@@ -336,7 +336,7 @@ Read the part's doc comment and its callers. See
 | Name the file an action changes | [`button::file_choice`](../src/gui/kit/button.rs) wraps the full path beside a short button and puts its effect below | Give the button a distinct accessible name and supply the path and effect |
 | Offer choices after a message | [`Message::action`](../src/gui/kit/message.rs) puts safe choices first and starts each new line at the message text, including a quiet button after a framed one | Supply the actions and say which one loses work. Use `Message::copy_named_draft` to tell drafts apart by their spoken names |
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. For a moved file, `DraftRisk::WriteTo` names the new path again. Use `Message::confirm_replace` for the same question when the other choice saves a copy. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
-| Ask before an action without Undo | [`Message::confirm_action`](../src/gui/kit/message.rs) opens a menu that puts the keyboard on Cancel | Supply the button and the menu item that explains the effect and performs the action |
+| Ask before an action without Undo | [`MenuButton::confirm`](../src/gui/kit/menu.rs) opens with Cancel selected. In a message use [`Message::confirm_action`](../src/gui/kit/message.rs) | Supply the button and the menu item that explains the effect and performs the action |
 | Choose where to start or continue | [`pane_step::home`, `home_action` and `request`](../src/gui/kit/pane_step.rs) give a new control priority over a return, then use the page’s first choice | Give the page’s focus handle, its action to focus an editor, or the unique ID of a new control for this draw. Use [`Button::always_show_focus`](../src/gui/kit/button.rs) when the DM needs to see which button has the keyboard after a click |
 | Return from a form or panel | [`pane_step`](../src/gui/kit/pane_step.rs) keeps the controls that had the keyboard in this window. When a form or panel closes, its visible opener gets the keyboard back. A field keeps its selection across a layout change. Keep a deliberate move to another control. If a press opens a field while the DM is writing in that pane, give the keyboard back to the text. The close prompt, the find bar and three parts of the DM screen (the place picker, the search for a new tile and Ctrl+J in the log) store the control that had the keyboard and give it back themselves. The image viewer and an opened spell give it back to their own picture or spell | Do nothing when the form goes away. Call `pane_step::leave(page, window, cx)` for an Escape that leaves a control that stays, such as a field. A part that must give the keyboard back itself stores `pane_step::holder(window, cx)`, never `window.focused(cx)`. Give `pane_step::form` the action for Escape after the inner control has finished. Give `pane_step::held_form` to the page's `Header::held` for a draft left behind. When the link is short, it shows the draft name first. Use `held_row` in a list or a panel |
 | Show a shortcut on focus | [`Button::key_slot`](../src/gui/kit/button.rs) keeps the label and suffix in place. `key_when` centres the label while the key is hidden | Use a fixed slot for repeated quick actions |
@@ -524,7 +524,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.of(note).well(px).change().signed().beside().blocked(Option<reason>).on_escape(f).in_layer().focus_selected(bool).amounts(bool)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).hint(words).blocked(..).focus_handle(&FocusHandle).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws a dash and reports a mixed state. Plain labels wrap beside the mark and the press target grows with them. A counted filter keeps the count on one line and cuts the label with a hint. A switch shown as a mark alone keeps the words in its hint. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `.fit(room, window)` for tabs that share one line with another control in a narrow list: the row, or a drop-down when `room` is too small, and whether that form fits, `.toggle(IconButton)` for a view toggle after the row, which is the last choice of the drop-down, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. With `on_rename`, F2 on the chosen tab or a double-click on a tab asks to rename it. With `menus`, a right-click, Shift+F10 or the Menu key opens the menu of the tab. When the choice changes, the keyboard goes to the segment that is chosen now, also when a narrow header draws the row as a drop-down. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. With the keyboard in no scope, they step the first row of the page, also when a menu or a picker replaces it. If a picker replaces the tabs, use `Segmented::in_menu` or register `tabs::menu_row` by count for a long list. A small exclusive choice gets no scope, because it heads nothing |
-| Menu (`menu`) | `MenuButton::new(id, Button)`, `::more(menu_id, trigger_id, subject)`, `::more_labeled(menu_id, trigger_id, subject, label)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. When items need the app, build them when `is_open(window, cx)` is true. With `Button::fit`, the menu button can shorten its label to keep the arrow in view. `match_width` makes the menu at least as wide as its button. Escape closes a menu opened from a search without clearing the search. With a field warning, the button hint goes above the field for both focus and hover. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
+| Menu (`menu`) | `MenuButton::confirm(button, item)` asks before an action without Undo. For other menus use `MenuButton::new(id, Button)`, `::more(menu_id, trigger_id, subject)`, `::more_labeled(menu_id, trigger_id, subject, label)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. When items need the app, build them when `is_open(window, cx)` is true. With `Button::fit`, the menu button can shorten its label to keep the arrow in view. `match_width` makes the menu at least as wide as its button. Escape closes a menu opened from a search without clearing the search. With a field warning, the button hint goes above the field for both focus and hover. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
 | Value (`value`) | `Value::new(id, name, shown)`, then `.on_click(f)` | A value that a press changes. It keeps its look, with a line under its words, and it is at least 24 px high. `name` says what the press does (`Change HP`) |
 | Popover (`menu`) | `MenuButton::popover(id, Button, content)`, `MenuButton::details(id, StatusLink, make)`, `MenuButton::value(id, Value, make)` | Content in a raised layer under a button, a status or a value. As it opens, its first Tab stop takes the keyboard. `menu::takes_keyboard(window, cx)` is true once while the layer opens, for a field that takes the keyboard with its text selected (`Stepper::focus_selected`). Down and Up move between its Tab stops and wrap; with no other stop, they scroll it by a line. Page Up, Page Down, Home and End scroll it. A text field and a key list keep their own keys. A press outside closes it, and a field that has the keyboard acts as when the DM leaves it. Escape closes it and gives the keyboard back to its button |
 | Drop-down (`menu`) | `Dropdown::keyed(id, name, rows, chosen)`, then `.placeholder(..).blocked(Option<reason>).blocked_choice(key, reason).group_at(n).letters().command(MenuItem).trigger_label(key, label).one_line().small().width(px).density(..).focus(bool).track(&handle).on_select(\|&key, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings). Use fixed words as keys only for fixed app choices. For data, supply (key, words) pairs: the value, the keyboard and the press follow the key. Give equal package and campaign names distinct folder labels. `letters()` is for a form, where a choice only fills the form: a letter then chooses in the closed menu too. A list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices come from data (`dropdown-from-data`): a new one is a reviewed raise that says what its list grows with. `small()` is for the rail's campaign switcher, which takes two lines, and with `one_line()` for the menus that say what a list shows |
@@ -4196,6 +4196,8 @@ is armed the column says `HIT` and gives the chance to hit.
   window shows 12 rows in the large type and 15 in the regular one. The turn heading grows with the rows.
 - The size fits the most rows that the fight had (`RunPage::most_rows`). When a creature leaves, the rows keep
   their size, so the list never jumps in both directions.
+- With connected sheets, leave room for a sheet update and a sync alert beside a refusal before choosing
+  the row height. Keep the rows still as messages appear and clear. Two-line rows can give up 4 px of padding.
 - In a list with more rows, from 760 px the roster uses the regular type and a separate states column. Below
   that it uses the compact type. When the rows do not fit at 52 px, a roster from 560 px wide or with ten rows or more keeps the states
   beside HP and lets the rows shrink to 28 px (32 px from 760 px wide). Else the states go below the name.
@@ -4244,7 +4246,7 @@ is armed the column says `HIT` and gives the chance to hit.
   keep the top row and the visible selection in view where space permits. Closing Lookup restores the
   same place unless the DM scrolled, chose a row or advanced the turn.
 
-**States** (`roster::States`). First come the other HP words and what waits for the DM: a missing initiative, a conflict,
+**States** (`roster::States`). First come the other HP words and what waits for the DM: a missing initiative, a conflict or sheet read error,
 a due save and a number. The two answers of an open save have their question: `Save? Failed · Saved`. Then death saves and concentration, the effects, and the plain conditions. When space is
 short, the HP word goes first, because the number says it, and so does `Concentrating` beside a due save. The DM's
 note comes after the conditions and their count, with its icon and as many of its words as have room, else
@@ -4256,9 +4258,10 @@ first condition can be cut to a few letters, and the level of Exhaustion always 
 its word or its number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has its
 room before the other states. Beside a pending save, keep the failed death save count even if
 the successful count has to move to the hint. When there is no room for the result of a roll too,
-the hint has it.
+the hint has it. Beside a pending concentration save, name the ability of a completed save
+when it fits without losing another control or count.
 Last come the facts: a side of its own, `as <creature>` for an NPC with a stat block, changes, loot and the
-sync state. They have their room before the words of the note. The accessible name holds every word. While an action
+other sync states. They have their room before the words of the note. The accessible name holds every word. While an action
 takes targets, the conditions, the note, the count and the facts of a possible target are a part of it, so a click on
 them chooses the row. Else each part has its own press:
 
@@ -4277,6 +4280,7 @@ them chooses the row. Else each part has its own press:
 | `Save needed: 9 damage` | Opens the row's menu for the ruling: `Full`, `Half` or `Drop` |
 | `No initiative` | Opens the total |
 | `Conflict` | Opens the conflict on the card |
+| `Sync error` or `Error` | Opens that participant’s sheet error in Edit, also from the row menu |
 
 A press on a part acts on its own row and changes no target and no amount. One that opens Conditions or Edit
 selects its row. A roll's result goes under the states when the row is 52 px or taller, else beside them.
@@ -4284,7 +4288,8 @@ selects its row. A roll's result goes under the states when the row is 52 px or 
 **Row menu.** The button, a right-click and Shift+F10 open one menu. The key first brings the row into view. The
 menu starts with what the armed action, a question, a reroll, a defence, a due save, a number not applied or a
 counter offers for this row, each under a heading. Then `Conditions`, `Edit`, `Short note`, `Note`, concentration, the row's
-turns, `Read <condition>` and `Remove from fight`.
+turns, `Read <condition>` and `Remove from fight`. A right-click leaves the keyboard row in place.
+Only its menu button names Shift+F10. The open menu takes the keys, so its items omit page shortcuts.
 
 - **The row's turns** (`Run::turns_action`, Alt+A). `Mark absent` or `Mark present`. For a monster at 0 HP,
   `Keep its turns` or `Skip its turns`. The campaign's rule makes the first choice when the monster dies, in the
@@ -4375,8 +4380,9 @@ shows the reason itself. Suggest `Keep its turns` only when a row offers it. If 
 are present, suggest checking death saves or restoring HP.
 
 **Undo and Redo.** `Undo` names its step, `Undo: 5 damage to Guard 2`, with the whole words on hover. In the
-fight it keeps one place, so that it does not move under the pointer. Its width is 194 to 300 px and changes only with the window, so Redo
-keeps its place too. When words do not fit, keep the act, the start of the name and any
+fight it keeps one place, so that it does not move under the pointer. After the fixed tools,
+Undo takes just under half the remaining space, between 194 and 300 px. Measure with the usual
+`Add to fight` button so that Redo stays in place when a roll arrives. When words do not fit, keep the act, the start of the name and any
 number or letter that tells two creatures apart. Let the Undo icon stand for the word to
 make room for the act and name, as in `add Restrained, Cind… 8`. Cut the act only when it cannot
 fit, never inside a number. Redo is an icon, and its hint names the step. Ctrl+Z works in the
@@ -4533,8 +4539,14 @@ goes back to the last one. An act from a dialog or from the strip on another pag
 while a panel is open there. With no panel beside the fight, the keyboard goes to Amount after an amount and after
 a turn, also from the strip. `KeyboardAt` names each place. `note_keyboard` reads it at each key and at each press
 and release of the pointer outside a menu and a dialog, before the act, because a frame shows only where the
-keyboard was. `RunPage::end_act` is the one end of an act. Beside Notes, the hints name `F` and `H` only while a
-letter is a key (`Run::letters_are_keys`).
+keyboard was. `RunPage::end_act` is the one end of an act.
+
+**Shortcuts on controls.** The dock and roster name a shortcut only when it does the same thing
+on the same row as a press (`RunKey::resolve`). A key that gives a refusal has no shortcut label.
+H answers an open save before it can change any share. Show the attack, Conditions, Effect and
+repeat keys when the fight has them, even beside Lookup. A field in Lookup or Notes keeps its
+letters. So does the Conditions grid. Beside Notes, the hints name `F` and `H` only while a letter
+is a key (`Run::letters_are_keys`).
 
 - Amount: Enter deals damage, Shift+Enter heals and Alt+T gives temporary HP. `+5` heals, `−7` deals damage, `=20`
   sets HP and `3+4` adds. A button that says another verb than the sign refuses. Refused words stay in the
@@ -4799,7 +4811,8 @@ An icon still gives its name.
   `Make up “words”` adds a creature that has no file, and
   `Make a group with this name` opens the editor.
 - **A creature.** Its Count, HP, AC, Initiative and Side show, with the stat block's values as hints. The
-  keyboard goes to HP. `Reset to defaults` clears the edits. The reason for a blocked Add stands above the
+  keyboard goes to HP. `Reset to defaults` clears the edits. `Discard creature…` asks before clearing
+  the choice and its edits, then returns the keyboard to search. The reason for a blocked Add stands above the
   button and keeps its line. A made-up creature needs HP.
 - **The party.** `Party not in the fight` offers Add for a member who has no row and `Mark present` for one who
   is absent. A member joins with the HP that the session carries. In the fight, a blank total rolls for a new
@@ -4811,10 +4824,12 @@ An icon still gives its name.
   Keep the roster numbers in the Log and Undo. The row menu shows the number and the sheet file in
   Setup and during play, including after a pause.
   Redo uses the original totals and keeps later edits for the next Undo. An absent member who already
-  has a total keeps it when marked present.
+  has a total keeps it when marked present. Otherwise the row menu, Alt+A and Setup’s `Here` use
+  the same total and validation as `Mark present` in the panel.
 - **Groups.** Show the groups of this encounter, then tonight’s plan, then those the DM found.
   Give the number shown and the total this encounter can find. Point to search for the rest.
-  If all groups belong to other encounters, say so. The search shows a folder when two groups share a name. Each group has a handle to drag to the roster, its side and count,
+  If all groups belong to other encounters, say so. When groups share a name, keep the file clue from the
+  search in the Log, result, tie and Undo. Each group has a handle to drag to the roster, its side and count,
   the XP it adds and the new rating (`Adds 150 XP · Fight after: XP 450 · Low`), its members, the total and Add.
   When some enemies have no known XP, keep a positive subtotal visible as `Adds at least 150 XP`.
 
@@ -4828,7 +4843,8 @@ and with `Campaign → Packages` when a package is missing. Add then says how ma
 join, the total is blocked and the handle does not drag. The field gives the reason on hover and
 omits the hint about a blank total.
 
-The result names who joined and their initiative with its roll: `Cinder Wolf joins at 9 (7 + 2).` It has no
+The result names who joined and their initiative with its roll: `Cinder Wolf joins at 9 (7 + 2).`
+In Setup and in play, use spare space below the arrivals before covering any roster row. It has no
 Undo on the Run page, because the header has that one. The new row shows `New` beside its HP until the next
 step, where a changed row shows `−13`. On a tie the result offers `Move A before B`, which puts the arrival
 before the whole block of one roll. If the action is too long, shorten both names and keep their

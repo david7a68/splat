@@ -13,6 +13,39 @@ pub const READ_ALOUD: &str = "Read-aloud and notes";
 pub const CONDITIONS_HELP: &str = "Example: Bless 10 rounds. Splat counts it down.";
 pub const CONDITIONS_HINT: &str = "No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9. Add “, start of turn” or “, end of Mara’s turn” to count on another turn, or type “Lair action at 20” for a reminder at that count. Other effects stay local and do not sync.";
 
+/// A command with its subject resolved. Only the keyboard can produce a refusal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FightAction {
+    Save(usize, bool),
+    Half(usize),
+    Concentration(usize),
+    Conditions(usize),
+    Effect(usize),
+    Turns(usize),
+    RuleHit(bool),
+    Repeat,
+    Refuse(&'static str),
+}
+
+impl FightAction {
+    pub fn apply(self, run: &mut Run) {
+        match self {
+            Self::Save(row, made) => run.record_save_by_key(row, made),
+            Self::Half(row) => {
+                run.error = None;
+                run.toggle_half(row);
+            }
+            Self::Concentration(row) => run.toggle_concentration(row),
+            Self::Conditions(row) => run.conditions_for(row),
+            Self::Effect(row) => run.effect_for(row),
+            Self::Turns(row) => run.toggle_turns(row),
+            Self::RuleHit(hit) => run.make_it(hit),
+            Self::Repeat => run.attack_again(),
+            Self::Refuse(reason) => run.error = Some(reason.into()),
+        }
+    }
+}
+
 pub fn condition_toggle<'a>(
     p: &'a Participant,
     index: usize,
@@ -454,6 +487,15 @@ impl Run {
 
     pub fn toggle_turns(&mut self, row: usize) {
         let (.., command) = self.turns_action(row);
+        // Only the row offered in Add to fight owns that member’s pending total.
+        if matches!(command, Command::Presence(_, true))
+            && let Some(join) = self
+                .members_to_join()
+                .into_iter()
+                .find(|join| join.absent == Some(row))
+        {
+            return self.mark_present(row, &join);
+        }
         self.run_command(command);
     }
 
@@ -480,20 +522,30 @@ impl Run {
         ));
     }
 
-    /// Alt+C. It waits for one creature, as the button does.
-    pub fn concentrate_by_key(&mut self) {
-        if self.several().is_some() {
-            self.error = Some(ONE_FIRST.into());
-        } else {
-            self.toggle_concentration(self.key_row());
+    /// The dock and Alt+C both require one participant. The row menu names one explicitly.
+    pub fn concentration_action(&self, row: usize) -> FightAction {
+        match self.several() {
+            Some(_) => FightAction::Refuse(ONE_FIRST),
+            None => FightAction::Concentration(row),
         }
     }
 
-    /// H with no open save. A refusal says why.
-    pub fn half_by_key(&mut self) {
+    /// F and H answer the next open save. Only H can fall back to a share.
+    pub fn ruling_key(&self, made: bool) -> Option<FightAction> {
+        if !self.letters_are_keys() {
+            return None;
+        }
+        if let Some(row) = self.next_save() {
+            return Some(FightAction::Save(row, made));
+        }
+        if !made {
+            return None;
+        }
         let row = self.key_row();
-        self.error = self.half_refused(row).map(Into::into);
-        self.toggle_half(row);
+        Some(match self.half_refused(row) {
+            Some(reason) => FightAction::Refuse(reason),
+            None => FightAction::Half(row),
+        })
     }
 
     pub fn toggle_half(&mut self, index: usize) {

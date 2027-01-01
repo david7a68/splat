@@ -1949,25 +1949,21 @@ impl Run {
 
     /// The keys of the next open save, and none while a letter goes to the note.
     pub(super) fn save_keys(&self) -> Option<String> {
-        if !self.letters_are_keys() {
+        let super::view::FightAction::Save(row, _) = self.ruling_key(false)? else {
             return None;
-        }
-        let name = self.rows()[self.next_save()?].shown_name();
+        };
+        let name = self.rows()[row].shown_name();
         Some(format!("{name}: F failed, H saved."))
     }
 
     /// The keyboard goes on to the next open save.
-    pub fn record_next_save(&mut self, made: bool) -> bool {
-        let Some(row) = self.next_save() else {
-            return false;
-        };
+    pub(super) fn record_save_by_key(&mut self, row: usize, made: bool) {
         self.set_key_row(row);
         self.row_choice(row, RowChoice::Save(made));
         if let Some(next) = self.next_save() {
             self.set_key_row(next);
             self.page.scroll = true;
         }
-        true
     }
 
     pub fn fail_open_saves(&mut self) {
@@ -3902,7 +3898,7 @@ mod tests {
         run.enter();
         assert_eq!(run.hp_change(1), Some(-8), "not half of it");
         run.use_link(breath());
-        run.half_by_key();
+        run.ruling_key(true).unwrap().apply(&mut run);
         assert_eq!(run.error.as_deref(), Some("Choose a target first."));
         // The DM can choose the damage before the save has a result.
         (1..3).for_each(|row| run.add_save_target(row));
@@ -4598,10 +4594,10 @@ mod tests {
             run.target(row, None);
         }
         run.set_key_row(1);
-        run.record_next_save(false);
+        run.ruling_key(false).unwrap().apply(&mut run);
         assert_eq!((run.save_open(1), run.key_row()), (false, 2));
         run.ask_again(1);
-        run.record_next_save(true);
+        run.ruling_key(true).unwrap().apply(&mut run);
         for open in [true, false, true] {
             assert_eq!(undone(&mut run), (took("ruling on", 1), vec![1, 2]));
             assert_eq!(run.save_open(1), open);

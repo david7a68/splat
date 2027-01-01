@@ -1035,6 +1035,16 @@ impl MenuButton {
         Self::from_trigger(id, MenuTrigger::Button(trigger))
     }
 
+    /// Ask before an action without Undo. Enter cancels until the DM selects the action.
+    pub fn confirm(button: super::Button, item: MenuItem) -> Self {
+        let id = button.element_id().clone();
+        let confirm = ElementId::NamedChild(std::sync::Arc::new(id), "confirm".into());
+        Self::new(confirm, button)
+            .heading("You cannot undo this.")
+            .item(MenuItem::new("Cancel").on_click(|_, _, _| {}))
+            .item(item)
+    }
+
     pub fn more(id: impl Into<ElementId>, button: impl Into<ElementId>, subject: &str) -> Self {
         Self::new(id, super::IconButton::more(button, subject))
     }

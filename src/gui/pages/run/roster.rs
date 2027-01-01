@@ -1,4 +1,5 @@
 //! The roster's rows and their menus. A live row selects on click and adds a target on Ctrl+click.
+use super::keys::RunKey;
 use super::{in_row, in_run, measure, named, on_row, on_run_plain, on_value};
 use crate::content::dice_text::RollLink;
 use crate::design::{HpState, hp_state, hp_word};
@@ -141,11 +142,31 @@ impl Plan {
         let rows = if ended { 0 } else { run.page.most_rows } as f32;
         let count = rows.max(order.len() as f32).max(1.0);
         let wide = width >= WIDE;
-        let tight = 52.0 * count > room;
+        // A sheet update and its sync alert can stand below a refusal. Budget both
+        // before they arrive so the next target stays under the pointer. A narrow
+        // summary can put its Log action on another line.
+        let sheets = !ended
+            && (run.connected || run.simulate_connection)
+            && !run.linked_participants().is_empty();
+        let extra = if sheets {
+            let lines = if px(width) < super::header::NARROW {
+                3.
+            } else {
+                2.
+            };
+            f32::from(Density::Read.control()) * lines
+        } else {
+            0.
+        };
+        let available = room - extra;
+        let tight = 52.0 * count > available;
         let roomy = ROOMY
             .into_iter()
             .filter(|_| !ended)
-            .find(|(scale, floor, _)| floor * count <= room && width >= scale.max_width - 120.0);
+            .filter(|(scale, floor, _)| floor * count <= room && width >= scale.max_width - 120.0)
+            // The same type still fits when the rows give up a little padding.
+            .map(|(scale, floor, top)| (scale, floor - f32::from(theme::XS), top))
+            .find(|(_, floor, _)| floor * count <= available);
         let beside = roomy.is_none() && (wide || (tight && (width >= 560.0 || count >= 10.0)));
         let (floor, top) = match (roomy, beside, wide) {
             (Some((_, floor, top)), ..) => (floor, top),
@@ -153,7 +174,11 @@ impl Plan {
             (_, true, true) => (32.0, 68.0),
             (_, true, false) => (28.0, 52.0),
         };
-        let heights = Heights { room, floor, top };
+        let heights = Heights {
+            room: available,
+            floor,
+            top,
+        };
         let height = heights.of(count);
         let scale = match roomy {
             Some((scale, ..)) => scale,
@@ -331,7 +356,12 @@ impl Plan {
             })
             .child(hp)
             .when(self.beside, |row| {
-                row.child(label(self.states, "STATES".into()))
+                // The heading has no row menu or half mark at its right edge.
+                row.child(
+                    kit::text::one_line(Type::Label, colors().muted, "STATES")
+                        .flex_1()
+                        .min_w_0(),
+                )
             })
     }
 
@@ -648,6 +678,22 @@ const NARROW: Pixels = px(152.0);
 
 type Press = Box<dyn Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>)>;
 
+/// The footer can show only one alert. Each affected row opens its own sheet.
+fn sync_review(state: SyncState, p: &Participant) -> Option<(&'static str, Press)> {
+    let key = p.key.clone();
+    match state {
+        SyncState::Conflict => Some((
+            "Review conflict",
+            Box::new(move |root, _, _, _| super::review_conflict(root, Some(&key))),
+        )),
+        SyncState::Error => Some((
+            "Review sync error",
+            Box::new(move |root, _, _, _| super::review(root, |run| run.review_error(Some(&key)))),
+        )),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 struct Part {
     icon: gpui::SharedString,
@@ -777,10 +823,6 @@ impl States {
         let c = colors();
         let p = &run.rows()[index];
         let who = p.shown_name();
-        let sync = run.row_sync_word(index);
-        let conflict = sync == Some(SyncState::Conflict);
-        let sync = sync.map(sync_status);
-        let sync = sync.map(|status| part(status.word.to_string(), status.color).icon(status.icon));
         let mut by_hp = None;
         let mut first = Vec::new();
         let mut last = Vec::new();
@@ -832,16 +874,16 @@ impl States {
         if p.loot_ready() {
             last.push(part("Loot", c.accent).icon(icons::LOOT));
         }
-        if conflict {
-            let key = p.key.clone();
-            let name = format!("Review conflict for {who}");
-            first.extend(sync.map(|sync| {
-                sync.press(name, move |root, _, _, _| {
-                    super::review_conflict(root, Some(&key))
-                })
-            }));
-        } else {
-            last.extend(sync);
+        if let Some(state) = run.row_sync_word(index) {
+            let status = sync_status(state);
+            let mut sync = part(status.word.to_string(), status.color).icon(status.icon);
+            if let Some((label, press)) = sync_review(state, p) {
+                sync.short = (state == SyncState::Error).then(|| "Error".into());
+                sync.press = Some((format!("{label} for {who}"), press));
+                first.push(sync);
+            } else {
+                last.push(sync);
+            }
         }
         let conc = c.participant.concentrating;
         let concentrates = Part {
@@ -1529,9 +1571,11 @@ fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::IconB
     } else {
         "Press for half damage, rounded down"
     };
-    let key = match run.letters_are_keys() {
-        true => " (H)",
-        false => "",
+    let key = RunKey::Half;
+    let key = if key.matches(run, view::FightAction::Half(index)) {
+        format!(" ({})", key.label())
+    } else {
+        String::new()
     };
     let id = named(format!("run-row-{}-half", p.key));
     kit::IconButton::new(id, "½", format!("Half damage for {}", p.name))
@@ -1662,24 +1706,21 @@ fn tools(
     let shown = p.shown_name();
     let armed = run.armed().filter(|armed| armed.actor == index);
     let shows = selected || armed.is_some() || kit::menu::is_open(&opener, window, cx);
-    let button = match armed {
+    let hint = RunKey::row_menu_hint(run, index);
+    let (button, hint) = match armed {
         Some(armed) => {
             let action = crate::rolls::link_label(&armed.link);
             let label = format!("Acting: {shown} · {action}");
             let spell = run.save_caster().is_some();
-            let key = if run.key_row() == index {
-                " (Shift+F10)"
-            } else {
-                ""
-            };
             let icon = if spell { icons::SPELL } else { icons::ATTACK };
-            kit::IconButton::new(id, icon, label.clone())
-                .hint(format!("{label}. More actions{key}"))
+            let hint = format!("{label}. {hint}");
+            (kit::IconButton::new(id, icon, label), hint)
         }
-        None => kit::IconButton::more(id, &shown),
+        None => (kit::IconButton::more(id, &shown), hint),
     };
     let button = button
         .row_menu(&opener, window, cx)
+        .hint(hint)
         .on_click(move |_, window, cx| {
             kit::menu::open_popup(opener.clone(), window, cx);
             cx.stop_propagation();
@@ -1690,7 +1731,7 @@ fn tools(
     })
 }
 
-fn row_result(run: &Run, index: usize, fits: impl Fn(&str) -> bool) -> Option<String> {
+fn row_result(run: &Run, index: usize, fits: impl Fn(&str, &str) -> bool) -> Option<String> {
     if run.page.inline_total(index) && Run::invalid_total(&run.total_text(index)) {
         return Some("Enter a whole number.".into());
     }
@@ -1707,7 +1748,7 @@ fn row_result(run: &Run, index: usize, fits: impl Fn(&str) -> bool) -> Option<St
     {
         let short = ability.chars().take(3).collect::<String>().to_uppercase();
         let named = format!("{short} {}", words.to_lowercase());
-        if fits(&named) {
+        if fits(&words, &named) {
             return Some(named);
         }
     }
@@ -1832,22 +1873,21 @@ fn row(
     let stacked = plan.stacked;
     let room = px(room);
     let fitted = |room| States::new(run, index).fitted(p, room, scale, window);
-    let mut result = row_result(run, index, |label| {
-        let width = measure::width(window, Type::Small, label);
-        // Keep the shorter ruling if adding the ability would cost the row a control.
+    let width = |label: &str| measure::width(window, Type::Small, label);
+    let reserve = |label: &str| (theme::S + width(label)).min(room * 0.5);
+    let mut result = row_result(run, index, |short, named| {
+        // A count can already stand for a condition. Only a further loss costs the ability.
         if stacked {
-            width <= room
+            width(named) <= room
         } else {
-            let need = theme::S + width;
-            need <= room * 0.5 && fitted(room - need).2 == 0
+            let need = theme::S + width(named);
+            need <= room * 0.5 && fitted(room - need).2 <= fitted(room - reserve(short)).2
         }
     });
     let words = States::new(run, index).colored();
     let mut state_words: Vec<String> = words.map(|(words, _)| words).collect();
     let beside = result.as_ref().filter(|_| !stacked);
-    let mut taken = beside.map_or(px(0.0), |words| {
-        (theme::S + measure::width(window, Type::Small, words)).min(room * 0.5)
-    });
+    let mut taken = beside.map_or(px(0.0), |words| reserve(words));
     let (mut parts, mut whole, lost) = fitted(room - taken);
     // The result of a roll goes before the mark of the note, the first condition, the count and what
     // waits. The hint has it then.
@@ -2002,11 +2042,11 @@ fn row(
         .into_any_element()
 }
 
+// A menu has the keyboard. Its row can also differ from the one that page keys act on.
 pub(super) fn remove_item() -> kit::MenuItem {
     kit::MenuItem::new("Remove from fight")
         .removal()
         .rule_before()
-        .key("Delete")
         .detail("The Log keeps its lines")
 }
 
@@ -2095,7 +2135,7 @@ fn row_menu(
         conditions.heading_before(name)
     };
     menu = menu
-        .item(conditions.key("C").on_click(on_row(Run::conditions_for)))
+        .item(conditions.on_click(on_row(Run::conditions_for)))
         .item(kit::MenuItem::new("Edit").on_click(on_row(|run, index| {
             run.inspect_record(index, RowFocus::CorrectTotal);
         })))
@@ -2107,14 +2147,9 @@ fn row_menu(
         .item(kit::MenuItem::new("Note").on_click(on_row(|run, index| {
             run.inspect_record(index, RowFocus::Note);
         })))
-        .item(
-            kit::MenuItem::new(mark)
-                .key("Alt+C")
-                .on_click(on_row(Run::toggle_concentration)),
-        )
+        .item(kit::MenuItem::new(mark).on_click(on_row(Run::toggle_concentration)))
         .item(
             kit::MenuItem::new(turns)
-                .key("Alt+A")
                 .detail(hint)
                 .on_click(on_row(Run::toggle_turns)),
         );
@@ -2132,12 +2167,11 @@ fn row_menu(
         });
         menu = menu.item(item.on_click(read));
     }
-    if run.row_sync_word(index) == Some(SyncState::Conflict) {
-        let key = p.key.clone();
-        let review = super::on_row(cx, p, move |root, _, _, _| {
-            super::review_conflict(root, Some(&key));
-        });
-        menu = menu.item(kit::MenuItem::new("Review conflict").on_click(review));
+    if let Some((label, press)) = run
+        .row_sync_word(index)
+        .and_then(|state| sync_review(state, p))
+    {
+        menu = menu.item(kit::MenuItem::new(label).on_click(super::on_row(cx, p, press)));
     }
     menu = menu.item(remove_item().on_click(on_row(Run::remove_by_menu)));
     Some(menu.on_row().into_any_element())

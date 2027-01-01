@@ -258,14 +258,7 @@ impl Message {
 
     /// A choice with no Undo. Enter cancels until the DM selects the action.
     pub fn confirm_action(self, button: Button, item: MenuItem) -> Self {
-        let id = button.element_id().clone();
-        let confirm = ElementId::NamedChild(Arc::new(id), "confirm".into());
-        self.action(
-            MenuButton::new(confirm, button)
-                .heading("You cannot undo this.")
-                .item(MenuItem::new("Cancel").on_click(|_, _, _| {}))
-                .item(item),
-        )
+        self.action(MenuButton::confirm(button, item))
     }
 
     /// Copies exactly the version in the comparison.

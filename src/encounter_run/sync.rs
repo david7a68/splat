@@ -439,8 +439,8 @@ impl Run {
         self.review_sync(key, SyncState::Conflict)
     }
 
-    pub fn review_error(&mut self) -> Option<usize> {
-        self.review_sync(None, SyncState::Error)
+    pub fn review_error(&mut self, key: Option<&str>) -> Option<usize> {
+        self.review_sync(key, SyncState::Error)
     }
 
     fn review_sync(&mut self, key: Option<&str>, state: SyncState) -> Option<usize> {
