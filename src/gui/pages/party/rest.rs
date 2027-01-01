@@ -146,7 +146,7 @@ pub(super) fn open_dice(root: &mut SplatRoot) {
         return;
     };
     let here = root.app.page == crate::Page::Party
-        && root.app.party_sheet_open
+        && root.app.party_sheet_open()
         && !root.pages.party.reviewing
         && root.app.party.combat_sync()
         && root.app.party.selected_owner() == Some(owner);

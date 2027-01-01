@@ -136,10 +136,9 @@ fn heading(root: &SplatRoot, draft: &Draft, alone: bool, cx: &Context<SplatRoot>
     let title = draft.title();
     let picture = kit::portrait(member.and_then(|m| m.portrait.as_deref()), title, size);
     let hp = member.and_then(|member| super::values::of_hand(root, member, cx));
-    let source = member.filter(|_| alone).and_then(|member| {
-        let (at, _) = party.member_of(member.id)?;
-        super::glances(root).get(at)?.source_label(true)
-    });
+    let source = member
+        .filter(|_| alone)
+        .and_then(|member| super::hp_source(root, member.id));
     // The form has the conditions of the note.
     let fight = draft.id().and_then(|id| root.pages.party.fight.get(&id));
     let changes = fight.zip(member).and_then(|(row, member)| {
@@ -169,7 +168,7 @@ fn heading(root: &SplatRoot, draft: &Draft, alone: bool, cx: &Context<SplatRoot>
                 .child(kit::secondary_text("Made by hand"))
                 .children(member.map(|m| super::notes(root, m.id, &m.facts.name, cx))),
         )
-        .children(source.map(|words| kit::text::one_line(Type::Small, c.muted, words)))
+        .children(source.map(super::source_line))
         .children(changes)
         .children(conditions.into_iter().map(kit::secondary_text));
     let delete = draft.id().map(|id| {

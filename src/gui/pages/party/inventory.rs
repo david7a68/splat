@@ -51,7 +51,7 @@ pub(super) fn show(
     cx: &mut Context<SplatRoot>,
 ) {
     let covered = root.pages.party.reviewing || root.app.party.by_hand.form.is_some();
-    let sheet = root.app.party_sheet_open;
+    let sheet = root.app.party_sheet_open();
     let inv = &root.app.party.reader.inventory;
     let shown = (inv.open && !covered && (beside || !sheet)).then_some(!sheet);
     let count = inv.visible();
@@ -73,7 +73,7 @@ fn key_list(root: &mut SplatRoot) -> &mut kit::KeyList {
 
 fn leave_catalog(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     root.app.party.reader.inventory.leave_catalog();
-    root.app.party_sheet_open = false;
+    root.app.party_sheet_requested = false;
     root.pages.party.inventory.focus = false;
     key_list(root).focus(window, cx);
     cx.notify();

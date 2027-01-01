@@ -156,6 +156,8 @@ fn list_and_sheet() {
     shell.click(&row);
     shell.press("ctrl-k");
     shell.expect_words("Offline · 3 h ago · Sync paused · HP from Cave");
+    expect_sheet_source(&mut shell, "HP from Cave");
+    shell.capture("party__01c-offline-sheet-source__1200x800");
     shell.press("escape");
     shell.update_app(|app| {
         app.party.set_story(Default::default());
@@ -339,6 +341,82 @@ fn list_and_sheet() {
         }
         shell.expect_member(open, &format!("the roster comes, changes: {changes}"));
     }
+}
+
+fn expect_sheet_source(shell: &mut Shell, source: &str) {
+    let header = shell.expect_unclipped("Page header");
+    let news = shell.drawn_in(header);
+    assert!(news.contains("Offline · 3 h ago"), "{news}");
+    let numbers = shell.expect_unclipped("Sheet comparisons");
+    let from = shell.expect_text(source.into());
+    assert_eq!(from.left(), numbers.left());
+    assert!((from.top() - numbers.bottom()).abs() <= crate::gui::theme::XS);
+    assert!(shell.drawn_in(from).contains(source), "the source is whole");
+}
+
+#[test]
+fn party_hp_after_delete_layout() {
+    use crate::gui::pages::sessions::tests::play_new_session;
+    const FROM: &str = "HP from the long rest";
+    let views = crate::gui::harness::layouts("party-hp-after-delete", Seed::Campaign, |shell| {
+        shell.update_app(play_new_session);
+        shell.click("Party");
+        shell.wait_until("the first sheet", sheet_ready);
+        shell.new_member("Ana Hand", "15", "22");
+        shell.press("ctrl-s");
+        let ana = shell.read_app(|app| app.party.by_hand.members()[0].id.to_string());
+        shell.click_through(&["Rest party", "Rest party (long, full HP)"]);
+        shell.press("ctrl-k");
+        to_list(shell);
+        let first = |shell: &mut Shell| {
+            focus_ribbon(shell);
+            shell.press("home enter");
+            shell.expect_member("9100001", "the first linked sheet");
+        };
+        first(shell);
+        shell.expect_unclipped("party-sheet-body");
+        // A new character covers a linked sheet. Delete selects the other
+        // manual member, whose form does not open by itself on a narrow page.
+        shell.new_member("Bex Hand", "14", "18");
+        shell.press("ctrl-s");
+        shell.click("Delete Bex Hand");
+        shell.expect_member(&ana, "the neighbouring member becomes current");
+        let narrow = shell.size().width <= px(1200.);
+        let list = |shell: &mut Shell, undo| {
+            let members = shell.expect_unclipped("Party members");
+            if narrow {
+                shell.expect_no_target("Back to the party", "the list is open");
+                let from = shell.expect_text(FROM.into());
+                assert!(
+                    from.bottom() <= members.top(),
+                    "the common source heads the list"
+                );
+                assert!(shell.drawn_in(from).contains(FROM));
+                assert_eq!(shell.has_target("Bex Hand HP"), undo);
+            }
+            members.size
+        };
+        shell.capture_layout("party-hp-after-delete");
+        let members = list(shell, false);
+        shell.click("Undo delete Bex Hand");
+        shell.capture_layout("party-hp-after-undo");
+        list(shell, true);
+        first(shell);
+        shell.capture_layout("party-hp-after-rest");
+        if narrow {
+            expect_sheet_source(shell, FROM);
+        }
+        (shell.expect_unclipped("party-sheet-body").size, members)
+    });
+    let sheets = views.map(|view| view.0);
+    assert!(
+        sheets.minimum.height < sheets.narrow.height && sheets.desktop.height < sheets.tall.height
+    );
+    assert!(sheets.narrow.width < sheets.desktop.width && sheets.tall.width < sheets.full_4k.width);
+    let lists = views.map(|view| view.1);
+    assert!(
+        lists.minimum.height < lists.narrow.height && lists.minimum.width < lists.compact.width
+    );
 }
 
 #[test]
