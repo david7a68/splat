@@ -1453,7 +1453,10 @@ fn same_named_creatures_in_lookup_act_on_the_file_of_the_row() {
         let action = format!("New tile at column {col}, row 8");
         let label = format!("bottom column {col}");
         let button = shell.expect_unclipped(&action);
-        assert!(shell.drawn_in(button).contains(&label), "the free place names column {col}");
+        assert!(
+            shell.drawn_in(button).contains(&label),
+            "the free place names column {col}"
+        );
         shell.click(&action);
         shell.expect_words(&format!("New tile, {label}"));
     }

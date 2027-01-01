@@ -6441,14 +6441,16 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - **Add tab → Entry** and Alt+N open a search in the strip's place with up to eight results. Say when more
   match. Place results below the field or above it when they need more room. Scroll the list to show the
   selected row and keep the field in place. Leaving the tile hides the results. Return to the tile to
-  see the same words and selected row. Before submission, a pin or Undo in another tile keeps the search. A change to the
-  tab strip ends Add. A change to the missing tab ends Replace. Keep a failed replacement's reason and the hint about more
-  matches outside the scrolling list. Scrolling with the wheel keeps the selection. If the selected
+  see the same words and selected row. Before submission, a pin or Undo in another tile keeps the
+  search. A change to the
+  tab strip ends Add. A change to the missing tab ends Replace. Keep a failed replacement’s reason
+  and the hint about more matches outside the scrolling list. Scrolling with the wheel keeps the selection. If the selected
   row is partly or wholly out of view, Enter shows it first. Enter on a visible choice or a click
   pins it as the last tab or replaces the missing pin, with Undo.
-  A result that more than one file gives
-  says `In more than one file` and cannot be pinned. An entry that the tile holds already is shown, not added
-  again.
+  A result that more than one file gives says `In more than one file` and cannot be pinned.
+  If several files claim a saved pin, Play, Arrange and the map name each path, including its folders.
+  Give the source too when the files come from different sources. A tile shows an entry it already holds
+  without adding a second copy.
 - Keep a creature’s challenge rating beside its name in a narrow result. Speech gives the full details.
   For catalogue entries with the same name and kind, show Lookup’s source or file on the next line. Keep that clue
   in the pin map, saved name, tab, hint, spoken name, result and Undo, also for a replacement.

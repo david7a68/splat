@@ -918,7 +918,10 @@ pub fn measured_art(entry: &Entry, cx: &App) -> Option<(AnyElement, Pixels)> {
     let (path, size) = art(entry, cx)?;
     let art = kit::markdown::picture(path, ObjectFit::Contain);
     let art = div().size(size).mr(S).flex_none().child(art);
-    Some((kit::target(art, entry.name.clone()).into_any_element(), size + S))
+    Some((
+        kit::target(art, entry.name.clone()).into_any_element(),
+        size + S,
+    ))
 }
 
 fn subtitle_words(subtitle: &str, entry: Option<&Entry>) -> String {

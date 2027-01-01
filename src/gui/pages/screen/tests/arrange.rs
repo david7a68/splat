@@ -261,13 +261,19 @@ fn an_entry_can_be_added_a_second_time() {
 
     let pins = shell.read_app(|app| {
         let grid = &app.screen.screen().unwrap().grids[0];
-        grid.tiles.iter().filter(|tile| tile.title() == "Verori")
-            .map(|tile| (tile.id.clone(), tile.place)).collect::<Vec<_>>()
+        grid.tiles
+            .iter()
+            .filter(|tile| tile.title() == "Verori")
+            .map(|tile| (tile.id.clone(), tile.place))
+            .collect::<Vec<_>>()
     });
     assert_eq!(pins.len(), 2);
     let undo = |place: crate::screen::Place| {
         let address = format!("in Table, column {}, row {}", place.col + 1, place.row + 1);
-        (format!("Pinned “Verori” to the DM screen, {address}."), format!("Undo pin “Verori” {address}"))
+        (
+            format!("Pinned “Verori” to the DM screen, {address}."),
+            format!("Undo pin “Verori” {address}"),
+        )
     };
     let older = undo(pins[0].1);
     let newer = undo(pins[1].1);
@@ -278,10 +284,16 @@ fn an_entry_can_be_added_a_second_time() {
         shell.expect_unclipped(action);
     }
     shell.click(&older.1);
-    assert_eq!(place_of(&mut shell, &pins[0].0), None, "only the older pin was undone");
+    assert_eq!(
+        place_of(&mut shell, &pins[0].0),
+        None,
+        "only the older pin was undone"
+    );
     assert_eq!(place_of(&mut shell, &pins[1].0), Some(pins[1].1));
     shell.press("ctrl-shift-z");
-    shell.screen_file().expect_bytes(file.as_bytes(), "Redo restores both distinct pins");
+    shell
+        .screen_file()
+        .expect_bytes(file.as_bytes(), "Redo restores both distinct pins");
 
     shell.flat_note("Watch post.md", "splat_type: location", "A black flag.");
     shell.reload_index(None);
@@ -779,7 +791,10 @@ fn grids_tiles_and_tabs_are_added_named_and_removed() {
     shell.click("id:rail-saved-drafts-trigger");
     shell.click_starting("Table · New section tile");
     shell.click("Save section");
-    file.expect_bytes(narrow.as_bytes(), "a resumed section cannot move to a free row");
+    file.expect_bytes(
+        narrow.as_bytes(),
+        "a resumed section cannot move to a free row",
+    );
     shell.expect_painted(small, "the same placement rule applies after recovery");
     shell.click("Cancel");
     point(&mut shell);

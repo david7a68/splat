@@ -390,10 +390,8 @@ pub(super) fn preview(index: &ContentIndex, at: usize, named: bool, room: &Room)
     let mut column = kit::v_flex().w_full().gap(XS);
     if let Some(crate::lookup::card::Card::Object(card)) = index.card(&index.object_at(at, None)) {
         if named {
-            let title = crate::library::presentation::list_subtitle(
-                &card.name,
-                item.file_clue.as_deref(),
-            );
+            let title =
+                crate::library::presentation::list_subtitle(&card.name, item.file_clue.as_deref());
             let name = kit::text::one_line(Type::Strong, colors().text, title);
             column = column.child(name);
         }
@@ -535,7 +533,11 @@ fn results(
             Some(cr) => detail.replacen(&format!(" · {cr}"), "", 1),
             None => detail,
         };
-        let kind = if rating.is_none() { index.items[item].subtitle.as_str() } else { "" };
+        let kind = if rating.is_none() {
+            index.items[item].subtitle.as_str()
+        } else {
+            ""
+        };
         let words = kit::flex_row().items_baseline().gap(S).w_full().min_w_0();
         let words = words
             .overflow_hidden()

@@ -612,7 +612,10 @@ pub(crate) fn render_reader(
     let (measure, beside_text) = match art_width {
         Some(width) => (theme::READER_MEASURE, theme::M + width),
         // The portrait sits beside the values, outside their reading measure.
-        None if portrait.is_some() => (theme::LIST_MEASURE + theme::M + values::FACE, theme::M + values::FACE),
+        None if portrait.is_some() => (
+            theme::LIST_MEASURE + theme::M + values::FACE,
+            theme::M + values::FACE,
+        ),
         None => (theme::LIST_MEASURE, gpui::Pixels::default()),
     };
     let (top, pin_in_menu) = if host == Host::Lookup {
@@ -676,7 +679,11 @@ pub(crate) fn render_reader(
         .when(host == Host::World, |column| {
             column.child(kit::results::spare_below())
         });
-    (column.into_any_element(), stopped.unwrap_or_default(), pin_in_menu)
+    (
+        column.into_any_element(),
+        stopped.unwrap_or_default(),
+        pin_in_menu,
+    )
 }
 
 fn entry_text(
@@ -1242,9 +1249,7 @@ pub(crate) fn lookup_header(
         });
         first.push((Order::Own, kit::MenuItem::new("Edit fields").on_click(edit)));
     }
-    if pin_in_menu
-        && let Some((file, blocked)) = placement::pins(root, id)
-    {
+    if pin_in_menu && let Some((file, blocked)) = placement::pins(root, id) {
         let pin = cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
             placement::pin_file(root, &file, window, cx);
         });
@@ -1396,9 +1401,9 @@ fn acts_of(
                 add_to::press(root, id, from, cx);
             }));
         // Keep Pin beside Add even when both wrap below the fight and count.
-        pin_in_menu = pinned && lookup_line.is_some_and(|room| {
-            add.width(window) + theme::S + pin.width(window) > room
-        });
+        pin_in_menu = pinned
+            && lookup_line
+                .is_some_and(|room| add.width(window) + theme::S + pin.width(window) > room);
         actions.push(add.into_any_element());
         // Beside an editor the draft action replaces Start fight. Its count stays editable.
         actions.extend(counter.map(IntoElement::into_any_element));

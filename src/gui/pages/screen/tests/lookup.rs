@@ -315,6 +315,8 @@ fn a_second_lookup_tile_says_so_and_can_go() {
     shell.click(&format!("More actions for {name}"));
     shell.expect_unclipped(Query::menu("Pin to DM screen…"));
     shell.capture_step("screen-lookup-second-pin-menu");
+    shell.press("escape");
+    shell.expect_no_target("Pin to DM screen…", "Escape closes the menu");
 }
 
 /// The starter grid's tile in the smallest window: the message and a comparison scroll together.

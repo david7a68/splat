@@ -75,7 +75,10 @@ fn tabs_are_added_moved_and_removed_and_undo_selects_once() {
     file.expect_bytes(MIXED.as_bytes(), "the second press removes the hidden pin");
     shell.expect_tab_of("mixed", "Party", "the visible tab stays selected");
     pin(&mut shell);
-    shell.click_through(&["tab Party", "Undo pin “Gate Mechanics” in Table, column 1, row 1"]);
+    shell.click_through(&[
+        "tab Party",
+        "Undo pin “Gate Mechanics” in Table, column 1, row 1",
+    ]);
     shell.expect_tab_of("mixed", "Party", "a later choice stays");
     pin(&mut shell);
     shell.click_through(&["Tab actions for Gate Mechanics", "Move left"]);

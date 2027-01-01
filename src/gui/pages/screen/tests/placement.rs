@@ -441,15 +441,29 @@ fn a_pin_refusal_keeps_its_destination_in_view() {
         let destination = "Add tab to Party";
         shell.click(destination);
         shell.press("enter");
-        shell.screen_file().expect_bytes(TALL.as_bytes(), "the missing section was refused");
+        shell
+            .screen_file()
+            .expect_bytes(TALL.as_bytes(), "the missing section was refused");
         shell.expect_unclipped("Try again");
         shell.expect_words(destination);
         shell.expect_unclipped("Open the note again before pinning this section.");
         shell.capture_layout("screen-map-refusal");
-        shell.expect_unclipped("id:pin-map-keys").size
+        shell.update(|root, _, _| {
+            root.pages
+                .screen
+                .placement
+                .as_ref()
+                .unwrap()
+                .scroll
+                .bounds()
+                .size
+        })
     });
     assert!(views.minimum.height < views.desktop.height);
-    assert_eq!(views.desktop.width, views.full_4k.width, "the dialog stops at its reading measure");
+    assert_eq!(
+        views.desktop.width, views.full_4k.width,
+        "the dialog stops at its reading measure"
+    );
 }
 
 /// Only what the DM watches during play, each at its usual size.
@@ -609,7 +623,11 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         shell.expect_no_target("Window results", "Done closes the layout message");
         shell.click("Recent actions");
         let (col, row, ..) = added;
-        let undo = format!("Undo pin “What happened” in Table, column {}, row {}", col + 1, row + 1);
+        let undo = format!(
+            "Undo pin “What happened” in Table, column {}, row {}",
+            col + 1,
+            row + 1
+        );
         shell.click(&undo);
         let mut before = look(&mut shell, "Undo");
         assert_eq!(before, start, "{name}: Undo");

@@ -785,7 +785,11 @@ fn map(
     let count = picker.rows.height as f32;
     let room = window.viewport_size().height - theme::DIALOG_INSET * 2.0 - theme::XXL * 7.0;
     // Leave room for the refusal as well as the destination and retry.
-    let feedback = if picker.error.is_some() { theme::XXL * 2.0 } else { px(0.) };
+    let feedback = if picker.error.is_some() {
+        theme::XXL * 2.0
+    } else {
+        px(0.)
+    };
     let room = (room - feedback).max(MIN_TARGET);
     let row = (room / count).floor().min(MIN_TARGET + XS).max(pitch);
     let part = |cols: u16| relative(f32::from(cols) / f32::from(screen::COLUMNS));
@@ -990,13 +994,13 @@ pub(crate) fn dialog(
     let titles = super::destinations(root, &shown.grid);
     let existing =
         selection.is_ok_and(|zone| zone.existing(root, &shown.grid, &picker.kind).is_some());
-    let description = selection.ok().map(|zone| {
-        match zone.tile.as_ref().map(|id| &titles[id]) {
+    let description = selection
+        .ok()
+        .map(|zone| match zone.tile.as_ref().map(|id| &titles[id]) {
             None => zone.side.destination(&picker.free_place(zone.place)),
             Some(name) if existing => format!("Already pinned · {} · {name}", shown.label()),
             Some(name) => zone.side.destination(name),
-        }
-    });
+        });
     let error = selection.err().or(picker.error.as_deref());
     let refusal = error.map(|why| kit::Message::new(kit::Tone::Error, why.to_owned()));
     let confirm_words = match (&picker.error, existing) {

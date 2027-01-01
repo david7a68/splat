@@ -312,7 +312,8 @@ fn namesake_pins_keep_the_chosen_file_through_replace_add_and_undo() {
     let sizes = crate::gui::harness::layouts("screen-pin-hounds", Seed::Campaign, |shell| {
         let ids = crate::gui::pages::run::tests::twin_hounds(shell);
         let guards = ["East", "West"].map(|side| {
-            let rule = crate::library::note_text("Guard", "rule", None) + &format!("\n{side} gate.\n");
+            let rule =
+                crate::library::note_text("Guard", "rule", None) + &format!("\n{side} gate.\n");
             let folder = shell.campaign().path.join(side);
             fs::create_dir_all(&folder).unwrap();
             fs::write(folder.join("Guard.md"), &rule).unwrap();
@@ -344,7 +345,10 @@ fn namesake_pins_keep_the_chosen_file_through_replace_add_and_undo() {
         shell.click(&choices[0]);
         file.expect_pins(&[&names[0]], "the replacement names the chosen file");
         let replaced = file.read().unwrap();
-        shell.expect_unclipped(&format!("Undo replace “{}” in Table, column 1, row 1", names[0]));
+        shell.expect_unclipped(&format!(
+            "Undo replace “{}” in Table, column 1, row 1",
+            names[0]
+        ));
         shell.press("alt-1");
         shell.expect_accessible_focus(&format!("{}, tile 1", names[0]));
         shell.press("alt-n");
@@ -414,10 +418,24 @@ fn namesake_pins_keep_the_chosen_file_through_replace_add_and_undo() {
             shell.expect_unclipped(row);
         }
         shell.capture_layout("screen-pin-rules-arrange");
-        shell.press("escape");
-        shell.click("Done");
+        shell.click_through(&["Cancel", "Done"]);
         shell.press("ctrl-k");
         shell.type_text("Guard");
+        // At minimum height Lookup can show only the selected row.
+        let west = shell.read_app(|app| {
+            let lookup = &app.lookup;
+            (0..lookup.result_count())
+                .find(|&at| {
+                    lookup
+                        .result_row(at)
+                        .and_then(|row| row.file)
+                        .is_some_and(|file| file.id == guards[1])
+                })
+                .expect("the West rule in Lookup")
+        });
+        for _ in 0..west {
+            shell.press("down");
+        }
         let west = shell.target_starting("Guard · West/ · ");
         shell.right_click(&west);
         shell.accessible("MenuItem", "Pin to DM screen…. West/");
@@ -633,7 +651,10 @@ fn an_entry_search_pins_once_and_undo_gives_the_bytes_back() {
     assert_eq!(shell.accessible("Button", &second)["selected"], true);
     shell.click_through(&["Pin to DM screen", "Add tab to Lookup", "Pin here"]);
     let saved: serde_json::Value = serde_json::from_slice(&file.read().unwrap()).unwrap();
-    assert_eq!(saved["grids"][0]["tiles"][1]["tabs"][1]["pin"]["name"], "Verori");
+    assert_eq!(
+        saved["grids"][0]["tiles"][1]["tabs"][1]["pin"]["name"],
+        "Verori"
+    );
     file.expect_pins(&["Goblin Boss", "Setting"], "the first tile stays put");
     let resume = |shell: &mut Shell| {
         shell.click("Search entries to pin");
@@ -750,14 +771,26 @@ fn a_disputed_pin_names_both_folders_in_play_arrange_and_the_map() {
     shell.reload_index(None);
     let (pin, file) = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
-        let at = index.items.iter().position(|item| item.entry.path == "East/Wayglass.md").unwrap();
+        let at = index
+            .items
+            .iter()
+            .position(|item| item.entry.path == "East/Wayglass.md")
+            .unwrap();
         let one = crate::screen::resolve_at(&index, at);
-        (crate::screen::Pin::of(&index, *one.one().unwrap()), index.entry_file(at).unwrap())
+        (
+            crate::screen::Pin::of(&index, *one.one().unwrap()),
+            index.entry_file(at).unwrap(),
+        )
     });
     show(&mut shell, &[serde_json::to_value(&pin).unwrap()], 6, 8);
+    shell.press("alt-1");
     shell.expect_unclipped("Open in Lookup");
     let saved = shell.screen_file().read().unwrap();
-    fs::write(folder.join("West/Wayglass.md"), format!("{creature}\nOther numbers.\n")).unwrap();
+    fs::write(
+        folder.join("West/Wayglass.md"),
+        format!("{creature}\nOther numbers.\n"),
+    )
+    .unwrap();
     shell.reload_index(None);
     let why = shell.read_app(|app| pin.check(&app.lookup.index().unwrap(), &file).unwrap_err());
     for path in ["East/Wayglass.md", "West/Wayglass.md"] {
@@ -767,7 +800,9 @@ fn a_disputed_pin_names_both_folders_in_play_arrange_and_the_map() {
     shell.expect_tile_text("pins", &why, "the same warning in Play");
     shell.click("Arrange");
     shell.expect_tile_text("pins", &why, "the same warning in Arrange");
-    shell.screen_file().expect_bytes(&saved, "neither file replaced the pin");
+    shell
+        .screen_file()
+        .expect_bytes(&saved, "neither file replaced the pin");
 }
 
 #[test]

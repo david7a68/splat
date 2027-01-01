@@ -770,7 +770,12 @@ fn a_new_quick_actions_tile_keeps_its_draft() {
     // every position that automatic placement would use on an empty grid.
     shell.update(|root, window, cx| {
         super::super::arrange::add(
-            root, "table", Some(Kind::QuickActions(Vec::new())), Some((7, 4)), window, cx,
+            root,
+            "table",
+            Some(Kind::QuickActions(Vec::new())),
+            Some((7, 4)),
+            window,
+            cx,
         );
     });
     shell.click_through(&[
