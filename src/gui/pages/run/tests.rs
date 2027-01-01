@@ -4170,13 +4170,31 @@ fn undo_of_a_long_group_name_keeps_the_folder() {
             note(shell, &path, &fields);
             id
         });
+        sessions::new_session_on_page(shell, "The crossing");
         open_saved(shell, RUN);
         shell.screen_reader();
         shell.press("ctrl-g escape");
+        let check_session = |shell: &mut Shell| {
+            let redo = shell.expect_unclipped("id:run-redo");
+            if shell.size().width >= px(1920.) {
+                assert!(
+                    shell.drawn_words().iter().any(|(words, at)| {
+                        words == "Bridge Ambush · Session 1: The crossing"
+                            && at.left() >= redo.right()
+                            && (redo.top()..redo.bottom()).contains(&at.center().y)
+                    }),
+                    "the destination fits beside Redo"
+                );
+            }
+            redo
+        };
+        let redo = check_session(shell);
+        shell.capture_layout("run-group-files-session");
         on_run(shell, |run| {
             run.type_in(&north.to_string(), Field::Total, "23");
             run.add_group_from_panel(north);
         });
+        assert_eq!(check_session(shell), redo, "adding a group moved Redo");
         let label = format!("Undo: add {name} · Encounter Groups/North");
         assert!(last_log(shell).contains(&format!("{name} · Encounter Groups/North joined")));
         assert_eq!(shell.read_run(Run::undo_label), label);
