@@ -311,6 +311,7 @@ pub(super) enum Tint {
 
 #[derive(Default)]
 pub(super) struct Presses {
+    pub(super) blank_end: cell::Cell<Pixels>,
     hits: RefCell<Vec<Hit>>,
     links: RefCell<Vec<(Bounds<Pixels>, usize, FocusHandle)>>,
     cells: RefCell<Vec<(CellPlace, Bounds<Pixels>)>>,

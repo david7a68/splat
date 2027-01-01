@@ -286,6 +286,11 @@ impl SourceProbe {
         self.ask(|presses| presses.apart(open))
     }
 
+    pub fn blank_end(&self) -> Pixels {
+        self.ask(|presses| Some(presses.blank_end.get()))
+            .unwrap_or_default()
+    }
+
     pub fn row_top(&self, at: usize) -> Option<Pixels> {
         self.ask(|presses| presses.row_top(at))
     }

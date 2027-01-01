@@ -44,7 +44,7 @@ pub struct ScrollColumn {
     content: AnyElement,
     tail: Option<gpui::Div>,
     foot: Pixels,
-    writing_room: Pixels,
+    writing_room: Option<Box<dyn FnOnce() -> Pixels>>,
     reveal_foot: Pixels,
     fit: bool,
     on_page: bool,
@@ -59,7 +59,7 @@ pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> Scr
         content: content.into_any_element(),
         tail: None,
         foot: px(0.),
-        writing_room: px(0.),
+        writing_room: None,
         reveal_foot: px(0.),
         fit: false,
         on_page: false,
@@ -87,8 +87,8 @@ impl ScrollColumn {
 
     /// The editor already includes this space in its click and drop target.
     /// Keep it scrollable without telling the DM that it hides words.
-    pub fn writing_room(mut self, room: Pixels) -> Self {
-        self.writing_room = room;
+    pub fn writing_room(mut self, room: impl FnOnce() -> Pixels + 'static) -> Self {
+        self.writing_room = Some(Box::new(room));
         self
     }
 
@@ -167,10 +167,15 @@ impl RenderOnce for ScrollColumn {
                 .child(super::layer::room_end())
         };
         let bar = Bar::new(&handle);
-        bar.state
-            .follow(&self.id, empty + self.writing_room, window, cx);
+        bar.state.follow(&self.id, empty, window, cx);
         frame
             .child(after)
+            .when_some(self.writing_room, |frame, room| {
+                let state = bar.state.clone();
+                frame.child(super::on_prepaint(move |_, _, _| {
+                    state.empty.set(empty + room())
+                }))
+            })
             .when(self.ruled, |frame| frame.child(foot_rule(bar.clone())))
             .when_some(self.area, |frame, area| {
                 let bar = bar.clone();

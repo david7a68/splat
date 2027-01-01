@@ -50,7 +50,7 @@ fn empty_space_alone_shows_no_bar() {
             | Kind::InDialog
             | Kind::Behind => {
                 let column = if kind == Kind::Writing {
-                    scroll_column("foot", div().h(words + FOOT)).writing_room(FOOT)
+                    scroll_column("foot", div().h(words + FOOT)).writing_room(|| FOOT)
                 } else {
                     scroll_column("foot", div().h(words)).foot(FOOT)
                 };

@@ -574,6 +574,19 @@ impl Element for PlacedRows {
         }
         self.draw.grounds.clear();
         let mut elements = Vec::new();
+        // Only a rendered blank row is spare. An open input or a folded row is not.
+        if let (Some(presses), Some(last)) = (&self.draw.presses, layout.slots.last())
+            && !last.hole
+        {
+            let row = &self.draw.rows[last.row];
+            if row.quotes.is_empty()
+                && let [super::parse::Block::Blank(height)] = &self.draw.blocks[row.blocks.clone()]
+            {
+                presses
+                    .blank_end
+                    .set((*height).min(layout.total - last.top));
+            }
+        }
         let mut placement = Placement {
             top,
             bottom: top + layout.total,
