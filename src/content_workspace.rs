@@ -677,8 +677,16 @@ impl NewIdentities {
             let mut unresolved = false;
             let source = RosterSource::Catalogue(&entries);
             let after = content::list_formats::redirect_creatures(&before, source, |old, raw| {
-                let Some(old) = old else {
-                    unresolved = true;
+                let Some(old) = old.and_then(|raw| entries.identity(raw)) else {
+                    // Names resolve without the copy. An explicit ID or key
+                    // can already refer to it in another row of this roster.
+                    let copied = old.and_then(|raw| catalogue.links().identity(raw));
+                    unresolved |= !copied.is_some_and(|id| {
+                        let item = &catalogue.entries[&id];
+                        item.owner == copy.id
+                            && item.entry.kind == "creature"
+                            && !catalogue.claimed.contains_key(&id)
+                    });
                     return Ok(None);
                 };
                 let Some(&id) = self.redirects.replacements.get(&old) else {
@@ -4084,6 +4092,7 @@ impl Rewrite<'_> {
             let roster =
                 content::list_formats::redirect_creatures(&updated, source, |old, raw| {
                     Ok(old
+                        .and_then(|raw| self.entries.identity(raw))
                         .and_then(|id| self.replacement(id))
                         .map(|id| EntryRef::redirected(id, raw).value()))
                 })?;
