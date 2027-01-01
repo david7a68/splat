@@ -303,7 +303,11 @@ pub(crate) fn counter(
         move |root: &mut SplatRoot, next: &Result<i64, String>| {
             let mut count = number(root, from, creature);
             count.review(next);
-            root.pages.encounters.add_to.numbers.insert(from, (creature, count));
+            root.pages
+                .encounters
+                .add_to
+                .numbers
+                .insert(from, (creature, count));
         },
     );
     let id = name_id(format!("start-count-{from:?}-{creature}"));

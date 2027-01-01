@@ -1230,9 +1230,10 @@ fn line(
                 .flex_none()
                 .child(number(*difficulty, RATING));
             if figures == Figures::Stacked {
-                rating = rating.children(xp.as_ref().map(|xp| {
-                    kit::secondary_text(format!("XP {xp}")).text_right()
-                }));
+                rating = rating.children(
+                    xp.as_ref()
+                        .map(|xp| kit::secondary_text(format!("XP {xp}")).text_right()),
+                );
             } else {
                 content.push(number(xp.as_deref(), XP).into_any_element());
             }

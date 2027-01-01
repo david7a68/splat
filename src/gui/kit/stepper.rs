@@ -244,7 +244,8 @@ impl RenderOnce for Stepper {
         // With nothing to put back, Escape is for the panel or the page around the field.
         let puts_back =
             entry.read(cx).typed.is_some() || field.on_escape.is_some() || field.in_layer;
-        let rejected = matches!(kept, Some(Some(_))) && field.on_escape.is_none() && !field.in_layer;
+        let rejected =
+            matches!(kept, Some(Some(_))) && field.on_escape.is_none() && !field.in_layer;
         let typing = entry.clone();
         let limits = range.clone();
         let edit = move |action: Edit, window: &mut Window, cx: &mut App| {

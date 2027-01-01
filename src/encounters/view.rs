@@ -323,9 +323,14 @@ impl Encounters {
 
     pub fn loot_quantity(&mut self, key: &str) -> PendingCount {
         let mut count = PendingCount::default();
-        if let Some(typed) = self.typed(key, "quantity").and_then(crate::loot_editor::quantity) {
+        if let Some(typed) = self
+            .typed(key, "quantity")
+            .and_then(crate::loot_editor::quantity)
+        {
             if typed.is_err()
-                && let Some(n) = self.loot_fields(key).and_then(|fields| fields.accepted_quantity)
+                && let Some(n) = self
+                    .loot_fields(key)
+                    .and_then(|fields| fields.accepted_quantity)
             {
                 count = PendingCount::new(n);
             }

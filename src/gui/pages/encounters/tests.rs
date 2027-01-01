@@ -573,7 +573,8 @@ fn encounter_drafts_layout() {
         shell.settle();
         let ready_row = shell.expect_unclipped("Select Shrine of Cinders");
         let fact = |shell: &mut Shell, words: &[&str]| {
-            shell.unique_text(|text, at| words.contains(&text) && ready_row.contains(&at.center()))
+            shell
+                .unique_text(|text, at| words.contains(&text) && ready_row.contains(&at.center()))
                 .unwrap_or_else(|| panic!("{words:?} missing from the Ready row beside Lookup"))
                 .1
         };
@@ -5075,7 +5076,11 @@ fn the_loot_field_says_what_its_keys_do() {
     shell.click(FIELD);
     shell.press("down");
     assert!(enter_on(&mut shell, &item), "Enter adds the marked item");
-    assert_eq!(labels(&mut shell), unmarked, "Enter moves without shifting either label");
+    assert_eq!(
+        labels(&mut shell),
+        unmarked,
+        "Enter moves without shifting either label"
+    );
     assert!(!enter_on(&mut shell, "Add as text"));
     shell.capture("loot-field-keys__01-marked__1200x1400");
     shell.press("escape");
@@ -7818,7 +7823,9 @@ fn creature_finder_layout() {
             shell.expect_no_target(title, "results wait for a press");
         }
         let first_label = |shell: &mut Shell| {
-            shell.expect_unclipped(Query::child("encounter-results", "row-0", "label:Add")).left()
+            shell
+                .expect_unclipped(Query::child("encounter-results", "row-0", "label:Add"))
+                .left()
         };
         let marked = first_label(shell);
         shell.press("down");
@@ -7900,7 +7907,11 @@ fn creature_finder_layout() {
             shell.expect_unclipped("Add Goblin Boss");
             shell.expect_no_target("Add Goblin Minion", "CR excludes the minion");
             shell.click("Clear filters");
-            assert_eq!(shell.expect_unclipped("Filter by Type"), type_button, "clearing CR and Type moved Type");
+            assert_eq!(
+                shell.expect_unclipped("Filter by Type"),
+                type_button,
+                "clearing CR and Type moved Type"
+            );
             shell.expect_unclipped("Add Goblin Minion");
             // The button stands lower than in the Library, so the menu has less room.
             shell.click("Filter creatures");
@@ -9005,7 +9016,10 @@ pub(crate) fn count_has_three_digits(shell: &mut Shell, field: &str) {
     let need = shell.read_window(|window, _| {
         crate::gui::kit::measure::digit_width(window, crate::gui::theme::Type::Body) * 3.
     });
-    assert!(room >= need, "{field} clips 101 in {room:?}, needs {need:?}");
+    assert!(
+        room >= need,
+        "{field} clips 101 in {room:?}, needs {need:?}"
+    );
 }
 
 /// A built-in creature joins the chosen draft from either reader, without writing a note.
@@ -9066,7 +9080,10 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
     shell.press("escape");
     shell.expect_focus("How many");
     shell.press("ctrl-a ctrl-c");
-    shell.expect_clipboard("3", "Escape restores the dialog count and leaves the choice open");
+    shell.expect_clipboard(
+        "3",
+        "Escape restores the dialog count and leaves the choice open",
+    );
     shell.capture("creature-to-encounter__01-ask-in-lookup__1200x800");
     shell.click("Add to Shrine of Cinders");
     assert_eq!(counts(&mut shell, SHRINE), [3]);

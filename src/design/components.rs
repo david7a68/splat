@@ -103,7 +103,10 @@ impl Default for PendingCount {
 
 impl PendingCount {
     pub fn new(accepted: i64) -> Self {
-        Self { accepted, rejected: None }
+        Self {
+            accepted,
+            rejected: None,
+        }
     }
 
     pub fn review(&mut self, next: &Result<i64, String>) {
