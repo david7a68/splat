@@ -2361,7 +2361,7 @@ impl Run {
     }
 
     /// The number of an action that waits is still as Undo gave it back.
-    fn as_undo_left_it(&self, cast: &Cast) -> bool {
+    pub(super) fn as_undo_left_it(&self, cast: &Cast) -> bool {
         let own = self.numbers.iter().filter(|number| cast.is_of(number.id));
         !cast.returned.is_empty() && own.eq(&cast.returned)
     }
@@ -3257,6 +3257,41 @@ mod tests {
         assert_eq!(reopened.amount(), "5-");
     }
 
+    #[test]
+    fn a_checkpoint_keeps_a_save_open_while_the_dm_corrects_it() {
+        for words in ["5-", "", "8"] {
+        let mut run = started();
+        run.use_link(breath());
+        run.add_save_target(1);
+        run.add_save_target(2);
+        run.edit_amount("5-".into());
+        run.disarm();
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = stored(&mut run, dir.path());
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
+        run.recover(&mut drafts);
+        run.choose(1, "Correct “5-”");
+            run.edit_amount(words.into());
+            run.recover(&mut drafts);
+            assert_eq!(run.amount(), words);
+            assert_eq!(run.targets(), [1]);
+            assert_eq!(run.incomplete(2).as_deref(), Some("“5-”"));
+            let mut reopened = Run::open(run.path().unwrap(), campaign).unwrap();
+            drafts.restart();
+            reopened.recover(&mut drafts);
+            assert_eq!(reopened.hps(), run.hps());
+            assert_eq!(reopened.incomplete(2).as_deref(), Some("“5-”"));
+            if words == "8" {
+                assert_eq!(reopened.unruled(1).as_deref(), Some("8 damage"));
+                reopened.choose(1, "Half: apply 4 damage");
+                assert_eq!(reopened.row(1).hp(), Some(16));
+                assert_eq!(reopened.unruled(1), None);
+            } else {
+                assert_eq!(reopened.incomplete(1), Some(format!("“{words}”")));
+            }
+        }
+    }
+
     type Owed = BTreeMap<String, i64>;
 
     /// What each row took since `before`, and what waits for it, by its key. A number with no
@@ -3889,6 +3924,19 @@ mod tests {
             ),
             (Some("Saved (15)"), Some("Failed (9)"))
         );
+        for parked in [false, true] {
+            if parked {
+                run.put_action_aside();
+                assert!(run.waiting_action().is_some());
+            }
+            for row in [1, 2] {
+                assert!(run.numbers_to_keep(Some(&run.row(row).key)).is_empty());
+            }
+            if parked {
+                run.resume_action();
+                assert_eq!(run.amount(), "10");
+            }
+        }
         // Redo spends the damage again: Enter after it hurts nobody.
         run.redo();
         run.use_amount(None);

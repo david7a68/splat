@@ -4485,7 +4485,9 @@ only the reviewed shares. The number in Amount stays.
   Drop dialog. Number several saves on the same target in the order of the actions, oldest first.
   The refusal offers `Review Brannoch Vale’s save` to open that menu. The footer lists ready amounts
   separately so the DM can still apply each one on its row.
-- It is a local draft, so it comes back after a pause or a crash. A roll with no target ends with its action,
+- A local draft keeps each target’s share during entry and correction, even before the DM leaves Amount.
+  Recovery puts the shares on their rows without applying them. A number returned by Undo and left unchanged
+  stays out of the draft, including while its action is set aside. A roll with no target ends with its action,
   and the Log keeps it.
 
 **Letters and digits.** The DM looks at the table. A digit or a sign goes to Amount from every place of the

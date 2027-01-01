@@ -402,13 +402,17 @@ impl Run {
         shares
     }
 
+    fn unchanged_return(&self) -> bool {
+        self.returned.is_some() && self.returned == self.field_now()
+    }
+
     /// The number waits on each of its rows. One that Undo gave back, and that the DM did not
     /// change, goes: Undo ended it.
     pub fn leave_amount(&mut self) {
-        let returned = self.returned.take();
-        if returned.is_some() && returned == self.field_now() {
+        if self.unchanged_return() {
             self.let_go(&self.held().cloned().into_iter().collect::<Vec<_>>());
         }
+        self.returned = None;
         let shares = self.shares_to_leave();
         if let Some(id) = self.held().map(|number| number.id) {
             self.end_number(id);
@@ -842,9 +846,30 @@ impl Run {
         self.error.take_if(|why| why.as_str() == SAVE_FIRST);
     }
 
-    /// What a draft keeps for the row, or for no row. A spell that is cast does not start again.
+    /// Snapshot the field once for all its targets, without leaving the field or ending the action.
+    pub(super) fn held_drafts(&self) -> Vec<Number> {
+        if self.unchanged_return() {
+            return Vec::new();
+        }
+        // Between deleting the last digit and typing its replacement the save still needs a ruling.
+        if self.correcting_save() && self.amount().trim().is_empty() {
+            return self.amount_shares(None);
+        }
+        self.shares_to_leave()
+    }
+
+    #[cfg(test)]
     pub(super) fn numbers_to_keep(&self, row: Option<&String>) -> Vec<Number> {
+        self.amount_draft(row, &self.held_drafts())
+    }
+
+    /// What a draft keeps for the row, or for no row. A spell that is cast does not start again.
+    pub(super) fn amount_draft(&self, row: Option<&String>, held: &[Number]) -> Vec<Number> {
         let mut waits = self.waits_for(row);
+        if let Some(cast) = self.waiting.as_ref().filter(|cast| self.as_undo_left_it(cast)) {
+            waits.retain(|number| !cast.is_of(number.id));
+        }
+        waits.extend(held.iter().filter(|number| number.row.as_ref() == row));
         // A correction or Undo can put an earlier action at the end of the list.
         waits.sort_by_key(|number| match number.waiting_for() {
             Wait::Correction | Wait::Save => Some(number.origin),

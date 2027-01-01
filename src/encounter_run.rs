@@ -1074,6 +1074,7 @@ impl Run {
             drafts.move_run(self.draft_owner, self.id);
             self.draft_owner = self.id;
         }
+        let held = self.held_drafts();
         for index in 0..self.rows().len() {
             let p = &self.state.participants[index];
             let row = draft_row(&owner, p);
@@ -1107,7 +1108,7 @@ impl Run {
             let (claim, saved) = drafts.claim(&self.draft_editor, field("amount"));
             let key = p.key.clone();
             self.recover_numbers(Some(&key), saved.unwrap_or_default());
-            let waits = self.numbers_to_keep(Some(&key));
+            let waits = self.amount_draft(Some(&key), &held);
             claim.changes(drafts, !waits.is_empty(), || waits);
             if let Some(sync) = self.syncs.get_mut(&index) {
                 sync.recover_rest(drafts, &row);
@@ -1115,7 +1116,7 @@ impl Run {
         }
         let (claim, saved) = drafts.claim(&self.draft_editor, key::run(&owner, "amount"));
         self.recover_numbers(None, saved.unwrap_or_default());
-        let free = self.numbers_to_keep(None);
+        let free = self.amount_draft(None, &held);
         claim.changes(drafts, !free.is_empty(), || free);
         self.detach_edited_arrival();
         let arrival = self.arrival_key();
