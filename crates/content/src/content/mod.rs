@@ -1196,6 +1196,7 @@ pub struct Folder {
     generation: u64,
     uses: Vec<Arc<[uses::UseTarget]>>,
     users: HashMap<uses::UseTarget, Vec<usize>>,
+    saved_rosters: HashMap<Uuid, Vec<usize>>,
     entry_at: HashMap<String, usize>,
 }
 
@@ -1643,6 +1644,15 @@ impl Folder {
         let notes = self.entries.iter().chain(self.broken.values());
         let needs = notes.filter(|entry| unread_requires(entry).is_some());
         unread.chain(needs.map(|entry| entry.path.as_str())).next()
+    }
+
+    /// IDs as saved, before a visible creature link can override its backup.
+    pub fn saved_rosters(&self, id: Uuid) -> impl Iterator<Item = &str> {
+        self.saved_rosters
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(|&at| self.texts[at].0.as_str())
     }
 
     pub fn users(&self, target: &uses::UseTarget) -> impl Iterator<Item = &str> {
@@ -2129,6 +2139,17 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
     let visible = entries
         .iter()
         .filter(|entry| !other_campaigns.contains(&entry.path));
+    let mut saved_rosters: HashMap<Uuid, Vec<usize>> = HashMap::new();
+    for entry in visible.clone().chain(broken.values()) {
+        if matches!(entry.kind.as_str(), "encounter" | "encounter_group")
+            && !other_campaigns.contains(&entry.path)
+        {
+            let at = by_path[&entry.path];
+            for id in encounter_group::encounter_targets(entry) {
+                saved_rosters.entry(id).or_default().push(at);
+            }
+        }
+    }
     let readable = formats::Readable::new(visible);
     for entry in &mut entries {
         let text = texts[by_path[&entry.path]].1.as_str().unwrap();
@@ -2147,6 +2168,7 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
         walked,
         generation: READINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         users: HashMap::new(),
+        saved_rosters,
         uses: Vec::with_capacity(reused.len()),
     };
     // Links in an unchanged encounter can resolve differently when a folder changes owner.

@@ -1902,7 +1902,7 @@ impl Library {
             changing.clone(),
             words,
             "Undo separate entry".to_owned(),
-            move |desk| Self::check_retiring_ids(desk, &ids, &changing),
+            move |desk| Self::check_retiring_ids(desk, Retiring::Reidentified(&ids), &changing),
             move |library, campaigns| {
                 if !key.current(campaigns) {
                     return Err("Your list of packages changed. Nothing was undone.".into());
@@ -2178,7 +2178,7 @@ impl Library {
             files,
             format!("Copied {from} to {target} and updated {path}."),
             format!("Undo copy {from} to {target}"),
-            move |desk| Self::check_retiring_ids(desk, &ids, &[]),
+            move |desk| Self::check_retiring_ids(desk, Retiring::Removed(&ids), &[]),
             move |library, _| {
                 made.undo(&package.path, &path)?;
                 library.wrote();
