@@ -2290,6 +2290,9 @@ fn long_names_keep_the_header_and_the_roster_readable() {
             let first = shell.expect_unclipped(&*format!("Review conflict for {name}"));
             assert!(first.size.width >= px(48.0) && first.right() <= states.left());
         } else {
+            let error = shell.expect_unclipped(&format!("Review sync error for {name}"));
+            assert!(error.right() <= states.left());
+            assert!(shell.drawn_in(error).to_lowercase().contains("error"));
             let wolf = shell.expect_unclipped("Name of Cinder Wolf 5");
             let mut words = shell.drawn_words().into_iter();
             assert!(
@@ -2300,6 +2303,31 @@ fn long_names_keep_the_header_and_the_roster_readable() {
         shell.capture(&format!("run-roster-conflict__06{size}-long-name__960x640"));
         shell.click(&format!("Read all conditions for {name}"));
         assert_eq!(shell.read_run(|run| run.page.panel), Panel::Conditions);
+        if state == SyncState::Error {
+            on_run(&mut shell, |run| run.simulate_sync_conflict(PLAYER));
+            let mut sizes = Vec::new();
+            for (width, height) in [
+                (960., 640.),
+                (960., 1080.),
+                (1200., 800.),
+                (1920., 1080.),
+                (1920., 2160.),
+                (3840., 2160.),
+            ] {
+                shell.resize(width, height);
+                shell.expect_unclipped(&format!("Review conflict for {PLAYER}"));
+                let error = shell.expect_unclipped(&format!("Review sync error for {name}"));
+                sizes.push(error.size.width);
+                shell.capture_step("run-roster-conflict__07-both-alerts");
+            }
+            assert!(
+                sizes[0] < sizes[3],
+                "the full status fits in the larger type"
+            );
+            shell.click(&format!("Review sync error for {name}"));
+            assert_eq!(selected(&mut shell), name);
+            assert_eq!(shell.read_run(|run| run.page.panel), Panel::Record);
+        }
     }
     let mut shell = Shell::new("run-roster-conflict", Seed::LargeRosters);
     open_saved(&mut shell, RUN_12);

@@ -96,7 +96,7 @@ pub(super) fn review_link(
             if in_conflict {
                 super::review_conflict(root, None);
             } else {
-                super::review(root, Run::review_error);
+                super::review(root, |run| run.review_error(None));
             }
             root.show_page(crate::Page::Run, cx);
             cx.notify();

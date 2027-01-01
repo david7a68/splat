@@ -653,6 +653,22 @@ const NARROW: Pixels = px(152.0);
 
 type Press = Box<dyn Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>)>;
 
+/// The footer can show only one alert. Each affected row opens its own sheet.
+fn sync_review(state: SyncState, p: &Participant) -> Option<(&'static str, Press)> {
+    let key = p.key.clone();
+    match state {
+        SyncState::Conflict => Some((
+            "Review conflict",
+            Box::new(move |root, _, _, _| super::review_conflict(root, Some(&key))),
+        )),
+        SyncState::Error => Some((
+            "Review sync error",
+            Box::new(move |root, _, _, _| super::review(root, |run| run.review_error(Some(&key)))),
+        )),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 struct Part {
     icon: gpui::SharedString,
@@ -782,10 +798,6 @@ impl States {
         let c = colors();
         let p = &run.rows()[index];
         let who = p.shown_name();
-        let sync = run.row_sync_word(index);
-        let conflict = sync == Some(SyncState::Conflict);
-        let sync = sync.map(sync_status);
-        let sync = sync.map(|status| part(status.word.to_string(), status.color).icon(status.icon));
         let mut by_hp = None;
         let mut first = Vec::new();
         let mut last = Vec::new();
@@ -837,16 +849,16 @@ impl States {
         if p.loot_ready() {
             last.push(part("Loot", c.accent).icon(icons::LOOT));
         }
-        if conflict {
-            let key = p.key.clone();
-            let name = format!("Review conflict for {who}");
-            first.extend(sync.map(|sync| {
-                sync.press(name, move |root, _, _, _| {
-                    super::review_conflict(root, Some(&key))
-                })
-            }));
-        } else {
-            last.extend(sync);
+        if let Some(state) = run.row_sync_word(index) {
+            let status = sync_status(state);
+            let mut sync = part(status.word.to_string(), status.color).icon(status.icon);
+            if let Some((label, press)) = sync_review(state, p) {
+                sync.short = (state == SyncState::Error).then(|| "Error".into());
+                sync.press = Some((format!("{label} for {who}"), press));
+                first.push(sync);
+            } else {
+                last.push(sync);
+            }
         }
         let conc = c.participant.concentrating;
         let concentrates = Part {
@@ -2137,12 +2149,11 @@ fn row_menu(
         });
         menu = menu.item(item.on_click(read));
     }
-    if run.row_sync_word(index) == Some(SyncState::Conflict) {
-        let key = p.key.clone();
-        let review = super::on_row(cx, p, move |root, _, _, _| {
-            super::review_conflict(root, Some(&key));
-        });
-        menu = menu.item(kit::MenuItem::new("Review conflict").on_click(review));
+    if let Some((label, press)) = run
+        .row_sync_word(index)
+        .and_then(|state| sync_review(state, p))
+    {
+        menu = menu.item(kit::MenuItem::new(label).on_click(super::on_row(cx, p, press)));
     }
     menu = menu.item(remove_item().on_click(on_row(Run::remove_by_menu)));
     Some(menu.on_row().into_any_element())

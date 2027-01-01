@@ -4244,7 +4244,7 @@ is armed the column says `HIT` and gives the chance to hit.
   keep the top row and the visible selection in view where space permits. Closing Lookup restores the
   same place unless the DM scrolled, chose a row or advanced the turn.
 
-**States** (`roster::States`). First come the other HP words and what waits for the DM: a missing initiative, a conflict,
+**States** (`roster::States`). First come the other HP words and what waits for the DM: a missing initiative, a conflict or sheet read error,
 a due save and a number. The two answers of an open save have their question: `Save? Failed · Saved`. Then death saves and concentration, the effects, and the plain conditions. When space is
 short, the HP word goes first, because the number says it, and so does `Concentrating` beside a due save. The DM's
 note comes after the conditions and their count, with its icon and as many of its words as have room, else
@@ -4258,7 +4258,7 @@ room before the other states. Beside a pending save, keep the failed death save 
 the successful count has to move to the hint. When there is no room for the result of a roll too,
 the hint has it.
 Last come the facts: a side of its own, `as <creature>` for an NPC with a stat block, changes, loot and the
-sync state. They have their room before the words of the note. The accessible name holds every word. While an action
+other sync states. They have their room before the words of the note. The accessible name holds every word. While an action
 takes targets, the conditions, the note, the count and the facts of a possible target are a part of it, so a click on
 them chooses the row. Else each part has its own press:
 
@@ -4277,6 +4277,7 @@ them chooses the row. Else each part has its own press:
 | `Save needed: 9 damage` | Opens the row's menu for the ruling: `Full`, `Half` or `Drop` |
 | `No initiative` | Opens the total |
 | `Conflict` | Opens the conflict on the card |
+| `Sync error` or `Error` | Opens that participant’s sheet error in Edit, also from the row menu |
 
 A press on a part acts on its own row and changes no target and no amount. One that opens Conditions or Edit
 selects its row. A roll's result goes under the states when the row is 52 px or taller, else beside them.
