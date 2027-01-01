@@ -2404,7 +2404,10 @@ fn imported(
             });
             #[cfg(test)]
             let words = kit::target(words, format!("Canvas text {id}"));
-            frame.p(S).child(
+            // Give even the tallest note heading one whole line before reserving padding.
+            let inside = size.height - theme::FOCUS_WIDTH * 2.;
+            let inset = ((inside - Type::Display.line_px()) / 2.).min(S);
+            frame.px(S).py(inset).child(
                 kit::scroll_column(named("text", id), words)
                     .tracked(&scroll)
                     .reading(),

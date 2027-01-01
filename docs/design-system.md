@@ -2995,7 +2995,8 @@ Undo removes the copy only while its file is unchanged.
 the pointer would cover another card, it goes beside that card. With no card
 selected, the first letter opens the card and is in it. A card shows its Markdown as a page, with links that open.
 Keep the links when the card has room for only one whole 24 px line inside its padding.
-Below that height, show the caption.
+On a short card, reduce the top and bottom insets equally to fit one Display heading.
+Below the one-line threshold, show the caption.
 The editor has the words as written. Each card, plain or marked, and its editor use the type of a note.
 Right-click empty space or press Shift+F10 on the board for **Add text**, **Add note here…**, **Add group here…**,
 **Paste** and **Fit**.
