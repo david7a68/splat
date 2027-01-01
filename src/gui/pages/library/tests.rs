@@ -8133,20 +8133,46 @@ fn wait_for_copy(shell: &mut Shell) {
 
 #[test]
 fn undo_add_package_waits_for_the_copied_creature_in_a_draft() {
-    let mut shell = Shell::new("package-copy-draft", Seed::Campaign);
+    check_copy_in_draft("package-copy-draft", None);
+    let scout = splat::content::definitions::entries()
+        .unwrap()
+        .iter()
+        .find(|entry| entry.kind == "creature" && entry.name == "Scout")
+        .unwrap();
+    check_copy_in_draft("package-copy-npc-draft", Some(scout.id));
+}
+
+fn check_copy_in_draft(name: &str, npc_stat_block: Option<uuid::Uuid>) {
+    let mut shell = Shell::new(name, Seed::Campaign);
     shell.show_page(Page::Encounters);
     shell.type_in("New encounter", "Deep Ford");
     library(&mut shell);
     let original = package_folder(&mut shell);
     let copy = original.with_file_name("ford-copy");
     let manifest = copy.join("Package.md");
-    let wolf = copy.join("Wolf.md");
+    let note = copy.join(if npc_stat_block.is_some() {
+        "Rook.md"
+    } else {
+        "Wolf.md"
+    });
     let campaign = shell.campaign().path.join("Campaign.md");
-    let before = read(&campaign);
     std::fs::create_dir(&copy).unwrap();
     std::fs::copy(original.join("Package.md"), &manifest).unwrap();
-    let source = crate::library::note_text("Ford Wolf", "creature", None);
-    std::fs::write(&wolf, &source).unwrap();
+    let source = if let Some(scout) = npc_stat_block {
+        splat::content::formats::fixture(
+            "Rook.md",
+            &format!(
+                "splat_id: {}\nsplat_kind: world\nsplat_name: Ford Rook\nsplat_world:\n  type: npc\n  creature: {{id: {scout}}}\n",
+                crate::hermetic::new_uuid()
+            ),
+            "",
+        ).unwrap()
+    } else {
+        crate::library::note_text("Ford Wolf", "creature", None)
+    };
+    std::fs::write(&note, &source).unwrap();
+    let files = || [read(&manifest), read(&note), read(&campaign)];
+    let before = files();
     shell.update_and_notify(|root| {
         let app = &mut root.app;
         let library = &mut app.library;
@@ -8158,19 +8184,37 @@ fn undo_add_package_waits_for_the_copied_creature_in_a_draft() {
         library.register_copied_package(&mut app.campaigns);
     });
     loaded(&mut shell);
-    let files = || [read(&manifest), read(&wolf), read(&campaign)];
     let copied = files();
-    assert_ne!(before, copied[2]);
+    assert_ne!(before[2], copied[2]);
     let id = crate::content_workspace::note_id(&copied[1]).unwrap();
     assert_ne!(Some(id), crate::content_workspace::note_id(&source));
     let ford = shell.update_app(|app| {
-        app.encounters
-            .add_copy_to_draft(id, "Ford Wolf", 1)
-            .unwrap();
+        if let Some(scout) = npc_stat_block {
+            let active = app.campaigns.active_campaign().unwrap();
+            app.encounters.refresh_now(&active, app.campaigns.modules());
+            app.encounters.add_from_reader(id, 1).unwrap();
+            // Only the NPC belongs to the package. Its stat block stays in the SRD.
+            let row = app
+                .encounters
+                .open
+                .draft
+                .as_ref()
+                .unwrap()
+                .rows
+                .last()
+                .unwrap();
+            assert_ne!(id, scout);
+            assert_eq!(row.extra["npc_id"], id.to_string());
+            assert_eq!(row.creature.as_ref().unwrap().id, Some(scout));
+        } else {
+            app.encounters
+                .add_copy_to_draft(id, "Ford Wolf", 1)
+                .unwrap();
+        }
         app.encounters.open.id().unwrap()
     });
-    let undo = |shell: &mut Shell| {
-        let why = shell.update_app(|app| {
+    let try_undo = |shell: &mut Shell| {
+        shell.update_app(|app| {
             let step = app
                 .library
                 .acts
@@ -8187,7 +8231,10 @@ fn undo_add_package_waits_for_the_copied_creature_in_a_draft() {
                 |desk| &mut desk.library().0.acts,
                 step,
             )
-        });
+        })
+    };
+    let undo = |shell: &mut Shell| {
+        let why = try_undo(shell);
         assert_eq!(files(), copied);
         assert!(shell.read_app(|app| {
             app.campaigns
@@ -8197,9 +8244,9 @@ fn undo_add_package_waits_for_the_copied_creature_in_a_draft() {
         }));
         let why = why.expect("a draft or its Undo still needs the copy");
         assert!(why.contains("Deep Ford"), "{why}");
+        assert!(shell.read_app(|app| app.encounters.draft_uses_creature(id).is_some()));
         why
     };
-    assert!(shell.read_app(|app| app.encounters.draft_uses_creature(id).is_some()));
     assert!(undo(&mut shell).contains("roster"));
     let other = shell.update_app(|app| {
         app.encounters.new_encounter();
@@ -8214,6 +8261,27 @@ fn undo_add_package_waits_for_the_copied_creature_in_a_draft() {
         app.encounters.discard();
     });
     assert!(undo(&mut shell).contains("can restore a removed row"));
+    shell.update_app(|app| {
+        let acts = &mut app.encounters.acts;
+        let discard = acts
+            .newest_first()
+            .find(|act| act.undo.as_deref() == Some("Undo discard of Deep Ford"))
+            .unwrap()
+            .id;
+        acts.forget(discard);
+    });
+    assert_eq!(
+        shell.read_app(|app| app.encounters.draft_uses_creature(id)),
+        None
+    );
+    assert_eq!(try_undo(&mut shell), None);
+    assert_eq!(files(), before);
+    assert!(!shell.read_app(|app| {
+        app.campaigns
+            .modules()
+            .iter()
+            .any(|module| module.path == copy)
+    }));
     assert!(shell.read_app(|app| {
         app.encounters
             .editor(other)
