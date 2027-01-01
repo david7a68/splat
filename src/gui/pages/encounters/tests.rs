@@ -7374,12 +7374,21 @@ fn creature_finder_layout() {
         let whole = shell.expect_unclipped(notes);
         assert_eq!(scroll.offset().y, px(0.), "only the roster has moved");
         shell.read_root_window(|root, _, cx| {
+            use crate::gui::theme::{Type, TypeFace as _};
             let draft = root.app.encounters.open.draft.as_ref().unwrap();
             let words = draft.notes.as_str();
             for line in ["The tower leans over the river.", "The ferryman can help."] {
-                let at = words.find(line).unwrap();
-                let point = note.drawn_point(at + 2, cx).expect("the line is drawn");
-                assert!(whole.contains(&point), "{line} outside the field");
+                let at = words.find(line).unwrap() + 2;
+                // The text area draws the open paragraph. Markdown draws the rest.
+                let point = note
+                    .bounds_at(at, cx)
+                    .map(|bounds| bounds.origin)
+                    .or_else(|| note.drawn_point(at, cx))
+                    .unwrap_or_else(|| panic!("{line} is not drawn"));
+                assert!(
+                    whole.contains(&point) && point.y + Type::Prose.line_px() <= whole.bottom(),
+                    "{line} at {point:?} outside the field {whole:?}"
+                );
             }
         });
         shell.capture_layout("creature-finder-notes");
