@@ -177,29 +177,4 @@ impl Encounters {
         self.simulate_runs(rows);
         ids
     }
-
-    pub fn simulate_ended_run(&mut self, name: &str, ended: bool) {
-        const PATH: &str = "simulated.json";
-        let snapshot = self.read();
-        let rows = snapshot.runs.rows.iter();
-        let mut rows: Vec<_> = rows
-            .filter(|row| row.path != Path::new(PATH))
-            .cloned()
-            .collect();
-        if ended {
-            let template = snapshot
-                .templates
-                .iter()
-                .find(|template| template.name == name);
-            rows.push(SavedRunInfo {
-                id: Some(Uuid::new_v4()),
-                source: template.expect("a listed encounter").id,
-                round: 2,
-                label: "Round 2".into(),
-                saved_at: Some(crate::hermetic::now()),
-                ..SavedRunInfo::fixture(PATH, name.to_owned(), Standing::Ended)
-            });
-        }
-        self.simulate_runs(rows);
-    }
 }
