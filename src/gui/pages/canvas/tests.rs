@@ -467,7 +467,7 @@ fn canvas_layout() {
             shell.capture_step("world-canvas-25__duplicate");
             shell.replace_in("Canvas name", "Low/water?");
             shell.press("enter");
-            shell.expect_contains("/ cannot be in a name.");
+            shell.expect_contains("/ and ? cannot be in a name.");
             shell.capture_step("world-canvas-25__invalid");
             shell.click("Cancel");
             shell.choose_menu("More actions for Low water", "Remove canvas");
@@ -7167,9 +7167,9 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     assert_eq!(read(&mut shell, BOARD), original);
     shell.click("Card Mara Venn");
     shell.choose_menu("More actions for Low water", "Rename canvas…");
-    shell.replace_in("Canvas name", "High?water/");
+    shell.replace_in("Canvas name", "High?water/?");
     shell.press("enter");
-    shell.expect_contains("? cannot be in a name.");
+    shell.expect_contains("? and / cannot be in a name.");
     shell.replace_in("Canvas name", "Heist ?");
     shell.press("enter");
     shell.expect_contains("? cannot be in a name.");
