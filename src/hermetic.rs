@@ -54,6 +54,10 @@ mod open {
         splat::character::now()
     }
 
+    pub fn now_ms() -> i64 {
+        jiff::Timestamp::now().as_millisecond()
+    }
+
     pub fn file_time(path: &Path) -> Option<u64> {
         modified_time(&std::fs::metadata(path).ok()?)
     }
@@ -216,6 +220,10 @@ pub mod closed {
 
     pub fn now() -> u64 {
         NOW.get()
+    }
+
+    pub fn now_ms() -> i64 {
+        NOW.get() as i64 * 1000
     }
 
     /// Move the clock only while this test reads the app. File times stay fixed.

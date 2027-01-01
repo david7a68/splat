@@ -4,7 +4,7 @@ use super::*;
 
 /// The notes of the campaign by identity, those that do not parse too.
 pub(super) struct Files<'a> {
-    root: &'a Path,
+    pub root: &'a Path,
     paths: &'a HashMap<Uuid, Vec<String>>,
     pub links: &'a content::formats::Readable,
 }

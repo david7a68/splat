@@ -1,11 +1,12 @@
 //! Every write of a campaign file: it replaces only the bytes that Splat read, writes the file
 //! whole, and says why when it refuses.
 use crate::changes::{Change as Changed, Receipt, Side, changed, completed};
+use crate::history::{self, Old};
 use sha2::{Digest, Sha256};
 pub use splat_content::file_fault::{Act, Failed};
 use splat_content::file_fault::{FileFault, shown};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -156,6 +157,8 @@ pub enum Refusal {
     ReadOnly(Act),
     Unreadable(io::Error),
     Io(Failed),
+    /// The history has a fault, and these words would be gone for good.
+    NotKept(FileFault),
 }
 
 impl Refusal {
@@ -169,6 +172,7 @@ impl Refusal {
             Self::ReadOnly(act) => FileFault::read_only(*act, path).message(),
             Self::Unreadable(error) => FileFault::read(path, error).message(),
             Self::Io(failed) => failed.fault(path).message(),
+            Self::NotKept(fault) => history::not_kept(path, fault),
         }
     }
 
@@ -186,6 +190,7 @@ impl Refusal {
             Self::ReadOnly(act) => Some(FileFault::read_only(*act, path)),
             Self::Unreadable(error) => Some(FileFault::read(path, error)),
             Self::Io(failed) => Some(failed.fault(path)),
+            Self::NotKept(fault) => Some(fault.clone()),
         }
     }
 
@@ -231,16 +236,50 @@ fn one_file(refusal: Refusal) -> Refusal {
     }
 }
 
+/// What an action does with the words that it takes away, before it takes them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Loss {
+    /// The history keeps them. An ordinary save goes on when it cannot, and the DM hears of the
+    /// fault. A removal for good stops.
+    Keep,
+    /// The history keeps them, or the action stops: an Undo, or a chosen overwrite.
+    KeepOrStop,
+    /// The same bytes are in another file.
+    Copied,
+}
+
+impl Loss {
+    fn keep(self, old: &[Old<'_>], for_good: bool) -> Result<(), FileFault> {
+        match (self, history::keep(old)) {
+            (Self::Keep, Err(_)) if !for_good => Ok(()),
+            (_, kept) => kept,
+        }
+    }
+}
+
 pub fn write(path: &Path, expected: Option<&[u8]>, after: &[u8]) -> Written {
-    replace(path, expected.into(), Some(after), None).map(drop)
+    replace(path, expected.into(), Some(after), None, Loss::Keep).map(drop)
 }
 
 pub fn replace_seen(path: &Path, seen: &Print, after: &[u8]) -> Written {
-    replace(path, Seen::Print(seen), Some(after), None).map(drop)
+    replace(path, Seen::Print(seen), Some(after), None, Loss::Keep).map(drop)
+}
+
+/// The DM chose to replace the version that they saw.
+pub fn overwrite_seen(path: &Path, seen: &Print, after: &[u8]) -> Written {
+    replace(path, Seen::Print(seen), Some(after), None, Loss::KeepOrStop).map(drop)
 }
 
 pub fn remove_read(path: &Path, read: &[u8]) -> Written<Vec<u8>> {
-    replace(path, Seen::Bytes(read), None, None)
+    replace(path, Seen::Bytes(read), None, None, Loss::Keep)
+}
+
+/// The last step of a move by copy: `copy` has the same bytes, whole. The earlier versions go with
+/// them, as in `move_new`.
+pub fn remove_copied(path: &Path, copy: &Path, copied: &[u8]) -> Written<Vec<u8>> {
+    let gone = replace(path, Seen::Bytes(copied), None, None, Loss::Copied)?;
+    history::moved(path, copy);
+    Ok(gone)
 }
 
 /// Read the reviewed file for a move. Removal must still check the bytes it copied.
@@ -248,10 +287,10 @@ pub fn read_for_removal(path: &Path, seen: &Print) -> Written<Vec<u8>> {
     Seen::Print(seen).check_change(path, None)
 }
 
-/// Take back a file that Splat just made, while it holds what Splat wrote. It is gone for good,
-/// so the answer has no bytes for an Undo. To delete saved words, use `NoteDeletion`.
+/// Take back a file that Splat just made, while it holds what Splat wrote. To delete saved words,
+/// use `NoteDeletion`.
 pub fn remove_untouched_creation(path: &Path, written: &Print) -> Written {
-    replace(path, Seen::Print(written), None, None).map(drop)
+    replace(path, Seen::Print(written), None, None, Loss::Keep).map(drop)
 }
 
 /// A file in the Trash that can go back to its place.
@@ -298,7 +337,7 @@ pub fn discard(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written<Option<
     seen.check(path).map_err(one_file)?;
     let slot = bin.slot(path).map_err(|e| Refusal::io(Act::Trash, e))?;
     let into = slot.as_ref().map(|slot| slot.file.as_path());
-    if let Err(refusal) = replace(path, seen, None, into) {
+    if let Err(refusal) = replace(path, seen, None, into, Loss::Keep) {
         slot.iter().for_each(trash::Slot::forget);
         return Err(refusal);
     }
@@ -354,6 +393,7 @@ pub fn create_dated(path: &Path, bytes: &[u8], modified: Option<SystemTime>) -> 
 
 pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     rename_new(from, to)?;
+    history::moved(from, to);
     counted(from, Side::Unknown, Side::Absent);
     counted(to, Side::Absent, Side::Unknown);
     Ok(())
@@ -399,8 +439,23 @@ fn replace(
     expected: Seen<'_>,
     after: Option<&[u8]>,
     into: Option<&Path>,
+    loss: Loss,
 ) -> Result<Vec<u8>, Refusal> {
-    let staged = stage(path, expected, after).map_err(one_file)?;
+    let (before, staged) = stage(path, expected, after).map_err(one_file)?;
+    // A recording is too large to read, and a new file takes nothing.
+    if loss != Loss::Copied && matches!(expected, Seen::Bytes(_) | Seen::Print(_)) {
+        let before = before.as_slice();
+        let for_good = after.is_none() && into.is_none();
+        loss.keep(
+            &[Old {
+                path,
+                before,
+                after,
+            }],
+            for_good,
+        )
+        .map_err(Refusal::NotKept)?;
+    }
     let held = commit(path, expected, staged, into).map_err(one_file)?;
     completed(path);
     sync_parent(path);
@@ -533,7 +588,8 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
                 after: file.before.bytes(),
             })
         });
-        apply_into(&back.collect::<Result<Vec<_>, String>>()?, &mut [], folder)
+        let back = back.collect::<Result<Vec<_>, String>>()?;
+        apply_into(&back, &mut [], folder, Loss::KeepOrStop)
     }
 }
 
@@ -673,7 +729,7 @@ impl NoteDeletion {
                 });
                 Ok(())
             });
-        if let Err(why) = reserve.and_then(|()| apply_into(&edits, &mut slots, None)) {
+        if let Err(why) = reserve.and_then(|()| apply_into(&edits, &mut slots, None, Loss::Keep)) {
             // Keep the Trash record if a rollback could not put the file back.
             for reservation in slots {
                 if let Some(slot) = reservation.slot
@@ -751,7 +807,7 @@ impl DeletedNote {
                 after: note.before.clone(),
             },
         );
-        apply(&edits)?;
+        apply_into(&edits, &mut [], None, Loss::KeepOrStop)?;
         self.clear_trash();
         Ok(())
     }
@@ -760,7 +816,7 @@ impl DeletedNote {
         if let Some((identity, slot)) = &self.slot
             && Identity::of(&slot.file).ok().as_ref() == Some(identity)
             && let Some(bytes) = self.act.files()[0].before.as_deref()
-            && remove_read(&slot.file, bytes).is_ok()
+            && remove_copied(&slot.file, self.path(), bytes).is_ok()
         {
             slot.forget();
         }
@@ -789,7 +845,11 @@ impl FileAct<String, String> {
             return Some(Err(Refusal::Changed));
         }
         let now = held(path, file.after.bytes()).map_err(one_file);
-        Some(now.and_then(|now| write(path, now.as_deref(), file.before.as_bytes())))
+        let back = Some(file.before.as_bytes());
+        Some(now.and_then(|now| {
+            let now = now.as_deref().into();
+            replace(path, now, back, None, Loss::KeepOrStop).map(drop)
+        }))
     }
 }
 
@@ -819,7 +879,7 @@ impl FileAct<Option<String>, String> {
 
 /// All of the files, or none of them.
 pub fn apply<B: FileBytes, A: FileBytes>(changes: &[Change<B, A>]) -> Result<(), String> {
-    apply_into(changes, &mut [], None)
+    apply_into(changes, &mut [], None, Loss::Keep)
 }
 
 struct Reservation {
@@ -832,6 +892,7 @@ fn apply_into<B: FileBytes, A: FileBytes>(
     changes: &[Change<B, A>],
     slots: &mut [Reservation],
     folder: Option<&Path>,
+    loss: Loss,
 ) -> Result<(), String> {
     let mut paths = BTreeSet::new();
     let mut files = Vec::new();
@@ -849,6 +910,24 @@ fn apply_into<B: FileBytes, A: FileBytes>(
     }
     let staged = stage_all(&files, folder)?;
     let start = changes.len() - slots.len();
+    let moved = moves(changes);
+    let old = changes.iter().filter_map(|change| {
+        Some(Old {
+            path: &change.path,
+            before: change.before.bytes()?,
+            after: change.after.bytes(),
+        })
+    });
+    let old = old.filter(|old| !moved.contains_key(old.path));
+    let for_good = changes.iter().enumerate().any(|(index, change)| {
+        let trash = index
+            .checked_sub(start)
+            .and_then(|at| slots[at].slot.as_ref());
+        let goes = change.before.bytes().is_some() && change.after.bytes().is_none();
+        goes && trash.is_none() && !moved.contains_key(change.path.as_path())
+    });
+    loss.keep(&old.collect::<Vec<_>>(), for_good)
+        .map_err(|fault| format!("Nothing changed. {}", fault.message()))?;
     for (index, (change, temp)) in changes.iter().zip(staged).enumerate() {
         let reservation = index.checked_sub(start).map(|at| &mut slots[at]);
         let into = reservation
@@ -880,7 +959,7 @@ fn apply_into<B: FileBytes, A: FileBytes>(
             }
             let now = done.after.bytes().into();
             let back = stage(&done.path, now, done.before.bytes())
-                .and_then(|temp| commit(&done.path, now, temp, None));
+                .and_then(|(_, temp)| commit(&done.path, now, temp, None));
             if let Err(why) = back {
                 let why = why.words(display_path(&done.path, folder));
                 words.push_str(&format!(" Rollback needs repair: {why}"));
@@ -893,11 +972,28 @@ fn apply_into<B: FileBytes, A: FileBytes>(
             completed(&change.path);
         }
     }
+    for (from, to) in moved {
+        history::moved(from, to);
+    }
     let folders: BTreeSet<_> = paths.iter().filter_map(|path| path.parent()).collect();
     for folder in folders {
         let _ = sync_folder(folder);
     }
     Ok(())
+}
+
+/// The files that get a new name: one change makes the file, and another one removes the same bytes.
+fn moves<B: FileBytes, A: FileBytes>(changes: &[Change<B, A>]) -> BTreeMap<&Path, &Path> {
+    let made = changes
+        .iter()
+        .filter(|change| change.before.bytes().is_none());
+    let made = made.filter_map(|change| Some((change.after.bytes()?, change.path.as_path())));
+    let made: HashMap<_, _> = made.collect();
+    let gone = changes
+        .iter()
+        .filter(|change| change.after.bytes().is_none());
+    gone.filter_map(|change| Some((change.path.as_path(), *made.get(change.before.bytes()?)?)))
+        .collect()
 }
 
 pub fn sync_folder(path: &Path) -> io::Result<()> {
@@ -926,13 +1022,15 @@ fn staged(path: &Path, bytes: &[u8]) -> io::Result<NamedTempFile> {
 /// A new version of a file, whole and beside it, and its bytes.
 type Staged<'a> = Option<(TempPath, &'a [u8])>;
 
+/// The bytes that are there, and the new version.
 fn stage<'a>(
     path: &Path,
     expected: Seen<'_>,
     after: Option<&'a [u8]>,
-) -> Result<Staged<'a>, Refusal> {
-    expected.check_change(path, after)?;
-    beside(path, matches!(expected, Seen::Absent), after)
+) -> Result<(Vec<u8>, Staged<'a>), Refusal> {
+    let before = expected.check_change(path, after)?;
+    let staged = beside(path, matches!(expected, Seen::Absent), after)?;
+    Ok((before, staged))
 }
 
 fn beside<'a>(path: &Path, absent: bool, after: Option<&'a [u8]>) -> Result<Staged<'a>, Refusal> {
@@ -1030,6 +1128,14 @@ pub mod outside {
     pub fn create(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
         std::fs::create_dir_all(path.as_ref().parent().unwrap())?;
         write(path, bytes)
+    }
+
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "test builds only: another program gives a file a new name"
+    )]
+    pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+        std::fs::rename(from, to)
     }
 }
 

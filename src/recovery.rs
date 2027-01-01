@@ -1,6 +1,6 @@
 //! The local draft files: one for the campaign, one for Settings and a Library with no campaign.
 use crate::{StateContext, ui_state::Store};
-use splat_campaign::{campaign::Campaign, file_batch};
+use splat_campaign::{campaign::Campaign, file_batch, history::History};
 use splat_content::recovery::{Drafts, key};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -10,6 +10,8 @@ use uuid::Uuid;
 pub(crate) struct Recovery {
     pub global: Option<File>,
     pub campaign: Option<File>,
+    /// What Splat replaced or removed in the last 30 days, in any campaign.
+    pub history: Option<History>,
     owner: Option<(Uuid, PathBuf)>,
     pub next: f64,
     pub ready: (bool, bool),
@@ -179,6 +181,7 @@ impl File {
 
 impl Recovery {
     pub fn open(&mut self, store: &Store, campaign: Option<&Campaign>) {
+        self.history = store.history();
         self.global = File::read(store, None);
         self.follow(store, campaign);
     }

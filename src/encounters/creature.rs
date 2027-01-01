@@ -609,7 +609,11 @@ impl Encounters {
         let name = form.title().to_owned();
         let files = disk::Files::new(root, snapshot)?;
         let baseline = match save {
-            SaveCreature::Confirm => form.confirmed(&files)?.text,
+            SaveCreature::Confirm => {
+                let change = form.confirmed(&files)?;
+                splat_campaign::history::keep_first(&root.join(&change.path))?;
+                change.text
+            }
             SaveCreature::Check if form.on_disk() => {
                 form.check_disk(&files)?;
                 Some(form.source.clone())

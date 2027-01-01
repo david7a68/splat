@@ -168,6 +168,12 @@ impl Repair {
         if !self.accepts(campaign, review) {
             return false;
         }
+        if matches!(self.file, File::Changed(_))
+            && let Err(why) = splat_campaign::history::keep_first(&campaign.path.join(&self.path))
+        {
+            self.file = File::SaveFailed(why);
+            return false;
+        }
         if let File::Changed(disk) = std::mem::replace(&mut self.file, File::Current) {
             self.baseline = disk.into_string();
         }

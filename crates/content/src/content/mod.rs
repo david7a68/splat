@@ -367,10 +367,20 @@ impl FileId {
     }
 }
 
+/// The id that a note of any kind claims: an entry, or a session.
+pub fn claimed_id(text: &str) -> Option<Uuid> {
+    let mut fields = ["splat_id", "session_id"].into_iter();
+    fields.find_map(|field| id_in(text, field).named())
+}
+
 pub fn file_id(text: &str) -> FileId {
+    id_in(text, "splat_id")
+}
+
+fn id_in(text: &str, field: &str) -> FileId {
     let id = |raw: &str| Uuid::parse_str(raw.trim()).ok().filter(|id| !id.is_nil());
     if let Ok(front) = front(text) {
-        return match front.fields.get("splat_id") {
+        return match front.fields.get(field) {
             None => FileId::NoId,
             Some(value) => value
                 .as_str()
@@ -384,7 +394,7 @@ pub fn file_id(text: &str) -> FileId {
     }
     let named = lines
         .take_while(|line| line.trim() != "---")
-        .find_map(|line| line.strip_prefix("splat_id:"))
+        .find_map(|line| line.strip_prefix(field)?.strip_prefix(':'))
         .and_then(|raw| match serde_yaml_ng::from_str::<Value>(raw) {
             Ok(Value::String(raw)) => id(&raw),
             _ => None,

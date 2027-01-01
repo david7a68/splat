@@ -3,6 +3,7 @@
 use crate::sessions::page::{Notebook, play::SessionPlace};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
+use splat_campaign::history::History;
 use splat_content::file_fault;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -120,6 +121,9 @@ fn entries<'de, D: Deserializer<'de>, V: DeserializeOwned>(
 #[derive(Default)]
 pub struct Store {
     path: Option<PathBuf>,
+    /// A test's history covers only the files of that test.
+    #[cfg(test)]
+    root: PathBuf,
     saved: UiState,
 }
 
@@ -140,10 +144,28 @@ impl Store {
 
     #[cfg(test)]
     pub fn at(path: PathBuf) -> Self {
+        let root = path.parent().unwrap().to_owned();
+        Self::under(root, path)
+    }
+
+    #[cfg(test)]
+    pub fn under(root: PathBuf, path: PathBuf) -> Self {
         Self {
             path: Some(path),
+            root,
             ..Self::default()
         }
+    }
+
+    /// The history of each file that Splat changes, beside the drafts. A session folder can be
+    /// anywhere, so its root is the whole disk.
+    pub fn history(&self) -> Option<History> {
+        #[cfg(test)]
+        let root = &self.root;
+        #[cfg(not(test))]
+        let root = Path::new("/");
+        let folder = self.path.as_ref()?.parent()?;
+        Some(History::open(folder, root, crate::hermetic::now_ms))
     }
 
     /// Recovery lives on this computer, outside the campaign and its sync folder.

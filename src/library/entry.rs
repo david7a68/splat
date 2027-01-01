@@ -7,7 +7,10 @@ use crate::link_rename::{
     LinkEdits, Linking, OwnWords, Place, PlannedEdits, Renames, Shows, by_name, kept_links,
 };
 use splat::content::links::RelativePath;
-use splat_campaign::file_batch::{FileAct, NoteDeletion, Print};
+use splat_campaign::{
+    file_batch::{FileAct, NoteDeletion, Print},
+    history,
+};
 use splat_content_ui::requests::Ask;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -1146,6 +1149,16 @@ impl Library {
                 self.focus = Some(Focus::Gap(field.label));
             }
             return;
+        }
+        let over = match &change {
+            DiskChange::Changed(_) => Some((&note.owner, note.path.as_str())),
+            DiskChange::Moved { owner, path, .. } => Some((owner, path.as_str())),
+            _ => None,
+        };
+        if let Some(file) = over.and_then(|(owner, path)| Some(owner.root()?.join(path)))
+            && let Err(why) = history::keep_first(&file)
+        {
+            return self.acts.refuse(why);
         }
         self.disk = None;
         match change {

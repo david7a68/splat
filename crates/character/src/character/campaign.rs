@@ -246,6 +246,14 @@ impl EntitySnapshot {
         let plan = self.plan(campaign, destinations, shown, manifest, shared)?;
         let character_path = plan.last().unwrap().path.clone();
         Note::check_packages(plan.iter())?;
+        // The DM chose to replace their own edits, so the history has them before the first write.
+        for n in &plan {
+            if let (Mode::Generated(true), Some(previous)) = (&n.mode, &n.previous)
+                && !same_but_read_time(previous, &n.text)
+            {
+                splat_campaign::history::keep_first(&n.path)?;
+            }
+        }
         for n in plan {
             if let Mode::Generated(edited) = n.mode
                 && let Some(previous) = &n.previous
@@ -624,6 +632,15 @@ mod tests {
         assert!(error.contains("Example.md"), "{error}");
         assert_eq!(tree(root.path()), before, "the first file goes back");
         read_only(false);
+        // Without the history, the DM's edits do not go.
+        let config = tempfile::tempdir().unwrap();
+        let history = config.path().join("history.sqlite");
+        fs::create_dir(&history).unwrap();
+        let open = splat_campaign::history::History::open(config.path(), root.path(), || 0);
+        let error = replace(&now).unwrap_err().to_string();
+        assert!(error.contains("history.sqlite"), "{error}");
+        assert_eq!(tree(root.path()), before, "no copy and no change");
+        fs::remove_dir(&history).unwrap();
         // Other line endings are the same version.
         let item_words = fs::read_to_string(&item).unwrap().replace('\n', "\r\n");
         fs::write(&item, &item_words).unwrap();
@@ -632,6 +649,7 @@ mod tests {
         assert_eq!(bytes, [item_words.into_bytes(), words]);
         for (path, words) in [(&item, "hums"), (&creature, "owes")] {
             assert!(!fs::read_to_string(path).unwrap().contains(words));
+            assert_eq!(open.list(Some((path, &|_| false)), None).unwrap().len(), 1);
         }
         // With no edited file left, there is nothing to ask about.
         record.initial.hp = 9;

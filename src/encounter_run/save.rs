@@ -64,9 +64,10 @@ impl Storage {
 
     fn write(&self, bytes: &[u8], confirmed: Option<&Print>) -> Result<(), Fault> {
         // Only the first write makes the folder: one that went stays the DM's to put back.
-        let written = match confirmed.or_else(|| self.seen()) {
-            Some(seen) => file_batch::replace_seen(&self.path, seen, bytes),
-            None => file_batch::write(&self.path, None, bytes),
+        let written = match (confirmed, self.seen()) {
+            (Some(shown), _) => file_batch::overwrite_seen(&self.path, shown, bytes),
+            (None, Some(seen)) => file_batch::replace_seen(&self.path, seen, bytes),
+            (None, None) => file_batch::write(&self.path, None, bytes),
         };
         match written {
             Ok(()) => Ok(()),

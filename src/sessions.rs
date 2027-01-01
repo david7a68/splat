@@ -427,7 +427,7 @@ fn transfer_file(source: &Path, target: &Path) -> Result<(), String> {
     }
     let bytes = fs::read(source).map_err(not_moved)?;
     file_batch::create(target, &bytes).map_err(not_moved)?;
-    file_batch::remove_read(source, &bytes).map_err(|refusal| {
+    file_batch::remove_copied(source, target, &bytes).map_err(|refusal| {
         let target = target.display();
         format!(
             "{} A copy is in {target}. Both files were kept.",

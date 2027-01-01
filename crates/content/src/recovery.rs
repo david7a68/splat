@@ -65,6 +65,16 @@ pub mod key {
             || slot && (group == Some("rest") || key.starts_with(LIBRARY_SOURCE))
     }
 
+    /// The name of the form, for the DM.
+    pub fn words(key: &str) -> String {
+        let named = |part: &&str| {
+            part.parse::<u64>().is_err()
+                && super::Uuid::try_parse(part.trim_end_matches('+')).is_err()
+        };
+        let form: Vec<_> = key.split('/').filter(named).collect();
+        form.join(" ").replace('-', " ").replace("npc", "NPC")
+    }
+
     pub fn source(slot: usize) -> String {
         format!("{LIBRARY_SOURCE}{slot}")
     }
@@ -381,10 +391,7 @@ impl Drafts {
         self.unread.insert(spare, value);
         self.entries.remove(key);
         self.changed = true;
-        let named = |part: &&str| part.parse::<u64>().is_err() && Uuid::try_parse(part).is_err();
-        let form: Vec<_> = key.split('/').filter(named).collect();
-        let form = form.join(" ").replace('-', " ").replace("npc", "NPC");
-        self.unread_forms.push(form);
+        self.unread_forms.push(key::words(key));
     }
 
     /// The end of one round of claims. An entry its editor did not claim waits again.
@@ -446,6 +453,29 @@ impl Drafts {
     pub fn unread_forms(&self) -> &[String] {
         &self.unread_forms
     }
+}
+
+/// A draft that one version of a draft file has and the next one has not, or has with other work.
+pub struct Replaced {
+    pub key: String,
+    pub before: Value,
+    pub after: Option<Value>,
+}
+
+/// What a write of a draft file takes away, for the history. Nothing for a file with no drafts.
+pub fn replaced(before: &[u8], after: Option<&[u8]>) -> Option<Vec<Replaced>> {
+    #[derive(Deserialize)]
+    struct Entries {
+        entries: BTreeMap<String, Value>,
+    }
+    let read = |bytes| serde_json::from_slice::<Entries>(bytes).ok();
+    let old = read(before)?.entries;
+    let mut new = after.and_then(read).map(|file| file.entries);
+    let changed = old.into_iter().filter_map(|(key, before)| {
+        let after = new.as_mut().and_then(|new| new.remove(&key));
+        (after.as_ref() != Some(&before)).then_some(Replaced { key, before, after })
+    });
+    Some(changed.collect())
 }
 
 #[cfg(test)]

@@ -21,7 +21,7 @@ use formats::Story;
 pub use splat_campaign::timeline::*;
 use splat_campaign::{
     campaign::{Campaign, CampaignFiles},
-    file_batch, party_hp,
+    file_batch, history, party_hp,
 };
 use splat_content::{file_fault::FileFault, recovery};
 use splat_content_ui::note_draft::SaveDeadline;
@@ -1063,6 +1063,10 @@ impl Book {
     /// Write the draft over the file that the DM compared it with, after the DM confirmed it.
     pub fn overwrite(&mut self, draft: &str, disk: &str) {
         if self.conflict() && self.text() == draft {
+            let kept = self.path.as_deref().map_or(Ok(()), history::keep_first);
+            if let Err(why) = kept {
+                return self.acts.refuse(why);
+            }
             self.write(Some(disk.as_bytes().to_vec()), draft.to_owned());
         }
     }
