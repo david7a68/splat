@@ -34,7 +34,15 @@ pub struct Armed {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Allowance {
     Attack(u64),
-    Turn { round: u64, current: String },
+    Strike {
+        id: u64,
+        round: u64,
+        current: String,
+    },
+    Turn {
+        round: u64,
+        current: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -805,7 +813,13 @@ impl Run {
             let commands = self.uses_of(actor, usage, &first.commands);
             if !commands.is_empty() {
                 first.commands.extend(commands);
-                first.used.push(usage.clone());
+                // A save printed in this attack shares its cost. The next attack has its own id.
+                let mut paid = usage.clone();
+                if let Allowance::Strike { round, current, .. } = paid.allowance {
+                    first.used.push(usage.clone());
+                    paid.allowance = Allowance::Turn { round, current };
+                }
+                first.used.push(paid);
             }
         }
         if let Some((caster, name)) = cast {
@@ -913,10 +927,15 @@ impl Run {
                 || matches!(link, RollLink::SaveDc { .. })
                 || occurrence.spell().is_some();
             let allowance = match self.current() {
-                Some(current) if shared => Allowance::Turn {
-                    round: self.state.round,
-                    current: self.rows()[current].key.clone(),
-                },
+                Some(current) if shared || is_attack(&link) => {
+                    let round = self.state.round;
+                    let current = self.rows()[current].key.clone();
+                    if shared {
+                        Allowance::Turn { round, current }
+                    } else {
+                        Allowance::Strike { id, round, current }
+                    }
+                }
                 _ => Allowance::Attack(id),
             };
             Box::new(Usage {
@@ -4120,14 +4139,18 @@ mod tests {
 
     #[test]
     fn repeating_a_bonus_attack_spends_its_own_daily_use() {
-        let mut run = started();
-        let claw = "Claw (3/Day). Melee Attack Roll: +4. Hit: 7 (2d6) Slashing damage.";
+        let claw = "Claw (3/Day). Melee Attack Roll: +4. Hit: 7 (2d6) Slashing damage, and the target must make a DC 12 Constitution saving throw.";
         let body = format!(
             "## Actions\n\nClaw. Melee Attack Roll: +4. Hit: 3 (1d6) Slashing damage.\n\n## Bonus Actions\n\n{claw}\n\n## Source text\n\n{claw}"
         );
-        let row = run.fixture_row(ACTOR);
-        row.conditions = super::super::effect::from_stat_block(&body);
-        Arc::make_mut(&mut row.definition).body = body.into();
+        let fight = || {
+            let mut run = started();
+            let row = run.fixture_row(ACTOR);
+            row.conditions = super::super::effect::from_stat_block(&body);
+            Arc::make_mut(&mut row.definition).body = body.clone().into();
+            run
+        };
+        let mut run = fight();
         let left = |run: &Run| run.row(ACTOR).conditions[0].words();
         let claws = run.chips(ACTOR);
         assert_eq!(
@@ -4159,6 +4182,42 @@ mod tests {
         run.target(2, None);
         assert_eq!(run.strike().unwrap().row, 2);
         assert_eq!(left(&run), "Claw 1 of 3");
+
+        // The hit and the save printed in the same Claw share its use. Another hit does not.
+        let mut run = fight();
+        with_field(
+            &mut run,
+            1,
+            "splat_stats",
+            "constitution",
+            serde_yaml_ng::from_str("value: 10").unwrap(),
+        );
+        let save = dice_text::find(claw, "Claw")
+            .into_iter()
+            .map(|span| span.link)
+            .find(|link| matches!(link, RollLink::SaveDc { dc: 12, .. }))
+            .unwrap();
+        for (remaining, hp) in [("Claw 2 of 3", 15), ("Claw 1 of 3", 10)] {
+            run.select(ACTOR);
+            run.arm_by_number(2);
+            run.faces([15, 2, 3]);
+            run.target(1, None);
+            run.enter();
+            assert_eq!(run.row(1).hp(), Some(hp));
+            assert_eq!(left(&run), remaining);
+            run.arm(
+                ACTOR,
+                save.clone(),
+                claws[1].occurrence,
+                Mode::Normal,
+                false,
+            );
+            run.faces([3]);
+            run.target(1, None);
+            assert_eq!(run.save_outcome(1).as_deref(), Some("Failed (3)"));
+            assert_eq!(left(&run), remaining, "the hit paid for this save");
+            run.disarm();
+        }
     }
 
     /// The first roll spends what the stat block gives the action, one time.
