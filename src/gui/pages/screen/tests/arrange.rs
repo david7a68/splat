@@ -600,13 +600,24 @@ fn grids_tiles_and_tabs_are_added_named_and_removed() {
     // Two entries of one name: each row names its source.
     let npc = shell.world_entry("NPCs/Cinder Wolf.md", "npc", "");
     shell.reload_index(Some(npc));
+    shell.screen_reader();
     for add in ["Add tile", "Add tab"] {
         shell.click_through(&[add, "Entry"]);
         shell.type_text("cinder wolf");
         let row = crate::gui::kit::probe::unique_name(|name| {
             name.starts_with("Cinder Wolf · ") && name.contains("Campaign")
         });
-        shell.click(&row.expect("the campaign's own"));
+        let row = row.expect("the campaign's own");
+        refuse_pin_write(&mut shell, |shell| shell.click(&row));
+        shell.expect_accessible_toggle("Button", &row, "True");
+        shell.expect_unclipped(&row);
+        shell.capture_step(if add == "Add tile" {
+            "screen-arrange-pin__01-tile-refused"
+        } else {
+            "screen-arrange-pin__02-tab-refused"
+        });
+        shell.press("enter");
+        shell.expect_no_target("Search entries to pin", "the retry succeeded");
         assert!(
             file.read_to_string().unwrap().contains(&npc.to_string()),
             "{add}"
@@ -663,6 +674,31 @@ fn grids_tiles_and_tabs_are_added_named_and_removed() {
     write_screen(&mut shell, &outside);
     shell.expect_no_target("id:arrange-entry-search", "the search ends");
     file.expect_bytes(outside.as_bytes(), "and adds nothing");
+
+    // A submitted write can discover the missing destination before the file poll.
+    let other_grid = NO_LOOKUP.replace(r#""id": "table""#, r#""id": "other""#);
+    let answers = [("Add tab", &outside), ("Add tile", &other_grid)].map(|(add, changed)| {
+        write_screen(&mut shell, NO_LOOKUP);
+        shell.press("alt-1");
+        if add == "Add tab" {
+            click_in(&mut shell, "party", add);
+        } else {
+            shell.click(add);
+        }
+        shell.click("Entry");
+        shell.type_text("cinder wolf");
+        shell.expect_focus("Search entries to pin");
+        let entry = shell.target_starting("Cinder Wolf · NPC · Campaign");
+        shell.expect_unclipped(&entry);
+        let message = "DM screen.json changed outside Splat. Your last change was not saved.";
+        shell.expect_absent(message, "no previous refusal");
+        fs::write(&file.0, changed).unwrap();
+        shell.press("enter");
+        file.expect_bytes(changed.as_bytes(), add);
+        shell.expect_no_target("Search entries to pin", "the destination is gone");
+        painted(&mut shell).contains(message)
+    });
+    assert_eq!(answers, [true, true], "explain both Add tab and Add tile");
 
     // A tile goes into the gap under the pointer or nowhere: a sync makes the gap too small.
     let gap = |party: u16| {
@@ -829,14 +865,21 @@ fn a_tile_goes_to_another_grid() {
         shell.capture_step("screen-send__03-moved");
         shell.click("Show");
         shell.expect_grid("Table copy", "Show goes to the tile");
-        shell.expect_tile_focus("party", "with the keyboard");
+        let sent = shell.read_app(|app| {
+            let copy = &app.screen.screen().unwrap().grids[1];
+            let mut tiles = copy.tiles.iter();
+            let party = tiles.find(|tile| tile.title() == "Party").unwrap();
+            party.id.clone()
+        });
+        assert_ne!(sent, "party", "the removed Party keeps its own key");
+        shell.expect_tile_focus(&sent, "with the keyboard");
         shell.press("ctrl-z");
         file.expect_bytes(&before, "one Undo for both grids");
         shell.expect_grid("Table", "Undo shows where the tile is again");
         shell.expect_tile_focus("party", "with the keyboard");
         shell.press("ctrl-shift-z");
         shell.expect_grid("Table copy", "and so does Redo");
-        shell.expect_tile_focus("party", "with the keyboard");
+        shell.expect_tile_focus(&sent, "with the keyboard");
         shell.click("Add tile");
         shell.click(Query::menu("Empty tile"));
         shell.click("Tile actions for “Empty tile”");

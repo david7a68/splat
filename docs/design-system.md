@@ -6007,6 +6007,8 @@ write names its target and changes the newest valid layout; a target that is gon
     where they are free, else the first free place of its size (`DmScreen::send_tile`). The page stays, the next
     tile has the keyboard, and `Show` in the result goes to the tile and its tab. One Undo puts both grids back. A grid
     that has Lookup takes no second one, and the item says so.
+    Settings drafts follow their tile through a move, Undo, Redo and **Put the layout back**. A removed
+    tile in a copied grid keeps its own drafts, even if the original tile moves into its place.
   - **Keys.** On a focused tile the arrows move it, Shift with an arrow changes its span, and Delete removes it.
     Keep the move and resize keys in view beside Lookup.
     Delete on a tab of its title line removes only that tab.
@@ -6252,10 +6254,14 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   stack in one column, a drop adds a tab only. Use the map to choose free space.
 - At confirmation, check that the chosen file still holds the entry. If the file is gone, name it,
   leave the grid as it was and keep the map or search open. Enter never chooses a different result
-  after a scan removes the selection.
+  after a scan removes the selection. If Splat cannot write `DM screen.json`, show the reason in the
+  search and keep the words and selected file for another try. In Arrange and Play, if the destination
+  grid or tile is gone or the tab to replace has changed, close the search and show the reason on the page.
+  A later change of layout ends the Play search.
 - A pin to a section of a named note needs one heading of that name. Check it again when the DM pins it.
   A Section tile for this session can name a heading before the DM writes it. When the layout changed, say
-  `The grid changed. Refresh the map and choose again.`
+  `The grid changed. Refresh the map and choose again.` The grid menu waits for **Refresh map** too.
+  Refresh keeps the chosen grid even if it moved. When it is gone, ask the DM to choose another grid.
 - On the DM screen, bring the chosen tile into view. On another page, the result says
   `Pinned “Aboleth” to the DM screen, with “Party” in Table.` with **Show**, which goes to that tab, and Undo.
   For an entry that the tile had, it says `“Aboleth” is on the DM screen, with “Party” in Table.`

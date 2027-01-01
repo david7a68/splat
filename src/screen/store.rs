@@ -409,6 +409,8 @@ struct Step {
     id: ResultOrder,
     object: String,
     sides: Sides,
+    /// The exact keys on either side, including every move in a layout reset.
+    moves: Vec<(TileKey, TileKey)>,
     undone: bool,
     /// The tab that an Undo shows again.
     shows: Option<(TileKey, Option<String>)>,
@@ -443,6 +445,8 @@ struct RefusedUndo {
 struct Visit {
     start: Screen,
     left: Screen,
+    /// Current key to key at the start of Arrange. Removal leaves a draft at its last key.
+    back: HashMap<TileKey, TileKey>,
     /// Whether the visit has a step. The first act, Undo or Redo of the step decides it: the visit
     /// has what the DM does on the page to a layout that the visit left.
     steps: HashMap<ResultOrder, bool>,
@@ -489,29 +493,8 @@ pub struct DmScreen {
     pub turned: Option<Turned>,
     /// The tiles that went to another grid since the page looked, each with its key there.
     pub moved: Vec<(TileKey, TileKey)>,
-}
-
-/// The tiles that one act took to another grid. A tile keeps its tabs there, but it can have
-/// another id.
-fn moved(before: &Screen, now: &Screen) -> Vec<(TileKey, TileKey)> {
-    let new = |from: &Screen, to: &Screen| -> Vec<(TileKey, Vec<Tab>)> {
-        let tiles = to.grids.iter().flat_map(|grid| {
-            let key = |tile: &Tile| TileKey {
-                grid: grid.id.clone(),
-                tile: tile.id.clone(),
-            };
-            grid.tiles
-                .iter()
-                .map(move |tile| (key(tile), tile.tabs.clone()))
-        });
-        tiles.filter(|(key, _)| from.tile(key).is_none()).collect()
-    };
-    let (gone, mut came) = (new(now, before), new(before, now));
-    let pairs = gone.into_iter().filter_map(|(from, tabs)| {
-        let at = came.iter().position(|(_, there)| *there == tabs)?;
-        Some((from, came.swap_remove(at).0))
-    });
-    pairs.collect()
+    /// Moved and removed tiles keep their keys until their history ends.
+    owners: HashMap<TileKey, TileKey>,
 }
 
 impl Default for DmScreen {
@@ -536,6 +519,7 @@ impl Default for DmScreen {
             show: None,
             turned: None,
             moved: Vec::new(),
+            owners: HashMap::new(),
         }
     }
 }
@@ -581,6 +565,11 @@ impl DmScreen {
             self.key_run = None;
             self.original = None;
             self.order.clear();
+            // Arrange can still reset after an outside save of the same layout.
+            // The visit can bring back a tile even after its own Undo ends.
+            if self.visit.is_none() {
+                self.owners.clear();
+            }
             self.refused.clear();
             self.take(bytes);
         } else if self.read.is_err() {
@@ -700,11 +689,7 @@ impl DmScreen {
             (None, None) => Ok(()),
         };
         let Err(refusal) = written else {
-            let before = self.read.clone();
             self.take(bytes);
-            if let (Ok(before), Ok(now)) = (&before, &self.read) {
-                self.moved.extend(moved(before, now));
-            }
             return Ok(());
         };
         self.read_file();
@@ -805,13 +790,14 @@ impl DmScreen {
         redo: Redo,
         change: impl FnOnce(&mut Screen) -> Result<(&'static str, String), String>,
     ) -> Result<(), String> {
-        self.act_by(By::Pointer, shows, redo, change)
+        self.act_by(By::Pointer, shows, Vec::new(), redo, change)
     }
 
     fn act_by(
         &mut self,
         by: By,
         shows: Option<Selection>,
+        moves: Vec<(TileKey, TileKey)>,
         redo: Redo,
         change: impl FnOnce(&mut Screen) -> Result<(&'static str, String), String>,
     ) -> Result<(), String> {
@@ -857,7 +843,7 @@ impl DmScreen {
         }
         self.replaced(&told.object);
         let id = ResultOrder::step(HasUndo::Now);
-        self.visited(id, &told.grid, &told.before, &told.after);
+        self.visited(id, &told.grid, &told.before, &told.after, &moves);
         if by == By::Arrow {
             self.key_run = Some(KeyRun {
                 step: id,
@@ -875,6 +861,7 @@ impl DmScreen {
                 now: told.after,
                 other: told.before,
             },
+            moves,
             undone: false,
             shows: shows.map(|shown| (shown.tile, shown.tab)),
         };
@@ -971,7 +958,10 @@ impl DmScreen {
             self.order_back(order);
         }
         self.follow_order(&next);
-        self.visited(step.id, &sides.grid, &sides.now, &sides.other);
+        for (from, to) in &mut step.moves {
+            std::mem::swap(from, to);
+        }
+        self.visited(step.id, &sides.grid, &sides.now, &sides.other, &step.moves);
         self.key_run = None;
         self.select = shows;
         self.turned = Some(turned);
@@ -1009,7 +999,34 @@ impl DmScreen {
     /// A step was made, undone or made again. The visit has it when it had the step before, or when
     /// the DM is on the page and meets the step for the first time. It has none that stands on
     /// something from another page or program.
-    fn visited(&mut self, id: ResultOrder, grid: &str, before: &Part, after: &Part) {
+    fn visited(
+        &mut self,
+        id: ResultOrder,
+        grid: &str,
+        before: &Part,
+        after: &Part,
+        moves: &[(TileKey, TileKey)],
+    ) {
+        // A reset can bring back a removed tile. It can acquire its first draft
+        // then, before Undo moves another tile back into the same grid.
+        if let Part::Tiles(tiles) = before {
+            for (key, tile) in tiles {
+                if tile.is_some() && self.tile(key).is_none() {
+                    self.owners
+                        .entry(key.clone())
+                        .or_insert_with(|| key.clone());
+                }
+            }
+        }
+        self.moved.extend_from_slice(moves);
+        for (from, to) in moves {
+            let owner = self
+                .owners
+                .entry(from.clone())
+                .or_insert_with(|| from.clone())
+                .clone();
+            self.owners.insert(to.clone(), owner);
+        }
         let Some(visit) = &mut self.visit else { return };
         let mut left = visit.left.clone();
         let has = visit.steps.entry(id).or_insert(self.here);
@@ -1017,6 +1034,12 @@ impl DmScreen {
             *has && before.stands(&left, grid) && after.put(grid, &self.order, &mut left).is_ok();
         if *has {
             visit.left = left;
+            for (from, to) in moves {
+                let start = visit.back.remove(from).unwrap_or_else(|| from.clone());
+                if start != *to {
+                    visit.back.insert(to.clone(), start);
+                }
+            }
         }
     }
 
@@ -1027,6 +1050,7 @@ impl DmScreen {
         self.visit = start.map(|start| Visit {
             start: start.clone(),
             left: start.clone(),
+            back: HashMap::new(),
             steps: HashMap::new(),
         });
     }
@@ -1049,9 +1073,15 @@ impl DmScreen {
         if let Some(why) = self.layout_waits() {
             return Err(why.to_owned());
         }
-        let start = self.visit.as_ref().map(|visit| visit.start.clone());
-        self.act(None, Redo::NoWords, |screen| {
-            *screen = start.ok_or_else(gone)?;
+        let visit = self.visit.as_ref().ok_or_else(gone)?;
+        let start = visit.start.clone();
+        let moves = visit
+            .back
+            .iter()
+            .map(|(from, to)| (from.clone(), to.clone()))
+            .collect();
+        self.act_by(By::Pointer, None, moves, Redo::NoWords, |screen| {
+            *screen = start;
             Ok((PUT_BACK, "the layout".to_owned()))
         })
     }
@@ -1199,7 +1229,7 @@ impl DmScreen {
     }
 
     pub fn place_tile(&mut self, key: &TileKey, to: Place, by: By) -> Result<(), String> {
-        self.act_by(by, None, Redo::NoWords, |screen| {
+        self.act_by(by, None, Vec::new(), Redo::NoWords, |screen| {
             let tile = screen.tile_mut(key)?;
             let resized = tile.place.span != to.span;
             tile.place = to;
@@ -1216,7 +1246,7 @@ impl DmScreen {
         titles: String,
         by: By,
     ) -> Result<(), String> {
-        self.act_by(by, None, Redo::NoWords, |screen| {
+        self.act_by(by, None, Vec::new(), Redo::NoWords, |screen| {
             for (tile, place) in places {
                 let grid = grid.to_owned();
                 screen.tile_mut(&TileKey { grid, tile })?.place = place;
@@ -1227,21 +1257,38 @@ impl DmScreen {
 
     /// The tile goes to another grid: to the same cells where they are free, else to the first free
     /// place of its size. Answers the tile there.
-    pub fn send_tile(&mut self, key: &TileKey, to: &str) -> Result<TileKey, String> {
+    pub fn send_tile(
+        &mut self,
+        key: &TileKey,
+        to: &str,
+        drafts: impl Iterator<Item = TileKey>,
+    ) -> Result<TileKey, String> {
         let mut sent = TileKey {
             grid: to.to_owned(),
             tile: key.tile.clone(),
         };
-        self.act(None, Redo::NoWords, |screen| {
+        // A copied grid can have the same tile and tab ids, even after the copy was
+        // removed. Its settings can still be waiting in recovery. Undo also needs its keys.
+        let drafts: std::collections::HashSet<_> = drafts.collect();
+        let owner = self.owners.get(key).unwrap_or(key);
+        let taken = |dest: &TileKey| {
+            self.tile(dest).is_some()
+                || drafts.contains(dest)
+                || self.owners.get(dest).is_some_and(|held| held != owner)
+        };
+        if taken(&sent) {
+            sent.tile = new_id();
+            if taken(&sent) {
+                return Err("This tile already has settings here. Try moving it again.".to_owned());
+            }
+        }
+        let moves = vec![(key.clone(), sent.clone())];
+        self.act_by(By::Pointer, None, moves, Redo::NoWords, |screen| {
             let from = &mut screen.grid_mut(&key.grid)?.tiles;
             let at = from.iter().position(|tile| tile.id == key.tile);
             let mut tile = from.remove(at.ok_or_else(gone)?);
             let grid = screen.grid_mut(to)?;
-            // A copy of a grid has the ids of its tiles.
-            if grid.tile(&tile.id).is_some() {
-                tile.id = new_id();
-                sent.tile.clone_from(&tile.id);
-            }
+            tile.id.clone_from(&sent.tile);
             tile.place = grid.room_for(tile.place);
             let title = quoted(tile.title());
             grid.tiles.push(tile);

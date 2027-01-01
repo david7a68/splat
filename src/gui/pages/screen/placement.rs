@@ -363,7 +363,14 @@ impl Rows {
     }
 }
 
+/// The play grid is only a preview when the chosen grid disappeared during a refresh.
+enum Destination {
+    Chosen,
+    Missing,
+}
+
 pub(super) struct Picker {
+    destination: Destination,
     shown: ShownGrid,
     kind: Kind,
     /// The original entry, even after a new index or a refresh of the grid.
@@ -398,10 +405,23 @@ impl Picker {
         self.reveal.set(true);
     }
 
-    fn selection(&self, root: &SplatRoot) -> Result<&Zone, &'static str> {
-        if self.shown.revision != root.app.screen.revision() {
-            return Err(CHANGED);
+    fn grid_id(&self) -> Option<&str> {
+        match self.destination {
+            Destination::Chosen => Some(&self.shown.grid.id),
+            Destination::Missing => None,
         }
+    }
+
+    fn stale(&self, root: &SplatRoot) -> Option<&'static str> {
+        (self.shown.revision != root.app.screen.revision()).then_some(CHANGED)
+    }
+
+    fn selection(&self, root: &SplatRoot) -> Result<&Zone, &'static str> {
+        if let Some(why) = self.stale(root) {
+            return Err(why);
+        }
+        self.grid_id()
+            .ok_or("That grid is gone. Choose another grid.")?;
         self.zones
             .get(self.at)
             .ok_or("Choose a grid with room for this tab.")
@@ -456,6 +476,7 @@ pub(crate) fn open(
         return;
     };
     let mut picker = Picker {
+        destination: Destination::Chosen,
         shown: shown.clone(),
         file: super::pinned_entry(root, &kind).and_then(|(index, at)| index.entry_file(at)),
         kind,
@@ -898,6 +919,44 @@ fn map(
         .into_any_element()
 }
 
+/// A menu item names a grid in this revision. Only Refresh can cross revisions.
+fn select_grid(
+    root: &mut SplatRoot,
+    choice: Option<(&str, Revision)>,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let Some(current) = super::grid_to_pin(root) else {
+        return;
+    };
+    let Some(picker) = root.pages.screen.placement.as_ref() else {
+        return;
+    };
+    if current.campaign != picker.shown.campaign {
+        return;
+    }
+    let id = match choice {
+        Some((_, seen)) if seen != current.revision => return,
+        Some((id, _)) => Some(id),
+        None => picker.grid_id(),
+    };
+    let at = current
+        .grids
+        .iter()
+        .position(|(grid, _)| Some(grid.as_str()) == id);
+    let chosen = at.and_then(|at| root.app.screen.preview(current.campaign, at));
+    if let Some(mut picker) = root.pages.screen.placement.take() {
+        picker.destination = match chosen {
+            Some(_) => Destination::Chosen,
+            None => Destination::Missing,
+        };
+        picker.show(root, chosen.unwrap_or(current), window, cx);
+        window.focus(&picker.focus, cx);
+        root.pages.screen.placement = Some(picker);
+        cx.notify();
+    }
+}
+
 pub(crate) fn dialog(
     root: &mut SplatRoot,
     window: &gpui::Window,
@@ -907,24 +966,22 @@ pub(crate) fn dialog(
         return super::grid_search::dialog(root, window, cx);
     };
     let shown = &picker.shown;
-    let button = kit::Button::quiet("pin-grid", shown.label().to_owned());
+    let selection = picker.selection(root);
+    let stale = picker.stale(root);
+    let label = picker.grid_id().map_or("Choose a grid", |_| shown.label());
+    let button = kit::Button::quiet("pin-grid", label.to_owned()).blocked(stale);
     let mut grids = kit::MenuButton::new("pin-grids", button.icon_after(icons::DOWN).fit());
-    for (at, (id, name)) in shown.grids.iter().enumerate() {
+    for (id, name) in &shown.grids {
+        let item = kit::MenuItem::keyed(id.clone(), name.clone())
+            .checked(picker.grid_id() == Some(id.as_str()))
+            .blocked(stale);
+        let (id, revision) = (id.clone(), shown.revision);
         let show = cx.listener(move |root, _, window, cx| {
-            if let Some(mut picker) = root.pages.screen.placement.take() {
-                if let Some(shown) = root.app.screen.preview(picker.shown.campaign, at) {
-                    picker.show(root, shown, window, cx);
-                    window.focus(&picker.focus, cx);
-                }
-                root.pages.screen.placement = Some(picker);
-                cx.notify();
-            }
+            select_grid(root, Some((&id, revision)), window, cx);
         });
-        let item = kit::MenuItem::keyed(id.clone(), name.clone()).checked(at == shown.at);
         grids = grids.item(item.on_click(show));
     }
     let titles = super::destinations(root, &shown.grid);
-    let selection = picker.selection(root);
     let existing =
         selection.is_ok_and(|zone| zone.existing(root, &shown.grid, &picker.kind).is_some());
     let description = match (selection, &picker.error) {
@@ -944,18 +1001,9 @@ pub(crate) fn dialog(
     let words = format!("Pin “{}” to", picker.kind.title());
     let words = kit::text::one_line(Type::Strong, colors().text, words);
     let help = "Arrows move. Page Up and Page Down step through places.";
-    let refresh = (selection.err() == Some(CHANGED)).then(|| {
+    let refresh = stale.map(|_| {
         let refresh = kit::Button::secondary("pin-refresh", "Refresh map");
-        refresh.on_click(cx.listener(|root, _, window, cx| {
-            if let Some(shown) = super::grid_to_pin(root)
-                && let Some(mut picker) = root.pages.screen.placement.take()
-            {
-                picker.show(root, shown, window, cx);
-                window.focus(&picker.focus, cx);
-                root.pages.screen.placement = Some(picker);
-                cx.notify();
-            }
-        }))
+        refresh.on_click(cx.listener(|root, _, window, cx| select_grid(root, None, window, cx)))
     });
     let cancel = kit::Button::secondary("pin-cancel", "Cancel")
         .on_click(cx.listener(|root, _, window, cx| close(root, window, cx)));

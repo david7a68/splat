@@ -557,7 +557,18 @@ pub(super) fn remove(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    take_off(root, key, |screen| screen.remove_tile(key), window, cx);
+    take_off(
+        root,
+        key,
+        |root| root.app.screen.remove_tile(key),
+        window,
+        cx,
+    );
+}
+
+pub(super) fn send_tile(root: &mut SplatRoot, key: &TileKey, to: &str) -> Result<TileKey, String> {
+    let drafts = root.pages.screen.loaded().draft_tiles();
+    root.app.screen.send_tile(key, to, drafts)
 }
 
 /// `Move to grid`. The page stays, and `Show` in the result goes to the tile.
@@ -569,7 +580,7 @@ fn send(
     cx: &mut Context<SplatRoot>,
 ) {
     let tab = super::current_tab(root, key).map(|tab| tab.tab);
-    let sent = take_off(root, key, |screen| screen.send_tile(key, to), window, cx);
+    let sent = take_off(root, key, |root| send_tile(root, key, to), window, cx);
     let Some((sent, campaign)) = sent.zip(root.app.campaigns.active_id()) else {
         return;
     };
@@ -584,14 +595,14 @@ fn send(
 fn take_off<T>(
     root: &mut SplatRoot,
     key: &TileKey,
-    act: impl FnOnce(&mut screen::DmScreen) -> Result<T, String>,
+    act: impl FnOnce(&mut SplatRoot) -> Result<T, String>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<T> {
     let shown = super::shown(root)?;
     let mut tiles: Vec<_> = shown.tiles().into_iter().map(|(key, _)| key).collect();
     let at = tiles.iter().position(|tile| tile == key).unwrap_or(0);
-    let result = act(&mut root.app.screen);
+    let result = act(root);
     let done = super::taken(root, result);
     if done.is_some() {
         tiles.retain(|tile| tile != key);

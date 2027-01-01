@@ -1,6 +1,7 @@
 //! A pinned entry in its reader, and the search that pins one.
 use super::super::tile::{self, Body, Room, View};
 use super::super::{acts_on, lookup_for_link, on_grid, tabs};
+use crate::design::memo::Revision;
 use crate::gui::pages::{party, reader::entry, world};
 use crate::gui::theme::{Density, S, SCROLL_BAR_WIDTH, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -21,7 +22,7 @@ pub(crate) const MORE_THAN_ONE: &str = "In more than one file";
 
 enum Refusal {
     Entry(String),
-    Grid(String),
+    Grid(Revision, String),
 }
 
 #[derive(Default)]
@@ -38,6 +39,11 @@ pub(crate) struct Search {
 }
 
 impl Search {
+    /// A refusal belongs to the layout the write just read. A later layout ends the search.
+    pub(crate) fn refused_on(&self, revision: Revision) -> bool {
+        matches!(self.refused, Some(Refusal::Grid(at, _)) if at == revision)
+    }
+
     pub(crate) fn new(replaces: Option<(TabKey, Kind)>) -> Self {
         Self {
             replaces,
@@ -133,7 +139,7 @@ impl Search {
             )
         } else {
             match self.refused.as_ref()? {
-                Refusal::Entry(why) | Refusal::Grid(why) => why.clone(),
+                Refusal::Entry(why) | Refusal::Grid(_, why) => why.clone(),
             }
         };
         Some(kit::Message::new(kit::Tone::Error, why))
@@ -183,7 +189,7 @@ fn search_at<'a>(
 ) -> Option<&'a mut Search> {
     match tile {
         Some(key) => root.pages.screen.tile(key, cx).tabs.search.as_mut(),
-        None => Some(&mut root.pages.screen.grid_search.as_mut()?.search),
+        None => super::super::grid_search::current(root),
     }
 }
 
@@ -577,17 +583,57 @@ fn take(root: &mut SplatRoot, key: &TileKey, id: Uuid, window: &mut Window, cx: 
     if !search.check(&index, one) {
         return;
     }
-    match search.replaces.clone() {
-        None => {
-            close(root, key, window, cx);
-            pin(root, key, &index, one, window, cx);
-        }
+    let result = match search.replaces.clone() {
+        None => pin(root, key, &index, one, window, cx),
         Some((tab, was)) => {
             let entry = Kind::Entry(Pin::of(&index, one));
-            match root.app.screen.set_kind(&tab, &was, entry) {
-                Ok(()) => close(root, key, window, cx),
-                Err(why) => search.refuse(&index, id, Some(Refusal::Grid(why))),
+            root.app
+                .screen
+                .set_kind(&tab, &was, entry)
+                .map(|()| Some(tab.tile))
+        }
+    };
+    if finish_pin(root, Some(key), &index, id, result, cx).is_some() {
+        close(root, key, window, cx);
+    }
+}
+
+/// A refused write belongs to the search that submitted it. Keep the selected file for retry.
+pub(crate) fn finish_pin(
+    root: &mut SplatRoot,
+    search: Option<&TileKey>,
+    index: &ContentIndex,
+    id: Uuid,
+    result: Result<Option<TileKey>, String>,
+    cx: &mut gpui::App,
+) -> Option<TileKey> {
+    match result {
+        Ok(tile) => tile,
+        Err(why) => {
+            let screen = &root.app.screen;
+            if let Some(key) = search {
+                let replace = root
+                    .pages
+                    .screen
+                    .tile_if(key)
+                    .and_then(|tile| tile.tabs.search.as_ref())
+                    .and_then(|search| search.replaces.as_ref());
+                if screen.tile(key).is_none()
+                    || replace.is_some_and(|(tab, was)| {
+                        screen.tab(tab).is_none_or(|now| now.kind != *was)
+                    })
+                {
+                    super::super::refuse(root, why);
+                    return None;
+                }
             }
+            let revision = screen.revision();
+            if let Some(search) = search_at(root, search, cx) {
+                search.refuse(index, id, Some(Refusal::Grid(revision, why)));
+            } else {
+                super::super::refuse(root, why);
+            }
+            None
         }
     }
 }
@@ -599,13 +645,13 @@ pub(crate) fn pin(
     one: Found,
     window: &mut Window,
     cx: &mut gpui::App,
-) {
+) -> Result<Option<TileKey>, String> {
     let tile = root.app.screen.tile(key);
     let tab = tile
         .and_then(|tile| tile.entry(index, one))
         .map(|tab| key.with(&tab.id));
     match tab {
-        Some(tab) => drop(tabs::choose(root, &tab, window, cx)),
+        Some(tab) => Ok(tabs::choose(root, &tab, window, cx).then_some(tab.tile)),
         None => tabs::add(root, key, Kind::Entry(Pin::of(index, one)), window, cx),
     }
 }
@@ -652,10 +698,10 @@ fn follow(root: &mut SplatRoot, key: &TabKey, to: Named, window: &mut Window, cx
     if window.modifiers().control
         && let Some(Resolved::One(one)) = found.map(|at| resolve_at(&index, at))
     {
-        match one.check(&index) {
-            Ok(()) => pin(root, &key.tile, &index, one, window, cx),
-            Err(why) => super::super::refuse(root, why),
-        }
+        let pinned = one
+            .check(&index)
+            .and_then(|()| pin(root, &key.tile, &index, one, window, cx));
+        super::super::taken(root, pinned);
         return;
     }
     lookup_for_link(root, key, window, cx, |root| match to {
