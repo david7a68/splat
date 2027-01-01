@@ -2066,6 +2066,13 @@ fn the_results_do_not_cover_the_grid() {
         );
         let notes = |app: &crate::Splat| app.screen.screen().unwrap().grid("notes").is_some();
         assert!(!shell.read_app(notes));
+        let removed = shell.screen_file().read().unwrap();
+        shell.press("ctrl-z");
+        shell.expect_contains("Removed grid “Notes”. Press again to undo.");
+        shell
+            .screen_file()
+            .expect_bytes(&removed, "the hidden grid waits for confirmation");
+        assert!(!shell.read_app(notes));
         shell.press("ctrl-z");
         assert!(
             shell.read_app(notes),
