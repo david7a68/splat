@@ -9249,6 +9249,7 @@ fn reader_more_follows_the_open_file() {
         }
         let scope_picker = shell.expect_unclipped("What the Library shows");
         shell.expect_unclipped("Start a fight with Ember Cultist");
+        super::super::encounters::tests::count_has_three_digits(&mut shell, "How many to fight");
         let challenge = shell
             .text_bounds(|s| s == "Challenge")
             .expect("the last stat");

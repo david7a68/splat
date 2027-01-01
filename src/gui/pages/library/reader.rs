@@ -137,10 +137,10 @@ fn tool(
     });
     let counter = entry
         .filter(|_| counts)
-        .and_then(|entry| add_to::counter(root, add_to::From::Library, entry.id, cx));
+        .and_then(|entry| add_to::counter(root, add_to::From::Library, entry.id, window, cx));
     let extra = counter
         .as_ref()
-        .map_or(px(0.), |_| add_to::counter_width() + XS);
+        .map_or(px(0.), |_| add_to::counter_width(window) + XS);
     Tool {
         button,
         width: width + extra,
@@ -220,7 +220,7 @@ fn toolbar(
         .filter(|tool| tool.width > room)
         .and_then(|tool| tool.counter.take());
     let keep = counter.as_ref().map_or(px(0.), |_| {
-        kit::measure::width(window, Type::Small, "Count") + XS + add_to::counter_width() + S
+        kit::measure::width(window, Type::Small, "Count") + XS + add_to::counter_width(window) + S
     });
     let mut items = Vec::new();
     if unread {

@@ -606,7 +606,7 @@ pub(crate) fn render_reader(
         .child(values);
     let top = top.when(host == Host::Lookup, |top| {
         let acts = kit::wrapping_row().gap_x(theme::S).gap_y(theme::XS);
-        top.child(acts.children(acts_of(root, host, at, index, cx)))
+        top.child(acts.children(acts_of(root, host, at, index, window, cx)))
     });
     let top = top.children(values::fight(root, host, item, index, cx));
     let top = kit::flex_row().items_start().gap(theme::M).child(top);
@@ -1338,6 +1338,7 @@ fn acts_of(
     host: Host,
     at: usize,
     index: &Arc<ContentIndex>,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let item = &index.items[at];
@@ -1357,7 +1358,7 @@ fn acts_of(
     let starting = reader.sides.is_none();
     let from = host.adds();
     let copies = add_to::copies(root, from, id);
-    let mut counter = add_to::counter(root, from, id, cx);
+    let mut counter = add_to::counter(root, from, id, window, cx);
     if let Some(fight) = &facts.fight
         && (!starting || fight.creature.is_some())
     {
@@ -1428,7 +1429,7 @@ fn title_line(
     let host = Host::World;
     let item = &index.items[at];
     let id = item.entry.id;
-    let mut actions = acts_of(root, host, at, index, cx);
+    let mut actions = acts_of(root, host, at, index, window, cx);
     let changes = edit::editable_text(item, index);
     if changes {
         actions.push(sections::menu(root, host, campaign.id, id, cx).into_any_element());

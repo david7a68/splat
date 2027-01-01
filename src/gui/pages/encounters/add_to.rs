@@ -283,10 +283,15 @@ fn range() -> std::ops::RangeInclusive<i64> {
     1..=i64::try_from(MAX_COUNT).expect("the largest encounter count fits a stepper")
 }
 
+fn count_well(window: &Window) -> Pixels {
+    kit::stepper::well_for(window, kit::stepper::digits(*range().end()))
+}
+
 pub(crate) fn counter(
     root: &SplatRoot,
     from: From,
     creature: Uuid,
+    window: &Window,
     cx: &Context<SplatRoot>,
 ) -> Option<kit::Stepper> {
     if root.app.encounters.has_run() || !root.app.encounters.joins_many(creature) {
@@ -304,12 +309,13 @@ pub(crate) fn counter(
     let id = name_id(format!("start-count-{from:?}-{creature}"));
     let (accepted, rejected) = n.field();
     let stepper = kit::Stepper::new(id, "How many to fight", accepted, range())
+        .well(count_well(window))
         .review(rejected, update);
     Some(stepper)
 }
 
-pub(crate) fn counter_width() -> Pixels {
-    kit::stepper::MIN_WELL + kit::stepper::well_offset() * 2.0
+pub(crate) fn counter_width(window: &Window) -> Pixels {
+    count_well(window) + kit::stepper::well_offset() * 2.0
 }
 
 /// A count travels with its action when the line wraps.
@@ -368,6 +374,7 @@ pub(crate) fn dialog(
         });
         let (n, rejected) = form.count.field();
         let stepper = kit::Stepper::new("add-to-count", "How many", n, range())
+            .well(count_well(window))
             .review(rejected, set);
         kit::field("How many", None, None, stepper)
     });

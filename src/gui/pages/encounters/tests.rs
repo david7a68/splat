@@ -676,6 +676,7 @@ fn encounter_drafts_layout() {
         }
         shell.expect_contains("Cinder Wolf");
         shell.expect_contains("Ember Cultist");
+        count_has_three_digits(shell, "How many");
         shell.capture_layout("encounter-draft-choices");
         shell.click("Another encounter");
         shell.type_text("New encounter");
@@ -8963,6 +8964,14 @@ fn list_formats_roster() {
     });
 }
 
+pub(crate) fn count_has_three_digits(shell: &mut Shell, field: &str) {
+    let room = shell.expect_unclipped(&format!("{field} words")).size.width;
+    let need = shell.read_window(|window, _| {
+        crate::gui::kit::measure::digit_width(window, crate::gui::theme::Type::Body) * 3.
+    });
+    assert!(room >= need, "{field} clips 101 in {room:?}, needs {need:?}");
+}
+
 /// A built-in creature joins the chosen draft from either reader, without writing a note.
 #[test]
 fn a_creature_joins_an_encounter_from_where_it_is_read() {
@@ -9139,7 +9148,14 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
 
 #[test]
 fn start_with_three_and_add_one_more_in_setup() {
-    for (width, height) in [(960, 640), (1200, 800), (1920, 1080)] {
+    for (width, height) in [
+        (960, 640),
+        (960, 1080),
+        (1200, 800),
+        (1920, 1080),
+        (1920, 2160),
+        (3840, 2160),
+    ] {
         let mut shell = Shell::sized(
             "creature-count",
             Seed::Campaign,
@@ -9158,6 +9174,7 @@ fn start_with_three_and_add_one_more_in_setup() {
         shell.expect_words("Enter a whole number.");
         shell.press("escape");
         shell.expect_unclipped("Start a fight with 3 × Aboleth");
+        count_has_three_digits(&mut shell, "How many to fight");
         shell.capture(&format!("creature-count__01-reader__{width}x{height}"));
         shell.click("Start a fight with 3 × Aboleth");
         assert_eq!(shell.page(), Page::Run);
