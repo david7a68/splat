@@ -115,7 +115,8 @@ impl Ed<'_, '_> {
     fn remove_file(&mut self, added: &Added) -> Result<(), UnmakeError> {
         let model = &self.model;
         let written = added.written.as_ref().filter(|link| {
-            self.cache == Some(link.base())
+            !link.restored()
+                && self.cache == Some(link.base())
                 && match link.range() {
                     Some(range) => {
                         model.source().get(range.clone()) == Some(link.link.as_str())

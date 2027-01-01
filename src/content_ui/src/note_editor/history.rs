@@ -183,9 +183,9 @@ pub(crate) enum Write {
 #[derive(Clone, Copy)]
 enum LinkPlace {
     InNote(usize),
-    /// Redo of this insertion writes at its original place. Until then no
-    /// words in the note belong to it, even if the DM types the same link.
-    TakenBack(usize),
+    TakenBack,
+    /// The DM explicitly restored the link. A file action must leave it in place.
+    Restored,
 }
 
 /// A file addition can be undone from its editor or from the World page.
@@ -211,10 +211,14 @@ impl InsertedLink {
         self.place.get().0
     }
 
+    pub fn restored(&self) -> bool {
+        matches!(self.place.get().1, LinkPlace::Restored)
+    }
+
     pub fn range(&self) -> Option<Range<usize>> {
         match self.place.get().1 {
             LinkPlace::InNote(start) => Some(start..start + self.link.len()),
-            LinkPlace::TakenBack(_) => None,
+            LinkPlace::TakenBack | LinkPlace::Restored => None,
         }
     }
 
@@ -231,17 +235,17 @@ impl InsertedLink {
     /// Only the very step that took the link out can put it back. Replay
     /// every write, including those made while the editor was out of view.
     pub fn follow(&self, now: &Snapshot) -> bool {
-        use LinkPlace::{InNote, TakenBack};
+        use LinkPlace::{InNote, Restored, TakenBack};
         let (base, mut place) = self.place.get();
         let Some(writes) = now.since(base) else {
             return false;
         };
         for logged in writes {
             place = match (place, logged.write) {
-                (InNote(start), Write::Undo(id, _)) if id == self.inserted => TakenBack(start),
-                (TakenBack(start), Write::Redo(id, _)) if id == self.inserted => InNote(start),
+                (_, Write::Undo(id, _)) if id == self.inserted => TakenBack,
+                (TakenBack, Write::Redo(id, _)) if id == self.inserted => Restored,
                 (_, Write::Rewrite) => return false,
-                (TakenBack(_), _) => place,
+                (TakenBack | Restored, _) => place,
                 (
                     InNote(start),
                     Write::Edit(edit) | Write::Undo(_, edit) | Write::Redo(_, edit),

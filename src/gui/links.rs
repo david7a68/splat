@@ -669,7 +669,7 @@ fn unmake_linked(
     let body = texts
         .saved_body(campaign.id, host, &path, &words)
         .ok_or_else(changed)?;
-    if !link.follow(&body) {
+    if !link.follow(&body) || link.restored() {
         return Err(kit::MadeKind::Note.words_changed(&made.name, true));
     }
     let header = words

@@ -5442,7 +5442,7 @@ and puts the words back only while the original link or embed and the file are a
 Cutting through the insertion or replacing it ends this Undo, even if the same words stand there again.
 Keep both the file and the DM’s words and say what changed. When the DM leaves a World note, Ctrl+Z
 uses the same insertion in its saved draft. If that history is gone, keep both and say why.
-When Ctrl+Z took the link out, only Redo of that step links it again. The line says
+When Ctrl+Z took the link out, Redo of that step protects the restored link and its file. The line says
 `“<name>” is still in the World.` and its Undo
 removes the file. This ends Redo if it could restore that insertion. A separate Redo after new typing stays.
 Undo and Redo of the typing cannot bring back a link to a file that this Undo removed.
