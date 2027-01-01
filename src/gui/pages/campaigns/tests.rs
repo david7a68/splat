@@ -563,14 +563,22 @@ fn repair_renamed_campaign(mut shell: Shell, valid: &str) {
     assert_eq!(shell.library_draft(), damaged);
     shell.capture_step("campaign-admin__09-root-id-source");
     let id = shell.campaign().id.to_string();
-    let sizes = [crate::gui::WINDOW_MIN_SIZE, (960., 1080.), crate::gui::WINDOW_SIZE,
-        (1920., 1080.), (1920., 2160.), (3840., 2160.)];
+    let sizes = [
+        crate::gui::WINDOW_MIN_SIZE,
+        (960., 1080.),
+        crate::gui::WINDOW_SIZE,
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+    ];
     let editors = sizes.map(|(width, height)| {
         shell.resize(width, height);
         shell.capture_layout("campaign-repair-id");
         shell.expect_contains(&format!("The registered ID is {id}."));
         shell.expect_unclipped("Copy campaign ID");
-        shell.expect_bounds("Markdown editor", "the damaged campaign file").size
+        shell
+            .expect_bounds("Markdown editor", "the damaged campaign file")
+            .size
     });
     assert!(editors[1].height > editors[0].height);
     assert!(editors[3].height > editors[2].height);
@@ -3138,7 +3146,9 @@ fn list_formats_campaign() {
         Some(path.clone())
     );
     assert_eq!(shell.library_draft(), damaged);
-    shell.expect_contains("Line 3 opens a list with [ that never closes. Use the original ID without brackets.");
+    shell.expect_contains(
+        "Line 3 opens a list with [ that never closes. Use the original ID without brackets.",
+    );
     fs::write(&path, &after).unwrap();
     shell.click("Campaign");
     shell.click("Try again");

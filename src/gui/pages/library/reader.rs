@@ -371,9 +371,14 @@ fn problem(library: &Library, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
     let Some(repair) = library.manifest_repair() else {
         let mut message = kit::Message::new(kit::Tone::Error, words);
         if let Some(id) = library.registered_campaign_id() {
-            let advice = format!("Check that this file belongs to the campaign before you change splat_id. The registered ID is {id}.");
-            message = message.detail(kit::secondary_text(advice))
-                .copy_named("library-copy-campaign-id", "Copy campaign ID", id.to_string());
+            let advice = format!(
+                "Check that this file belongs to the campaign before you change splat_id. The registered ID is {id}."
+            );
+            message = message.detail(kit::secondary_text(advice)).copy_named(
+                "library-copy-campaign-id",
+                "Copy campaign ID",
+                id.to_string(),
+            );
         }
         if library.lost_lines() {
             let add = |root: &mut SplatRoot| root.app.library.add_lost_lines();

@@ -1485,7 +1485,9 @@ impl Library {
     /// campaign ID for another note with a damaged ID in the same folder.
     pub fn registered_campaign_id(&self) -> Option<Uuid> {
         let note = self.open_note()?;
-        let Owner::Campaign(campaign) = &note.owner else { return None };
+        let Owner::Campaign(campaign) = &note.owner else {
+            return None;
+        };
         self.loaded.as_ref()?.campaign_to_repair(&note.file())?;
         note_id(&note.text).is_none().then_some(campaign.id)
     }
