@@ -4222,6 +4222,25 @@ fn undo_of_a_long_group_name_keeps_the_folder() {
         shell.hint_at(undo.center(), &label);
         let id = shell.read_run(|run| super::panel::body_id(run, Panel::Groups, run.page.selected));
         let room = shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size);
+        // Repeat with the group visible. Click the last name while the result is
+        // still on screen, without scrolling it clear or dismissing the result.
+        if shell.size().height <= px(800.) {
+            shell.click("id:run-undo");
+            shell.press("ctrl-g escape");
+            on_run(shell, |run| assert!(run.pick_group(north)));
+            let group = format!("{name} · Encounter Groups/North");
+            if shell.size().height == px(640.) {
+                shell.click(&format!("Add {group} to the initiative list"));
+            } else {
+                shell.click(&format!("Initiative total for {group}"));
+                shell.press("enter");
+            }
+            assert_eq!(shell.read_run(Run::undo_label), label);
+            result_below_arrivals(shell);
+            let last = shell.expect_unclipped(&format!("Name of {CASTER}"));
+            shell.click_at(last.center());
+            assert_eq!(selected(shell), CASTER);
+        }
         (shown.len(), room)
     });
     assert!(views.minimum.0 < views.desktop.0 && views.desktop.0 <= views.full_4k.0);
