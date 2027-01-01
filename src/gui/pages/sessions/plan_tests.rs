@@ -421,16 +421,41 @@ fn the_note_shows_its_plan() {
                 let shown = shell.texts().into_iter().filter(|(text, _)| text == words);
                 assert_eq!(shown.count(), 1, "{words}");
             }
-            shell.expect_unclipped(&*format!("Add to Log: {told}"));
+            let log = format!("Add to Log: {told}");
+            let before = shell.expect_unclipped(&log);
             expect_log_beside_task(shell, &told);
             let note = shell.expect_unclipped("Note text");
             let lines = shell.texts().into_iter();
             let whole = |at: &gpui::Bounds<gpui::Pixels>| {
                 note.top() <= at.top() && at.bottom() <= note.bottom()
             };
-            lines
+            let visible = lines
                 .filter(|(text, at)| text.starts_with("Check district") && whole(at))
-                .count()
+                .count();
+            // Start editing the last word, then type through the button's old position.
+            let words = shell.expect_text(told.as_str().into());
+            shell.click_at(gpui::point(words.right() - px(12.), words.center().y));
+            shell.capture_layout("session-plan-edit-task");
+            let editor = note_handle(shell);
+            assert!(shell.read_window(|window, cx| editor.focused(window, cx)));
+            assert_eq!(
+                shell.expect_unclipped(&log),
+                before,
+                "opening the task moved Add to Log"
+            );
+            shell.press("end");
+            shell.type_text(" ");
+            assert!(shell.expect_unclipped(&log).left() < before.right());
+            shell.type_text("before dawn");
+            let changed = format!("{log} before dawn");
+            let after = shell.expect_unclipped(&changed);
+            let caret = shell.inspect(|cx| editor.caret_bounds(cx)).unwrap();
+            assert_eq!(after.top(), before.top());
+            assert!(before.left() < caret.left() && caret.right() < after.left());
+            assert!(after.top() <= caret.center().y && caret.center().y <= after.bottom());
+            shell.click(&changed);
+            shell.expect_unclipped(&format!("Log line for {VARRA}"));
+            visible
         },
     );
     let larger = [layout.minimum, layout.narrow, layout.desktop, layout.tall];

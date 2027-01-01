@@ -425,6 +425,10 @@ impl NoteEditor {
             View::Literal
         } else {
             let mut visual = self.visual.clone().at(editor.read().revision);
+            if visual.task_end.is_some() {
+                let input = editor.input.read(cx);
+                visual.task_input = (!input.is_composing()).then(|| input.value());
+            }
             let edits = state.clone();
             visual.edit_embed = Some(Rc::new(move |range, window, cx| {
                 edit(&edits, window, cx, |ed| {

@@ -872,13 +872,13 @@ fn controls<V: Host>(
     let task = kit::TileProse::new("g-task".into(), words, Default::default())
         .on_task_press(Some(hint), move |_, window, cx| answer(window, cx))
         .section(section, &Default::default(), |_, _, _| {});
-    // Tick the task. Its action takes the space reserved beside the words.
+    // The action follows the styled words and leaves the next line in place.
     let toll = if gallery.toll_paid { "[x]" } else { "[ ]" };
     let log = std::rc::Rc::new(press(cx, "Add to Log"));
     let tick = kit::on_edit(cx, |root: &mut V, task: &kit::markdown::TaskAct| {
         root.gallery_mut().toll_paid = !task.done;
     });
-    let receipt = kit::markdown("g-toll", format!("- {toll} Paid the toll."))
+    let receipt = kit::markdown("g-toll", format!("- {toll} Paid the **ferry toll**."))
         .on_task_press(move |task, window, cx| tick(&task, window, cx))
         .written_with_tasks(Some(std::rc::Rc::new(move |task, window, _| {
             let add = kit::Button::quiet("g-toll-log", "Add to Log");
