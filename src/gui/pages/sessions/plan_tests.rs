@@ -5515,8 +5515,11 @@ fn planner_moves_through_the_sections() {
         shell.press("ctrl-k");
         shell.click("Tower");
         assert!(shell.lookup_open());
+        shell.screen_reader();
+        shell.accessible("Button", "Insert link at the cursor");
         let cursor = shell.expect_text("At the cursor".into());
-        let link = shell.expect_unclipped("Link a note at the cursor");
+        let link = shell.expect_unclipped("Insert link at the cursor");
+        assert!(shell.drawn_in(link).contains("Insert link"));
         let story = shell.expect_unclipped("Make storyline…");
         let pin = shell.expect_unclipped("Pin selected section");
         let tower = shell.expect_unclipped(Query::under("outline-scroll", "Tower"));

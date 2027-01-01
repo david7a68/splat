@@ -1458,7 +1458,7 @@ fn notebook_layout() {
                     capture(shell, "outline-actions");
                     let story = shell.expect_unclipped("Make storyline…");
                     let pin = shell.expect_unclipped("id:outline-pin");
-                    let link = shell.expect_unclipped("Link a note at the cursor");
+                    let link = shell.expect_unclipped("Insert link at the cursor");
                     let cursor = shell.expect_text("At the cursor".into());
                     let list = shell.expect_unclipped("Session outline");
                     assert!(cursor.bottom() <= link.top());

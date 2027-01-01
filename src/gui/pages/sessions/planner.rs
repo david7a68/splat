@@ -715,9 +715,10 @@ fn outline_tools(model: &Outline, at: Option<usize>, cx: &Context<SplatRoot>) ->
 
 /// These edits use the caret in the draft, even when another heading is selected.
 fn cursor_actions(base: BodyRevision, cx: &Context<SplatRoot>) -> gpui::Div {
-    let link = action("outline-link", "Insert link")
+    let insert = "Insert link";
+    let link = action("outline-link", insert)
         .compact()
-        .name("Link a note at the cursor")
+        .name(format!("{insert} at the cursor"))
         .hint("Link a note at the cursor or over selected words")
         .on_click(cx.listener(move |root, _, window, cx| {
             let note = drawn_note(root, base).and_then(|_| super::note::page_editor(root));
