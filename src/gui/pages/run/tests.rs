@@ -3633,6 +3633,18 @@ fn late_players_of_one_name_keep_their_files_and_totals() {
         shell.right_click("Mira");
         shell.expect_words("Mira · Characters/Oak.md");
         shell.capture_layout("run-party-files-live-menu");
+        shell.press("escape");
+        on_run(shell, |run| {
+            let oak = run
+                .rows()
+                .iter()
+                .position(|p| p.definition.id == ids[1])
+                .unwrap();
+            run.run_command(Command::Tag(oak, "Blue".into()));
+        });
+        shell.right_click("Mira");
+        shell.expect_words("Mira · Blue · Characters/Oak.md");
+        shell.capture_layout("run-party-files-tagged-menu");
         room
     });
     assert!(views.minimum.height < views.narrow.height);

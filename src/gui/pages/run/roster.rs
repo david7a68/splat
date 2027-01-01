@@ -2016,7 +2016,8 @@ pub(super) fn row_menu_id(key: &str) -> ElementId {
 
 /// The run retains the sheet it used, including when the campaign file has since moved.
 pub(super) fn player_sheet(p: &Participant) -> Option<String> {
-    crate::encounter_run::is_player(p).then(|| format!("{} · {}", p.name, p.definition.path))
+    crate::encounter_run::is_player(p)
+        .then(|| format!("{} · {}", p.shown_name(), p.definition.path))
 }
 
 fn row_menu(
@@ -2034,7 +2035,7 @@ fn row_menu(
     let name = p.shown_name();
     let mut menu = kit::LayerMenu::new(id.clone());
     let sheet = player_sheet(p);
-    let named = sheet.is_some() && p.tag.is_empty();
+    let named = sheet.is_some();
     if let Some(sheet) = sheet {
         // Wrap the file before it pushes this menu away from the right-click.
         let sheet = kit::secondary_text(sheet).max_w(theme::READER_MEASURE / 2.);
