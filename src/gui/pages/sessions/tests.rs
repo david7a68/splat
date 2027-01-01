@@ -7366,14 +7366,17 @@ fn a_recorder_that_stops_says_why() {
     shell.expect_contains("No recorder found.");
 }
 
-/// A finished recording: Process names what it sends, the texts open at a marker or a match, and
-/// a marker goes on the Timeline once.
-#[test]
-fn process_read_and_add_markers() {
-    let mut shell = Shell::new("recording-process", Seed::Campaign);
+fn recording_without_keys(name: &str) -> Shell {
+    let mut shell = Shell::new(name, Seed::Campaign);
     new_session_on_page(&mut shell, "The Bridge");
     shell.click_through(&["Record", "Start recording", "Stop recording"]);
     shell.choose_menu("Left panel view", "Recordings");
+    shell
+}
+
+#[test]
+fn a_damaged_transcript_names_the_file_before_asking_for_a_key() {
+    let mut shell = recording_without_keys("recording-properties");
     let (recording, _) = first_recording(&mut shell);
     let refresh =
         |shell: &mut Shell| shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
@@ -7401,6 +7404,20 @@ fn process_read_and_add_markers() {
     assert_eq!(std::fs::read_to_string(&raw).unwrap(), broken);
     std::fs::remove_file(&raw).unwrap();
     refresh(&mut shell);
+    shell.expect_contains("api.openai.com gets all audio.");
+}
+
+/// A finished recording: Process names what it sends, the texts open at a marker or a match, and
+/// a marker goes on the Timeline once.
+#[test]
+fn process_read_and_add_markers() {
+    let mut shell = recording_without_keys("recording-process");
+    let (recording, _) = first_recording(&mut shell);
+    let refresh =
+        |shell: &mut Shell| shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
+    shell.expect_unclipped("Save an OpenAI key in Settings");
+    let raw = crate::processing::transcript_path(&recording);
+    shell.update_and_notify(|root| root.app.processing.simulate_keys());
     let own = "## What happened\n\nAn unsaved line.\n\n## Secrets and clues\n\nA secret.";
     set_note(&mut shell, own);
     shell.click("Preview notes and events");
