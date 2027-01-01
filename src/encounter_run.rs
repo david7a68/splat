@@ -75,28 +75,50 @@ const UNDO_LIMIT: usize = 100;
 /// The page of an arrival's result that has the fight's own Undo beside it.
 pub const ON_RUN: &str = "run";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UnreadKind {
+    File,
+    Foreign,
+    Link,
+    Other,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnreadRunFile {
     pub path: Arc<Path>,
     pub name: Arc<str>,
     pub words: Arc<str>,
     pub detail: Arc<str>,
-    pub foreign: bool,
+    pub(crate) kind: UnreadKind,
 }
 
 impl UnreadRunFile {
-    pub fn new(path: &Path, detail: &str) -> Self {
+    fn new(path: &Path, entry: RunFile, detail: &str) -> Self {
         let name = path.file_name().unwrap_or(path.as_os_str());
         let name: Arc<str> = name.to_string_lossy().into();
-        let words =
-            format!("Splat cannot read {name} in the run folder. It can hold an unfinished fight.");
+        let kind = match entry {
+            RunFile::Link => UnreadKind::Link,
+            RunFile::Other => UnreadKind::Other,
+            RunFile::Regular
+                if fs::read_to_string(path)
+                    .is_ok_and(|text| SavedRun::reopen(text.as_bytes(), None).is_ok()) =>
+            {
+                UnreadKind::Foreign
+            }
+            RunFile::Regular => UnreadKind::File,
+        };
+        let words = match kind {
+            UnreadKind::Link => format!("{name} is a symbolic link. Splat skips it."),
+            _ => format!(
+                "Splat cannot read {name} in the run folder. It can hold an unfinished fight."
+            ),
+        };
         Self {
             path: path.into(),
             name,
             words: words.into(),
             detail: detail.into(),
-            foreign: fs::read_to_string(path)
-                .is_ok_and(|text| SavedRun::reopen(text.as_bytes(), None).is_ok()),
+            kind,
         }
     }
 }
@@ -127,7 +149,7 @@ use splat_party::party::calendar_time;
 pub use splat_session_records::encounter_run::{
     DeletedRun, RunFolderFault, RunTarget, SETUP_HEADING, SavedRunInfo, Standing, check_run,
 };
-use splat_session_records::encounter_run::{prep_parts, state_words};
+use splat_session_records::encounter_run::{RunFile, prep_parts, state_words};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -1866,7 +1888,29 @@ mod tests {
         assert!(said.words.starts_with("The run file is gone."));
         assert!(!campaign.exists() && run.needs_save());
         assert!(!run.request_close() && run.closing(), "the DM may close it");
+        let id = run.id;
+        let path = run.path().unwrap().to_owned();
+        let folder = campaign.join("Runs");
+        let live = json(&run);
+        let original = moved.join("Runs").join(path.file_name().unwrap());
+        let before = fs::read(&original).unwrap();
+        let why = RunFolderFault::Missing(folder.clone()).open_fight_message();
+        for missing in [&campaign, &folder] {
+            run.fix(said.choices[0].1.clone());
+            assert!(!missing.exists(), "retry recreated {}", missing.display());
+            assert!(run.closing() && run.needs_save());
+            assert!(run.copy_failure.as_ref().unwrap().contains(&why));
+            assert_eq!(run.id, id);
+            assert_eq!(run.path(), Some(path.as_path()));
+            assert_eq!(json(&run), live);
+            assert_eq!(fs::read(&original).unwrap(), before);
+            fs::create_dir(missing).unwrap();
+        }
+        // The DM put the folder back. Only the file is missing, so a copy can now be saved.
         run.fix(said.choices[0].1.clone());
+        assert_ne!(run.id, id);
+        assert!(!run.needs_save() && run.copy_failure.is_none());
+        assert_eq!(json(&run), live);
         let saved = Run::open(run.path().unwrap(), run.storage.as_ref().unwrap().campaign);
         assert_eq!(json(&saved.unwrap()), json(&run));
         // The save at the close finds it gone: the same answer.

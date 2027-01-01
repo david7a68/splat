@@ -288,14 +288,13 @@ impl Run {
         let time = calendar_time(now).replace([' ', ':'], "-");
         let path = folder.join(format!("{time}-{:02}-UTC-{id}.json", now % 60));
         let (campaign, source) = (storage.campaign, self.source);
-        let copy_number = self.run_index.files().next_copy(folder, campaign, source);
         let mut recovery = self.recovery.clone();
         recovery.copied_from = Some(self.id);
-        let gone = matches!(self.fault, Some(Fault::Gone));
-        recovery.copy_number = match copy_number {
-            Err(RunFolderFault::Missing(_)) if gone => recovery.copy_number + 1,
-            number => number.map_err(|error| error.open_fight_message())?,
-        };
+        recovery.copy_number = self
+            .run_index
+            .files()
+            .next_copy(folder, campaign, source)
+            .map_err(|error| error.open_fight_message())?;
         let mut copy = Storage::new(path, storage.campaign);
         if storage.hold.is_some() {
             copy.hold = Some(splat_campaign::changes::Live::hold(copy.path.clone(), None));
@@ -306,7 +305,10 @@ impl Run {
             ..self.saved_form(copy.campaign, &self.state)
         })?
         .into();
-        copy.write(&bytes, None).map_err(|fault| fault.words())?;
+        // A recovery copy needs the original folder even if the file itself went away.
+        file_batch::create(&copy.path, &bytes)
+            .map_err(splat_content::file_fault::on_write(&copy.path))?;
+        let _ = file_batch::sync_folder(folder);
         copy.holds(bytes);
         copy.logged = self.state.log.len();
         self.copied = copy.path.parent().map(|folder| {

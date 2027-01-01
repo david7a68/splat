@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::design::Save;
-use crate::encounter_run::{Phase, RunFolderFault, Standing};
+use crate::encounter_run::{Phase, RunFolderFault, Standing, UnreadKind};
 use crate::encounter_settings::{
     CombatFolder, Grouping, ReviewedRuns, Rules, move_runs, run_directory, runs_left, same_folder,
     save_folder,
@@ -270,14 +270,11 @@ struct RunsLeft {
     foreign: usize,
     duplicate: bool,
     single: Option<String>,
+    links: Option<String>,
     reviewed: ReviewedRuns,
 }
 
 impl RunsLeft {
-    fn has_files(&self) -> bool {
-        self.files + self.unread + self.foreign > 0
-    }
-
     fn movable(&self) -> bool {
         self.files > 0 && !self.duplicate
     }
@@ -306,21 +303,31 @@ impl RunsLeft {
             left.duplicate |= twin;
         }
         for file in runs.unread_files.values() {
-            if !file.path.is_file() {
-                continue;
+            match file.kind {
+                UnreadKind::Other => continue,
+                UnreadKind::Link => {
+                    left.reviewed.record_link(file.path.to_path_buf());
+                    continue;
+                }
+                UnreadKind::Foreign => left.foreign += 1,
+                UnreadKind::File => left.unread += 1,
             }
-            *(if file.foreign {
-                &mut left.foreign
-            } else {
-                &mut left.unread
-            }) += 1;
             left.reviewed.record(file.path.to_path_buf(), None);
+        }
+        let links = left.reviewed.links();
+        if let Some(first) = links.first() {
+            let name = splat_content::file_fault::shown(first);
+            let count = design::count(links.len(), "symbolic link", "symbolic links");
+            left.links = Some(format!(" Splat leaves {count} here, including {name}."));
         }
         left
     }
 
     fn words(&self, saved: &str) -> String {
         let mut words = self.single.clone().unwrap_or_else(|| {
+            if self.files == 0 {
+                return format!("Splat found no readable fights for this campaign in {saved}.");
+            }
             let fights = design::count(self.files, "saved fight", "saved fights");
             let are = if self.unfinished == 1 { "is" } else { "are" };
             format!("{fights} in {saved}. {} {are} unfinished.", self.unfinished)
@@ -340,6 +347,9 @@ impl RunsLeft {
         }
         if self.foreign + self.unread > 0 {
             words += " These files stay here.";
+        }
+        if let Some(links) = &self.links {
+            words += links;
         }
         if self.duplicate {
             words += " Resolve duplicate fight IDs before moving fights.";
@@ -828,7 +838,7 @@ impl Encounters {
             .get_or(snapshot.runs.read.revision(), || {
                 Arc::new(RunsLeft::review(&snapshot.runs))
             });
-        Ok(left.has_files().then(|| Arc::clone(left)))
+        Ok((!left.reviewed.is_empty()).then(|| Arc::clone(left)))
     }
 
     pub fn folder_save(&mut self, kind: CombatFolder, active: &Campaign) -> Option<Save<'static>> {

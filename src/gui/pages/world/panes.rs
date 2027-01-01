@@ -388,33 +388,36 @@ fn repair(
     let form = kit::pane_step::page_form(Default::default(), leave);
     let text = SharedString::from(repair.draft.as_str().to_owned());
     let key = format!("world-repair-{}-{}", campaign.id, repair.path);
-    if let Some(disk) = repair.disk.clone() {
+    if let Some((review, disk)) = repair.comparison() {
+        // A refresh must close a confirmation opened on the previous comparison.
+        let overwrite = SharedString::from(format!("world-conflict-overwrite-{review:?}"));
         let words = "This note changed on disk. Your draft is safe until you choose.";
         let message = kit::Message::new(kit::Tone::Warning, words)
             .copy_draft("world-conflict-copy", text.clone())
             .draft_choices(
-                ("world-conflict-overwrite", OVERWRITE_DRAFT),
+                (overwrite, OVERWRITE_DRAFT),
                 ("world-conflict-reload", RELOAD_DRAFT),
                 kit::message::DraftRisk::Write,
-                cx.listener(|root, choice, _, cx| {
-                    let campaign = root.app.campaigns.active_campaign();
+                cx.listener(move |root, choice, _, cx| {
+                    let Some(campaign) = root.app.campaigns.active_campaign() else {
+                        return;
+                    };
                     let page = &mut root.app.world_page;
-                    match (choice, campaign) {
-                        (DraftChoice::Keep, Some(campaign)) => page.save_repair(&campaign, true),
-                        (DraftChoice::Keep, None) => {}
-                        (DraftChoice::Discard, _) => page.reload_repair(),
+                    match choice {
+                        DraftChoice::Keep => page.save_repair(&campaign, Some(review)),
+                        DraftChoice::Discard => page.reload_repair(&campaign, Some(review)),
                     }
                     cx.notify();
                 }),
             );
         let compare = SharedString::from(format!("{key}-compare"));
-        let compare = kit::DraftComparison::new(compare, text, disk).source();
+        let compare = kit::DraftComparison::new(compare, text, disk.to_owned()).source();
         let height = window.viewport_size().height * 0.52;
         let column = head.child(message).child(div().h(height).child(compare));
         return pane("world-repair", footer, form.child(column));
     }
     let (problem, line) = crate::world::repair::refusal(campaign, &repair.path, &repair.draft);
-    let (dirty, failed) = (repair.dirty(), repair.failed.clone());
+    let (dirty, failed) = (repair.dirty(), repair.failed().map(str::to_owned));
     let kept = root.pages.world.repair_editor.as_ref();
     let handle = match kept.filter(|(kept, _)| *kept == key) {
         Some((_, handle)) => handle.clone(),
@@ -445,10 +448,10 @@ fn repair(
     let bar = kit::SaveBar::new("world-repair", "Save repaired note", &save)
         .key(root.pages.save.on_page())
         .on_save(act(cx, |root, campaign, _, _, _| {
-            root.app.world_page.save_repair(campaign, false);
+            root.app.world_page.save_repair(campaign, None);
         }))
-        .on_discard(kit::clicked(cx, |root| {
-            root.app.world_page.reload_repair();
+        .on_discard(act(cx, |root, campaign, _, _, _| {
+            root.app.world_page.reload_repair(campaign, None);
         }));
     let go = line.map(|number| {
         let label = format!("Go to line {number}");

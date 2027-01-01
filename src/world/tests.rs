@@ -1216,7 +1216,23 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     desk.put(ford, &endings(&made));
     let object = object(desk.campaign().id, desk.item(HOB).entry.id, "");
     let id = desk.reader.acts.of(&object).unwrap().id;
-    design::acts::undo(&mut desk.reader, |reader| &mut reader.acts, id);
+    let file = desk.dir.path().join(ford);
+    let writable = fs::metadata(&file).unwrap().permissions();
+    let mut locked = writable.clone();
+    locked.set_readonly(true);
+    fs::set_permissions(&file, locked).unwrap();
+    let undo =
+        |desk: &mut Desk| design::acts::undo(&mut desk.reader, |reader| &mut reader.acts, id);
+    let why = undo(&mut desk).unwrap();
+    assert!(
+        why.contains("Old Ford.md") && why.contains("read only"),
+        "{why}"
+    );
+    assert_eq!(desk.read(ford), endings(&made));
+    assert_eq!(desk.read(HOB), endings(&linked));
+    desk.load();
+    fs::set_permissions(&file, writable).unwrap();
+    assert_eq!(undo(&mut desk), None);
     assert_eq!((desk.exists(ford), desk.read(HOB)), (false, hob()));
 
     // The file already holds another place: no note is made for a link that is not there. The link

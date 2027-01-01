@@ -4366,7 +4366,7 @@ impl Made {
         let EntryUse::Active(_, Some(choice)) = &self.usage else {
             return self.act.undo();
         };
-        self.act.verify()?;
+        self.act.verify_undo()?;
         let choice = choice.undo()?;
         self.act.undo().map_err(|why| match choice.undo() {
             Ok(()) => why,

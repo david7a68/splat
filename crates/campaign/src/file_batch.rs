@@ -128,12 +128,32 @@ impl Seen<'_> {
         };
         same.then_some(held).ok_or(Refusal::Changed)
     }
+
+    /// A writable directory can allow a rename or removal even when the file is read only.
+    /// Compare first so a different version still gets the outside-change decision.
+    fn check_change(self, path: &Path, after: Option<&[u8]>) -> Written<Vec<u8>> {
+        let held = self.check(path)?;
+        if !matches!(self, Self::Absent)
+            && fs::metadata(path)
+                .map_err(Refusal::Unreadable)?
+                .permissions()
+                .readonly()
+        {
+            return Err(Refusal::ReadOnly(if after.is_some() {
+                Act::Save
+            } else {
+                Act::Delete
+            }));
+        }
+        Ok(held)
+    }
 }
 
 #[derive(Debug)]
 pub enum Refusal {
     Changed,
     Exists,
+    ReadOnly(Act),
     Unreadable(io::Error),
     Io(Failed),
 }
@@ -146,6 +166,7 @@ impl Refusal {
                 shown(path)
             ),
             Self::Exists => format!("{} already exists. No file was replaced.", shown(path)),
+            Self::ReadOnly(act) => FileFault::read_only(*act, path).message(),
             Self::Unreadable(error) => FileFault::read(path, error).message(),
             Self::Io(failed) => failed.fault(path).message(),
         }
@@ -162,6 +183,7 @@ impl Refusal {
     pub fn fault(&self, path: impl AsRef<Path>) -> Option<FileFault> {
         match self {
             Self::Changed | Self::Exists => None,
+            Self::ReadOnly(act) => Some(FileFault::read_only(*act, path)),
             Self::Unreadable(error) => Some(FileFault::read(path, error)),
             Self::Io(failed) => Some(failed.fault(path)),
         }
@@ -219,6 +241,11 @@ pub fn replace_seen(path: &Path, seen: &Print, after: &[u8]) -> Written {
 
 pub fn remove_read(path: &Path, read: &[u8]) -> Written<Vec<u8>> {
     replace(path, Seen::Bytes(read), None, None)
+}
+
+/// Read the reviewed file for a move. Removal must still check the bytes it copied.
+pub fn read_for_removal(path: &Path, seen: &Print) -> Written<Vec<u8>> {
+    Seen::Print(seen).check_change(path, None)
 }
 
 pub fn remove_seen(path: &Path, seen: &Print) -> Written<Vec<u8>> {
@@ -449,6 +476,18 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
 
     pub fn verify(&self) -> Result<(), String> {
         self.verify_relative_to(None)
+    }
+
+    /// Check before undoing a related action in another file. The write checks again.
+    pub fn verify_undo(&self) -> Result<(), String> {
+        self.check_receipts()?;
+        for file in &self.files {
+            let print = file.after.bytes().map(Print::of);
+            let seen = print.as_ref().map_or(Seen::Absent, Seen::Print);
+            seen.check_change(&file.path, file.before.bytes())
+                .map_err(|why| why.words(&file.path))?;
+        }
+        Ok(())
     }
 
     /// Name a failed file as it appears in the caller's folder.
@@ -783,9 +822,10 @@ fn apply_into<B: FileBytes, A: FileBytes>(
             return Err(format!("{file} occurs twice in this save."));
         }
         let before = change.before.bytes();
-        let checked = Seen::from(before).check(path);
+        let after = change.after.bytes();
+        let checked = Seen::from(before).check_change(path, after);
         checked.map_err(|refusal| refusal.words(display_path(path, folder)))?;
-        files.push((path.as_path(), before.is_none(), change.after.bytes()));
+        files.push((path.as_path(), before.is_none(), after));
     }
     let staged = stage_all(&files, folder)?;
     let start = changes.len() - slots.len();
@@ -871,7 +911,7 @@ fn stage<'a>(
     expected: Seen<'_>,
     after: Option<&'a [u8]>,
 ) -> Result<Staged<'a>, Refusal> {
-    expected.check(path)?;
+    expected.check_change(path, after)?;
     beside(path, matches!(expected, Seen::Absent), after)
 }
 
@@ -929,8 +969,8 @@ fn commit(
 ) -> Result<Vec<u8>, Refusal> {
     #[cfg(test)]
     tests::before_move(path);
-    let held = expected.check(path)?;
     let after = staged.as_ref().map(|(_, bytes)| *bytes);
+    let held = expected.check_change(path, after)?;
     let absent = matches!(expected, Seen::Absent);
     let (act, moved) = match (staged, into) {
         (None, _) if absent => return Ok(held),
@@ -1042,6 +1082,20 @@ mod tests {
             Change::text(first.clone(), Some("one"), Some("new one")),
             Change::text(second.clone(), Some("two"), Some("new two")),
         ];
+        let permissions = fs::metadata(&second).unwrap().permissions();
+        let locked = fs::Permissions::from_mode(0o444);
+        fs::set_permissions(&second, locked.clone()).unwrap();
+        let new = dir.path().join("new");
+        let sibling = Change::text(new.join("three.md"), None, Some("three"));
+        let why = apply(&[sibling, changes[1].clone()]).unwrap_err();
+        assert!(why.contains("two.md is read only"), "{why}");
+        assert!(!new.exists(), "no sibling was staged");
+        assert_eq!(
+            fs::metadata(&second).unwrap().permissions().mode() & 0o777,
+            0o444
+        );
+        assert_eq!(fs::read(&second).unwrap(), b"two");
+        fs::set_permissions(&second, permissions).unwrap();
         let target = second.clone();
         let applied = with_hook(
             move |path| {
@@ -1062,6 +1116,12 @@ mod tests {
         assert!(initial.superseded() && initial.undo().is_err());
         let removed = Change::text(second.clone(), Some("DM's edit"), None);
         let mut b = FileAct::write(vec![changes[0].clone(), removed]).unwrap();
+        let permissions = fs::metadata(&first).unwrap().permissions();
+        fs::set_permissions(&first, locked).unwrap();
+        assert!(b.swap().unwrap_err().contains("one.md is read only"));
+        assert_eq!(fs::read(&first).unwrap(), b"new one");
+        assert!(!second.exists(), "a refused Undo restores neither file");
+        fs::set_permissions(&first, permissions).unwrap();
         for (step, one, two) in [
             (1, Some("one"), Some("DM's edit")),
             (0, None, Some("DM's edit")),
@@ -1392,6 +1452,21 @@ mod tests {
             write(&note, None, b"first").unwrap();
             let again = write(&note, None, b"again");
             assert!(matches!(again, Err(Refusal::Exists)));
+            let permissions = fs::metadata(&note).unwrap().permissions();
+            fs::set_permissions(&note, fs::Permissions::from_mode(0o444)).unwrap();
+            let seen = Print::of(b"first");
+            holds(&note, Some(b"first")).unwrap();
+            assert!(changed_on_disk(write(&note, Some(b"other"), b"second")));
+            let why = replace_seen(&note, &seen, b"second").unwrap_err();
+            assert!(why.words(&note).contains("is read only"));
+            assert!(
+                remove_seen(&note, &seen)
+                    .unwrap_err()
+                    .words(&note)
+                    .contains(&name)
+            );
+            assert_eq!(fs::read(&note).unwrap(), b"first");
+            fs::set_permissions(&note, permissions).unwrap();
             write(&note, Some(b"first"), b"second").unwrap();
             assert_eq!(names(dir.path()), [name]);
             assert!(changed_on_disk(remove_read(&note, b"first")));

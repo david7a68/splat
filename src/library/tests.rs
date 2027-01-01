@@ -173,6 +173,27 @@ impl Bench {
         assert_eq!(self.undo(label), None);
     }
 
+    /// The words and receipts still match. Only the file's permissions have changed.
+    fn refuses_protected_undo(&mut self, label: &str, path: &str) {
+        self.frame();
+        let file = self.file(path);
+        let before = self.files();
+        let choice =
+            splat_campaign::changes::Receipt::watch(&self.campaign.path.join("Campaign.md"));
+        let writable = fs::metadata(&file).unwrap().permissions();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+        let why = self.undo(label).expect("a protected file stops Undo");
+        let name = file.file_name().unwrap().to_str().unwrap();
+        assert!(why.contains(name) && why.contains("read only"), "{why}");
+        assert_eq!(self.files(), before, "{label} changed a file");
+        assert!(
+            !choice.ended(),
+            "Undo must not rewrite the choice and then roll it back"
+        );
+        assert!(fs::metadata(&file).unwrap().permissions().readonly());
+        fs::set_permissions(file, writable).unwrap();
+    }
+
     /// Read enough unrelated packages to drop a folder the form did not keep.
     fn read_other_packages(&self) {
         for i in 0..64 {
@@ -1524,6 +1545,7 @@ fn a_line_that_differs_from_its_entry_is_corrected_in_one_press() {
     assert_eq!(shown(&bench.library), 1);
     bench.open("Birch.md");
     assert_eq!(shown(&bench.library), 0, "the result shows with its entry");
+    bench.refuses_protected_undo("Undo heading change", "Ash.md");
     assert_eq!(bench.undo("Undo heading change"), None);
     assert_eq!(bench.read("Ash.md"), renamed);
     bench.open("Ash.md");
@@ -2050,6 +2072,7 @@ fn undo_checks_the_campaign_that_received_the_copy() {
     let copied = "Rules/Elm.md";
     assert!(bench.file(copied).exists());
     let undo = "Undo copy Elm to Test/Rules";
+    bench.refuses_protected_undo(undo, copied);
     bench.undo_package_after_sync(undo, copied);
     assert!(!bench.file(copied).exists());
 }
@@ -2646,6 +2669,7 @@ fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     let copied = note_id(&bench.read("Wolf.md")).unwrap();
     assert_ne!(copied, id);
     assert!(bench.read(path).contains(&copied.to_string()));
+    bench.refuses_protected_undo("Undo copy Woods/Wolf.md to Test/Wolf.md", "Wolf.md");
     bench.undo_package_after_sync("Undo copy Woods/Wolf.md to Test/Wolf.md", path);
     assert_eq!(bench.files(), before);
 
@@ -2821,6 +2845,13 @@ fn a_package_entry_and_its_undo_stay_out_of_a_synced_campaign() {
     fs::remove_file(game).unwrap();
     bench.library.create_entry(&bench.campaigns);
     assert!(bench.file(path).exists());
+    let manifest = bench.campaign.path.join("Campaign.md");
+    assert_ne!(
+        fs::read(&manifest).unwrap(),
+        before[&manifest],
+        "creation also chose the entry"
+    );
+    bench.refuses_protected_undo("Undo create Oath in Test/House/Rules", path);
     bench.undo_package_after_sync("Undo create Oath in Test/House/Rules", path);
     assert!(!bench.file(path).exists());
 }
@@ -3954,6 +3985,7 @@ fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
         assert!(bench.undo("Undo write Package.md").is_some());
         assert_eq!(bench.read("Package.md"), "Outside.");
         bench.write("Package.md", &written);
+        bench.refuses_protected_undo("Undo write Package.md", "Package.md");
         assert_eq!(bench.undo("Undo write Package.md"), None);
         assert_eq!(bench.read("Package.md"), seen);
     }

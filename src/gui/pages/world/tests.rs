@@ -5017,6 +5017,17 @@ fn world_broken_note_repair() {
     shell.press("ctrl-s");
     shell.press("ctrl-s");
     expect_disk(&path, &outside, "the DM did not choose");
+    shell.click("Overwrite with my draft");
+    shell.expect_target("Replace file", "the confirmation is open");
+    let outside = outside + "A second sync.\n";
+    std::fs::write(&path, &outside).unwrap();
+    shell.reload_index(None);
+    shell.expect_no_target(
+        "Replace file",
+        "a new comparison needs its own confirmation",
+    );
+    shell.expect_target("Use disk version", "both versions still wait");
+    expect_disk(&path, &outside, "the second sync stays");
     let wrong = fixed.replace("splat_name: Broken", "splat_name: [Broken");
     shell.update_app(|app| app.world_page.edit_repair(&wrong));
     shell.click_through(&["Overwrite with my draft", "Replace file"]);

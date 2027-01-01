@@ -2908,7 +2908,9 @@ and the Timeline can still use links. Before the press, name the first link and 
 links by hand. Disable `Move files and save` and leave `Save without moving` available.
 An unreadable session file stops either change. Give paths from the session folder in both refusals.
 
-The run folder counts saved runs, unreadable files and other campaigns' runs separately. If Splat
+The run folder counts saved runs, unreadable files, other campaigns' runs and symbolic links separately.
+Name the first linked JSON file. The list and folder change skip link targets and leave links in place.
+Check both files and links again on either choice. If Splat
 cannot list the old folder, tell the DM to restore access and press F5. Keep the new path for retry.
 If the old folder is missing, the DM can choose its new location. Both folders
 disable Save until the DM chooses. Below Save, offer `Move files and save` or `Move fights and save`
@@ -4804,6 +4806,8 @@ after.
 The confirmation for `Replace file` repeats the filename and the reason for the choice, even when the menu
 covers the original message. `Save as a new file` keeps the other file and goes on in the new one. It is a copy with a number (`Copy 2`), and
 the list marks the other file `Changed on disk`. Never make a run folder again that went away.
+If only the file is gone, `Save it again` gives the fight a new file and ID. If the run folder or its
+parent is gone, name the folder to put back and keep the fight open with its unsaved changes.
 
 **Pause fight and Close fight** act at once when the fight is saved and nothing waits. Else one dialog says what
 would be lost and offers `Back to fight`, `Pause now` or `Pause and lose changes`, and `Save as a new file` for

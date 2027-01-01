@@ -14,7 +14,9 @@ use splat::content::{Entry, list_formats};
 use splat_campaign::campaign::StorageFolder;
 use splat_campaign::trackers::{IN_PLAY, rules_in_play};
 use splat_content::file_fault::on_read;
+use splat_session_records::encounter_run::RunFile;
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -745,16 +747,17 @@ pub fn run_directory(folder: &str, campaign: &Campaign) -> Result<PathBuf, Strin
     campaign.storage_folder(folder, StorageFolder::Runs)
 }
 
-pub(crate) fn runs_left(from: &Path, to: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn runs_left(from: &Path, to: &Path) -> Result<ReviewedRuns, String> {
+    let mut runs = ReviewedRuns::default();
     if same_folder(from, to) || !from.try_exists().map_err(on_read(from))? {
-        return Ok(Vec::new());
+        return Ok(runs);
     }
-    let mut runs = Vec::new();
     for file in fs::read_dir(from).map_err(on_read(from))? {
         let file = file.map_err(on_read(from))?;
-        let json = file.path().extension().is_some_and(|end| end == "json");
-        if json && file.file_type().map_err(on_read(from))?.is_file() {
-            runs.push(file.path());
+        match RunFile::classify(&file).map_err(on_read(from))? {
+            Some(RunFile::Regular) => runs.record(file.path(), None),
+            Some(RunFile::Link) => runs.record_link(file.path()),
+            Some(RunFile::Other) | None => {}
         }
     }
     Ok(runs)
@@ -767,18 +770,31 @@ pub(crate) fn same_folder(from: &Path, to: &Path) -> bool {
 }
 
 #[derive(Default)]
-pub(crate) struct ReviewedRuns(
-    std::collections::BTreeMap<PathBuf, Option<crate::file_batch::Print>>,
-);
+pub(crate) struct ReviewedRuns {
+    files: BTreeMap<PathBuf, Option<crate::file_batch::Print>>,
+    links: BTreeSet<PathBuf>,
+}
 
 impl ReviewedRuns {
     pub(crate) fn record(&mut self, path: PathBuf, print: Option<crate::file_batch::Print>) {
-        self.0.insert(path, print);
+        self.files.insert(path, print);
+    }
+
+    pub(crate) fn record_link(&mut self, path: PathBuf) {
+        self.links.insert(path);
+    }
+
+    pub(crate) fn links(&self) -> &BTreeSet<PathBuf> {
+        &self.links
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.links.is_empty()
     }
 
     pub(crate) fn check(&self, from: &Path, target: &Path) -> Result<(), String> {
-        let files = runs_left(from, target)?;
-        if files.len() != self.0.len() || files.iter().any(|file| !self.0.contains_key(file)) {
+        let now = runs_left(from, target)?;
+        if now.links != self.links || !now.files.keys().eq(self.files.keys()) {
             return Err("The run folder changed. Review its files before moving fights.".into());
         }
         Ok(())
@@ -798,7 +814,7 @@ pub(crate) fn move_runs(
     fs::create_dir_all(&target).map_err(splat_content::file_fault::on_make_folder(&target))?;
     let mut copied = Vec::new();
     let result = (|| {
-        for (source, print) in &review.0 {
+        for (source, print) in &review.files {
             let Some(print) = print else {
                 if splat_combat::encounter_run::read_saved(source, campaign.id).is_ok() {
                     return Err(format!(
@@ -809,13 +825,13 @@ pub(crate) fn move_runs(
                 continue;
             };
             let destination = target.join(source.file_name().ok_or("Invalid run file name")?);
-            let bytes = splat_combat::encounter_run::read_saved_bytes(source)?;
-            if crate::file_batch::Print::of(&bytes) != *print {
-                return Err(format!(
-                    "{} changed. Review the run folder again.",
-                    source.display()
-                ));
-            }
+            let bytes =
+                crate::file_batch::read_for_removal(source, print).map_err(|why| match why {
+                    crate::file_batch::Refusal::Changed => {
+                        format!("{} changed. Review the run folder again.", source.display())
+                    }
+                    _ => why.words(source),
+                })?;
             // The one write path: a first creation, refused where a file has the path.
             crate::file_batch::write(&destination, None, &bytes).map_err(|why| {
                 let why = why.words(&destination);
@@ -1304,7 +1320,8 @@ mod tests {
 
     impl Options {
         fn runs_left_in(&self, old: &Self, campaign: &Campaign) -> Result<Vec<PathBuf>, String> {
-            runs_left(&old.directory(campaign)?, &self.directory(campaign)?)
+            let runs = runs_left(&old.directory(campaign)?, &self.directory(campaign)?)?;
+            Ok(runs.files.into_keys().collect())
         }
 
         fn move_runs_and_save(
