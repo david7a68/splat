@@ -2329,6 +2329,10 @@ fn long_names_keep_the_header_and_the_roster_readable() {
             assert_eq!(shell.read_run(|run| run.page.panel), Panel::Record);
         }
     }
+}
+
+#[test]
+fn stacked_notices_leave_all_twelve_rows_in_place() {
     let views = layouts("run-roster-conflict", Seed::LargeRosters, |shell| {
         open_saved(shell, RUN_12);
         connected(shell);
@@ -2339,7 +2343,7 @@ fn long_names_keep_the_header_and_the_roster_readable() {
                 run.state()
                     .listed()
                     .into_iter()
-                    .map(|i| run.rows()[i].shown_name())
+                    .map(|i| run.rows()[i].name.clone())
                     .collect::<Vec<_>>()
             });
             assert_eq!(names.len(), 12);
