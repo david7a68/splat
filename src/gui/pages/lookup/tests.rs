@@ -1772,6 +1772,7 @@ fn an_npcs_stat_block_keeps_the_chosen_file_in_world_and_lookup() {
     let first = pick(&mut shell, 0);
     shell.reload_index(Some(mill));
     shell.accessible("Link", &first);
+    shell.expect_contains(&format!("Set Stat block to “{first}”."));
     shell.click("Add Mill Warden to the fight");
     shell.press("ctrl-k");
     shell.replace_in(SEARCH_NAME, "Bridge Warden");

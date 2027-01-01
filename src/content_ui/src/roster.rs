@@ -12,6 +12,8 @@ use uuid::Uuid;
 #[derive(Clone, Debug)]
 pub struct GroupMember {
     pub entry: Arc<Entry>,
+    /// The same source or file as the picker for a prepared member.
+    pub file: Option<String>,
     pub count: u64,
     pub overrides: Overrides,
 }
@@ -199,6 +201,7 @@ impl RunGroup {
             if member.overrides.name.is_some() {
                 name += &format!(" (as {})", member.entry.name);
             }
+            let name = crate::library::presentation::list_subtitle(&name, member.file.as_deref());
             format!("{} × {name}", grouped_number(member.count))
         };
         let members: Vec<_> = self.members.iter().map(words).collect();

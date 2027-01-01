@@ -168,6 +168,7 @@ fn resolve_group(entry: &Entry, snapshot: &Snapshot, campaign: Uuid) -> Option<A
             Ok(()) => {
                 let (creature, overrides) = (resolved?, values.unwrap_or_default());
                 group.members.push(GroupMember {
+                    file: row.file(snapshot).map(str::to_owned),
                     entry: Arc::new(snapshot.run_entry(
                         creature.id,
                         overrides.name.as_deref(),

@@ -2140,6 +2140,7 @@ pub fn npc_group(npc: &Entry, stat_block: &Entry, side: &str) -> Arc<RunGroup> {
     Arc::new(RunGroup {
         side: side.to_owned(),
         members: vec![GroupMember {
+            file: None,
             entry: Arc::new(frozen),
             count: 1,
             overrides,

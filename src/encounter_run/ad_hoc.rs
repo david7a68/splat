@@ -127,6 +127,7 @@ fn one_group(
     (entry, count, overrides): (Arc<Entry>, u64, Overrides),
 ) -> Arc<RunGroup> {
     let member = GroupMember {
+        file: None,
         entry,
         count,
         overrides,

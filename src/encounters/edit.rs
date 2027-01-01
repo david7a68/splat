@@ -809,7 +809,11 @@ impl Encounters {
         } else {
             format!("Undo replace {name}")
         };
-        let undo = crate::library::presentation::list_subtitle(&undo, chosen.file.as_deref());
+        let undo = if chosen.file.is_some() {
+            format!("{undo} with {}", chosen.choice_name())
+        } else {
+            undo
+        };
         self.open.expanded = None;
         self.row_act(
             table,

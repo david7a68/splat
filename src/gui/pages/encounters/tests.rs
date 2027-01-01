@@ -6959,7 +6959,17 @@ fn same_named_creatures_show_their_files_for_add_and_replacement() {
             let row = rows.iter().find(|row| row.key == key).unwrap();
             assert_eq!(row.name, old.name, "preserve the display name");
             assert_eq!(row.creature, Some(ids[1]));
-            shell.expect_unclipped(&format!("Undo replace {} · Twin Hound 1.md", old.name));
+            shell.expect_unclipped(&format!(
+                "Undo replace {} with Twin Hound · Twin Hound 1.md",
+                old.name
+            ));
+            let number = rows.iter().position(|line| line.key == key).unwrap() + 1;
+            let area = shell.expect_unclipped(&format!("Facts of row {number}"));
+            let words = shell.drawn_in(area);
+            assert!(
+                words.contains(&format!("Row {number} · ")) && words.contains("Twin Hound 1.md"),
+                "{words}"
+            );
         }
         shell.capture_layout("encounter-hound-files-replaced");
         shell.click("id:encounter-start");
@@ -6984,7 +6994,7 @@ fn a_saved_roster_keeps_each_creatures_file_and_undo_targets_just_one() {
     use crate::gui::pages::run::tests::twin_hounds;
 
     let mut shell = Shell::new("encounter-hounds-saved", Seed::Campaign);
-    empty_encounter(&mut shell, "Encounters/Hounds.md");
+    let encounter = empty_encounter(&mut shell, "Encounters/Hounds.md");
     let ids = twin_hounds(&mut shell);
     shell.focus_window_again();
     shell.expect_index();
@@ -7009,6 +7019,11 @@ fn a_saved_roster_keeps_each_creatures_file_and_undo_targets_just_one() {
     assert_eq!(roster(&mut shell), [ids[0]]);
     shell.click(&format!("Add {}", chosen(1)));
     shell.click_through(&["Save encounter", "id:encounter-back"]);
+    let saved = ledger(&mut shell);
+    let detail = saved.note(encounter).unwrap().detail();
+    for n in [0, 1] {
+        assert!(detail.contains(&chosen(n)), "{detail}");
+    }
     open_encounter(&mut shell, "Hounds");
     assert_eq!(roster(&mut shell), ids);
     shell.capture_step("encounter-hounds-saved");

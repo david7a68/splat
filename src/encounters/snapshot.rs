@@ -509,10 +509,10 @@ impl Snapshot {
             if !party {
                 summary.members.push(Member {
                     count: usize::try_from(count).unwrap_or(1),
-                    name: match member.name == base {
-                        true => base,
-                        false => format!("{} (as {base})", member.name),
-                    },
+                    name: crate::library::presentation::list_subtitle(
+                        &check::shown_as(&member.name, Some(&base)),
+                        member.file.as_deref(),
+                    ),
                 });
             }
             roster.push((count, member));
@@ -527,11 +527,10 @@ impl Snapshot {
     fn read_groups(&mut self, campaign: Uuid) {
         let groups = group_list(self, campaign);
         self.plan_groups = plan_offer(&groups, claimed_groups(&self.catalogue, campaign));
-        let creatures = &self.creatures;
         let previews = groups.iter().map(|group| {
             let members = group.members.iter().map(|member| {
                 let (entry, changes) = (&member.entry, &member.overrides);
-                let file = creatures.member_file(crate::world::run_npc_id(entry), entry.id);
+                let file = member.file.as_deref();
                 let row = Participant::new(entry, &group.side, changes, &Mapping::new(), file);
                 (member.count, row)
             });

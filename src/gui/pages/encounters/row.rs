@@ -159,6 +159,8 @@ pub(super) fn row(
     // Leave room for the row number that distinguishes two copies.
     let title = if open && line.gone.is_none() && line.owner == line.name {
         format!("Changes for {}", line.name)
+    } else if line.file.is_some() && line.owner != line.name {
+        format!("Row {} · {}", at + 1, line.name)
     } else {
         line.title()
     };

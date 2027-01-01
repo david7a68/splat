@@ -5702,6 +5702,7 @@ mod tests {
 
     fn group_of(name: &str, side: &str, members: Vec<(Entry, u64, Overrides)>) -> Arc<RunGroup> {
         let member = |(entry, count, overrides)| GroupMember {
+            file: None,
             entry: Arc::new(entry),
             count,
             overrides,

@@ -1334,6 +1334,7 @@ impl Open {
         let groups = self.groups().flat_map(|group| &group.rows);
         let rows = roster.chain(groups).map(|row| {
             let name = check::shown_as(&row.name(snapshot), Some(&row.base_name(snapshot)));
+            let name = crate::library::presentation::list_subtitle(&name, row.file(snapshot));
             format!("{}{name}", times(row.number()))
         });
         let unchanged = self

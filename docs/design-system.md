@@ -3913,7 +3913,9 @@ A creature of a package that the campaign does not use offers `Choose for this c
 joins with the stat block of its creature. When names match, show the source or the shortest file
 or folder label that tells them apart. Include it in the spoken names of the link, Add and Use.
 Keep it beside the name in roster and group rows, previews and the stat block title, and include it
-in row controls, Add and Replace results and Undo. Keep the DM’s display name separate from the file label.
+in row controls, summaries, Stat block confirmations, Add and Replace results and Undo. Put a
+repeated row’s number first beside a file. In Undo, keep the new file with the replacement’s name.
+Keep the DM’s display name separate from the file label.
 
 A roster row keeps the last known name of a creature that is gone, and offers `Replace…`. The search there
 replaces one row or, by default, all rows with that creature, and keeps their names and starting values.
