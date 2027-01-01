@@ -3505,7 +3505,10 @@ fn a_group_split_can_redo_without_overwriting_another_member() {
     assert!(desk.page.set_loot(&first, vec!["A coin".into()]));
     assert_eq!(desk.alone().rows[1].overrides["note"], words);
     assert_eq!(desk.alone().rows[1].overrides["loot"], loot);
-    assert_eq!(desk.undo("Undo add Scout · Campaign"), None);
+    assert_eq!(
+        desk.undo("Undo add Scout · Campaign · Enemies · Patrol"),
+        None
+    );
     assert_eq!(desk.alone().rows.len(), 1);
     assert_eq!(desk.alone().rows[0].overrides["note"], "Stay here.");
     desk.remove("Scout.md");
