@@ -178,8 +178,8 @@ impl Encounter {
             let mut fault = group.fault(snapshot, Some(self.id))?;
             fault.words = match (&fault.at, group.title()) {
                 (_, "") => format!("{} See {label}.", fault.words),
-                _ if label != group.title() => format!("{label}: {}", fault.words),
                 (At::Empty, _) => format!("Add a creature to {label} first."),
+                _ if label != group.title() => format!("{label}: {}", fault.words),
                 _ => format!("Group {label}: {}", fault.words),
             };
             if !matches!(fault.at, At::Row(_) | At::Replace(_)) {

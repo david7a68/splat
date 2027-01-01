@@ -265,7 +265,7 @@ pub(super) fn render(
     let said = page.encounter_dirty();
     if let Some(fault) = fault.filter(|fault| !said && fault.tone != kit::Tone::Info) {
         let message = kit::Message::new(fault.tone, fault.words.clone());
-        let message = row::fault_button(&fault, cx)
+        let message = row::fault_button(&fault, false, cx)
             .into_iter()
             .fold(message, kit::Message::action);
         lines.push(message.into_any_element());
@@ -353,7 +353,8 @@ fn head(
         }
     });
     let review = fault.filter(|_| state.changed);
-    let review = review.and_then(|fault| row::fault_button(fault, cx));
+    let review =
+        review.and_then(|fault| row::fault_button(fault, matches!(layout, Layout::Tabs(_)), cx));
     let (bar, reason) = bar.reason_line(review);
     let (help, running) = start
         .as_ref()

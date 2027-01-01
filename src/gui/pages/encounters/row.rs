@@ -1075,7 +1075,11 @@ pub(super) fn packages_link(id: ElementId, cx: &mut Context<SplatRoot>) -> kit::
 }
 
 /// What stops a save or a start, with the way to the row.
-pub(super) fn fault_button(fault: &Fault, cx: &mut Context<SplatRoot>) -> Option<kit::Button> {
+pub(super) fn fault_button(
+    fault: &Fault,
+    narrow: bool,
+    cx: &mut Context<SplatRoot>,
+) -> Option<kit::Button> {
     use splat_encounters_ui::encounters::At;
     let button = |words: &'static str| {
         kit::Button::quiet("review-encounter-choice", words).density(Density::Read)
@@ -1083,7 +1087,13 @@ pub(super) fn fault_button(fault: &Fault, cx: &mut Context<SplatRoot>) -> Option
     let (words, key) = match &fault.at {
         At::Group(id) => {
             let id = *id;
-            return Some(button("Show group").on_click(page_act(cx, move |page| {
+            // Beside Lookup, leave room for both the instruction and the card number.
+            let show = if narrow {
+                button("Show").compact().name("Show group")
+            } else {
+                button("Show group")
+            };
+            return Some(show.on_click(page_act(cx, move |page| {
                 page.pane = NarrowPane::Roster;
                 page.focus_group = Some(id);
             })));

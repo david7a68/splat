@@ -374,6 +374,18 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     assert!(shell.encounter_dirty());
 }
 
+fn expect_empty_first_group(shell: &mut Shell) -> usize {
+    shell.expect_unclipped("Show group");
+    let drawn = shell.drawn_words();
+    let (reason, _) = drawn
+        .iter()
+        .find(|(words, _)| words.contains("Add a creature") && words.contains("Group 1"))
+        .unwrap_or_else(|| {
+            panic!("the visible reason must give both the action and group number: {drawn:?}")
+        });
+    reason.chars().count()
+}
+
 #[test]
 fn blocked_draft_and_group_layout() {
     let sizes = crate::gui::harness::layouts("encounter-blocked", Seed::Campaign, |shell| {
@@ -407,12 +419,23 @@ fn blocked_draft_and_group_layout() {
         let new = "New group for this encounter";
         shell.click_through(&[new, new]);
         shell.replace_in("Group name: New group 2", "New group");
-        shell.expect_unclipped("Show group");
+        expect_empty_first_group(shell);
         shell.click("Show group");
         shell.expect_focus("Group name: Group 1 · New group");
         shell.expect_unclipped("Add creatures to Group 1 · New group");
         shell.capture_layout("encounter-blocked-group");
         let adds = shell.whole_rows("add:");
+        let long = "The outriders from the northern pass and the scouts at the east gate";
+        shell.replace_in("Group name: Group 1 · New group", long);
+        shell.replace_in("Group name: New group", long);
+        expect_empty_first_group(shell);
+        shell.capture_layout("encounter-blocked-long-group");
+        shell.press("ctrl-k");
+        shell.expect_index();
+        shell.expect_unclipped("Close Lookup");
+        let shown = expect_empty_first_group(shell);
+        shell.capture_layout("encounter-blocked-long-group-lookup");
+        shell.click("Close Lookup");
         let count = "id:roster-count:actor_cultist_2-well";
         shell.replace_in(count, "");
         let folder = crate::gui::pages::library::tests::package_folder(shell);
@@ -428,8 +451,10 @@ fn blocked_draft_and_group_layout() {
             visible,
             adds,
             shell.whole_rows("add:"),
+            shown,
         )
     });
+    assert!(sizes.minimum.5 < sizes.desktop.5 && sizes.desktop.5 <= sizes.full_4k.5);
     assert!(sizes.compact.0 < sizes.desktop.0 && sizes.desktop.0 == sizes.full_4k.0);
     assert!(sizes.desktop.1 < sizes.full_4k.1);
     assert!(
@@ -3964,7 +3989,8 @@ fn lookup_adds_to_the_chosen_group_with_the_finder_hidden() {
         xp,
         "a later arrival leaves starting XP alone"
     );
-    shell.expect_contains("Group 1 · New group: Add a creature first.");
+    expect_empty_first_group(&mut shell);
+    shell.expect_contains("Add a creature to Group 1 · New group first.");
     shell.click("Show group");
     shell.expect_focus("Group name: Group 1 · New group");
     shell.expect_unclipped("Add creatures to Group 1 · New group");

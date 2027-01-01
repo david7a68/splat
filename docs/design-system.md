@@ -3970,7 +3970,9 @@ layout of the encounter editor, with Default side and Belongs to above its membe
 each group of that encounter has a card below the roster with its name, side, members and notes. `Add here`
 makes the card the place for new creatures, and its frame takes the accent. For names that repeat,
 use the same numbered label in Lookup, the destination menu, the card’s control names and the reason
-Save waits. `Show group` takes the keyboard to that card’s name without changing the destination.
+Save waits. For an empty card, put the action before its numbered name so both stay visible
+when a long name is shortened. `Show group` (`Show` beside the name in the tabbed editor)
+takes the keyboard to that card’s name without changing the destination.
 
 The card's menu moves the group to another encounter, makes it available to any, or deletes it. Each happens on
 Save. Until then a group that moves stays editable under `Moving on save`. A group whose encounter was deleted
