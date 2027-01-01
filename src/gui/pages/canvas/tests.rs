@@ -3459,6 +3459,54 @@ fn a_reopened_canvas_offers_only_a_copy_of_the_original_card() {
     shell.click_through(&["Recent actions", "Copy text"]);
     shell.expect_clipboard(words, "the discarded creation keeps the card for Copy");
     assert_eq!(read(&mut shell, file), other);
+
+    // A duplicate can already have arrows when the DM first opens it. The
+    // words kept on Escape belong to its tab, even across a successful Redo.
+    let mut shell = world("canvas-redo-labels", 1200., 800.);
+    let original = read(&mut shell, BOARD);
+    shell.choose_menu("More actions for Low water", "Duplicate canvas…");
+    shell.replace_in("Canvas name", "High water");
+    shell.press("enter");
+    shell.click_through(&["Mara Venn → Fallow Reach, Goes home?", "Edit label"]);
+    shell.replace_in("Arrow label (optional)", "An earlier idea");
+    shell.press("escape");
+    shell.expect_unclipped("Resume label");
+    shell.press("ctrl-z");
+    assert!(!shell.campaign().path.join(file).exists());
+    shell.press("ctrl-shift-z");
+    shell.click("Resume label");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("An earlier idea", "the first Redo restores the same tab");
+    let label = "The ferryman waits for a signal.";
+    shell.replace_in("Arrow label (optional)", label);
+    shell.press("escape");
+    shell.click_through(&["Card Mara Venn", "Draw arrow", "Card Fallow Reach"]);
+    let second = "Return before sunrise.";
+    shell.insert_text(second);
+    shell.press("escape");
+    shell.expect_contains("Label kept on this canvas.");
+    assert_eq!(read(&mut shell, file), original);
+    shell.press("ctrl-z");
+    assert!(!shell.campaign().path.join(file).exists());
+    let replacement = original.replace("Goes home?", "Takes the bridge");
+    write(&mut shell, file, &replacement);
+    shell.choose_menu("More actions for Low water", "Reload canvases");
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("High water.canvas already exists");
+    shell.expect_contains("Copy the text from Recent actions.");
+    shell.click("Dismiss this message");
+    shell.click("High water");
+    shell.expect_no_target("Resume label", "the replacement has its own arrows");
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Nothing more to redo.");
+    shell.show_page(crate::Page::Timeline);
+    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.expect_clipboard(
+        &format!("{label}\n\n{second}"),
+        "both latest labels, without the old one",
+    );
+    assert_eq!(read(&mut shell, file), replacement);
+    assert_eq!(read(&mut shell, BOARD), original);
 }
 
 fn move_campaign(shell: &mut Shell) -> std::path::PathBuf {
@@ -7451,7 +7499,32 @@ fn cards_go_to_another_canvas_through_the_clipboard() {
     shell.button_at(free, gpui::MouseButton::Right, Default::default());
     shell.click(Query::menu("Paste"));
     assert!((shell.expect_unclipped(tide).origin - free).magnitude() <= 5.);
+    let at_pointer = read(&mut shell, OTHER);
     shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, OTHER), to);
+    let changed = to.replace("Gate", "Bridge");
+    write(&mut shell, OTHER, &changed);
+    shell.press("ctrl-shift-z");
+    assert_eq!(read(&mut shell, OTHER), changed);
+    shell.read(|root| {
+        let copies = root
+            .pages
+            .canvas
+            .active
+            .acts
+            .copies()
+            .map(|(_, _, text, _)| &**text);
+        assert_eq!(
+            copies.collect::<Vec<_>>(),
+            ["Low tide"],
+            "menu paste keeps the whole card"
+        );
+    });
+    write(&mut shell, OTHER, &to);
+    shell.press("ctrl-shift-z");
+    assert_eq!(read(&mut shell, OTHER), at_pointer);
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, OTHER), to);
 
     // JSON Canvas text from another app makes cards too.
     shell.press("escape");
@@ -7587,6 +7660,56 @@ fn cards_go_to_another_canvas_through_the_clipboard() {
         }
         assert_eq!(read(&mut shell, BOARD), from);
     }
+
+    // After a campaign switch neither the cut history nor the clipboard
+    // can return these words once the DM copies something else.
+    copy_both(&mut shell);
+    shell.press("ctrl-x");
+    assert_eq!(doc(&mut shell, BOARD)["nodes"], json!([source["nodes"][0]]));
+    let first = shell.campaign();
+    shell.show_page(crate::Page::Timeline);
+    let other = shell.read_app(|app| {
+        app.campaigns
+            .all()
+            .iter()
+            .find(|c| c.id != first.id)
+            .unwrap()
+            .id
+    });
+    shell.update_and_notify(|root| root.app.campaigns.choose(Some(other)));
+    assert_eq!(shell.campaign().id, other);
+    low_water(&mut shell);
+    write(&mut shell, BOARD, &to);
+    shell.click_through(&["World", "Canvases", "Low water"]);
+    let before = read(&mut shell, BOARD);
+    assert_eq!(before, to);
+    shell.press("ctrl-v");
+    let pasted = read(&mut shell, BOARD);
+    assert!(pasted.contains("Low tide") && pasted.contains("Asks"));
+    shell.click("Card Mara Venn");
+    shell.press("ctrl-c");
+    shell.expect_clipboard("Mara Venn", "the clipboard lost the text and arrow");
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), before);
+    write_unseen(&mut shell, &changed);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Try Redo again");
+    assert_eq!(read(&mut shell, BOARD), changed);
+    shell.click("Dismiss this message");
+    shell.show_page(crate::Page::Timeline);
+    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.expect_clipboard("Low tide\n\nAsks", "the pasted words survive the refusal");
+    write(&mut shell, BOARD, &before);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Press again to redo.");
+    assert_eq!(read(&mut shell, BOARD), before);
+    shell.press("ctrl-shift-z");
+    assert_eq!(
+        read(&mut shell, BOARD),
+        pasted,
+        "retry restores the exact paste"
+    );
+    assert_eq!(fs::read_to_string(first.path.join(OTHER)).unwrap(), to);
 }
 
 #[test]

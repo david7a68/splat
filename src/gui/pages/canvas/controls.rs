@@ -1,5 +1,5 @@
 //! The controls above a canvas, its short forms and its results.
-use super::{Field, Form, Mode, SavedWords, Subject, board, properties, selected, title};
+use super::{Field, Mode, SavedWords, Subject, board, properties, selected, title};
 use crate::canvas::{Card, Clip, Content, Frame, Side};
 use crate::design::memo::Revision;
 use crate::gui::theme::{Density, FORM_WIDTH, ICON_SLOT, S, Type, XS};
@@ -1304,7 +1304,7 @@ pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<A
     if matches!(state.mode, Mode::Browse)
         && state
             .tab()
-            .is_some_and(|tab| tab.labels.iter().rev().any(Form::unfinished))
+            .is_some_and(|tab| tab.unfinished_labels().next_back().is_some())
     {
         let resume = kit::Button::quiet("resume-label", "Resume label")
             .compact()

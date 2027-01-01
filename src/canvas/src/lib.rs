@@ -166,6 +166,16 @@ impl Card {
         matches!(self.content, Content::Note | Content::Text(_))
     }
 
+    /// Words in the canvas itself. A note card points to words in a different file.
+    fn words(&self) -> Option<&str> {
+        match &self.content {
+            Content::Text(text) | Content::Link(text) | Content::Group { label: text, .. } => {
+                Some(text)
+            }
+            Content::Note | Content::Image | Content::Other(_) => None,
+        }
+    }
+
     pub fn caption(&self) -> &str {
         match &self.content {
             Content::Note | Content::Image => &self.file,
@@ -442,10 +452,16 @@ pub struct Wrote {
     pub act: Arc<FileAct>,
     pub words: String,
     pub undo: String,
-    /// The last text actually written, even if a later save of this visit fails.
+    /// All words added or changed by the last successful write of this visit.
     pub text: Option<Arc<str>>,
     /// The links that followed a rename.
     pub links: Option<LinkEdits>,
+}
+
+/// Copy whole values, including their line breaks, with a gap between them.
+pub fn redo_text<'a>(words: impl Iterator<Item = &'a str>) -> Option<Arc<str>> {
+    let words: Vec<_> = words.filter(|s| !s.is_empty()).collect();
+    (!words.is_empty()).then(|| words.join("\n\n").into())
 }
 
 /// A visit to one text node. Keep the draft across a restart, but only this
@@ -625,12 +641,9 @@ impl TextCard {
                 before,
                 after: Some(board.bytes.clone()),
             }]));
-            board.wrote = None;
+            first.text = board.wrote.take().expect("the latest card edit").text;
         } else {
             self.wrote = board.wrote.take();
-        }
-        if let Some(wrote) = &mut self.wrote {
-            wrote.text = Some(words.as_str().into());
         }
         Ok(())
     }
@@ -848,13 +861,19 @@ impl Board {
             .then_some("This canvas has items Splat keeps but cannot show.")
     }
 
-    fn record(&mut self, act: FileAct, (did, verb): (&str, &str), object: &str) {
+    fn record(
+        &mut self,
+        act: FileAct,
+        (did, verb): (&str, &str),
+        object: &str,
+        text: Option<Arc<str>>,
+    ) {
         self.receipt = Receipt::watch(&self.path);
         self.wrote = Some(Wrote {
             act: Arc::new(act),
             words: format!("{did} {object}."),
             undo: format!("Undo {verb} {object}"),
-            text: None,
+            text,
             links: None,
         });
     }
@@ -879,7 +898,7 @@ impl Board {
         let (act, followed, links) = files.move_canvas(names, None, save)?;
         self.name = name.to_owned();
         self.path = to;
-        self.record(act, ("Renamed", "rename"), &format!("“{name}”"));
+        self.record(act, ("Renamed", "rename"), &format!("“{name}”"), None);
         let wrote = self.wrote.as_mut().expect("the rename");
         wrote.words.push_str(&followed);
         wrote.links = Some(links);
@@ -913,7 +932,12 @@ impl Board {
         let files = vec![self.removal()];
         check_changes((self.owner, self.root()), &files)?;
         let act = FileAct::write(files)?;
-        self.record(act, ("Removed", "remove"), &format!("“{}”", self.name));
+        self.record(
+            act,
+            ("Removed", "remove"),
+            &format!("“{}”", self.name),
+            None,
+        );
         Ok(())
     }
 
@@ -929,6 +953,8 @@ impl Board {
             Save::Copy(bytes) => bytes.clone(),
             _ => layout.document.text()?.into_bytes(),
         };
+        // A new board is empty or an exact copy. Its source keeps all the words.
+        let text = before.as_ref().and_then(|_| self.written_words(&layout));
         let after = Some(bytes.clone());
         let board = Change {
             path: self.path.clone(),
@@ -948,10 +974,25 @@ impl Board {
         };
         let act = FileAct::write(changes)?;
         content::campaign_note_written(self.root(), self.owner, &file);
-        self.record(act, verb, object);
+        self.record(act, verb, object, text);
         self.layout = Revised::new(layout);
         self.bytes = bytes;
         Ok(())
+    }
+
+    /// Keep exactly the words Undo will take away. A paste can add labels
+    /// between existing cards without adding a single card.
+    fn written_words(&self, next: &Layout) -> Option<Arc<str>> {
+        let cards = next.cards.iter().filter_map(|card| {
+            let words = card.words()?;
+            (self.card(&card.id).and_then(Card::words) != Some(words)).then_some(words)
+        });
+        let labels = next.edges.iter().filter_map(|edge| {
+            let old = self.edge(&edge.id);
+            old.is_none_or(|old| old.label != edge.label)
+                .then_some(edge.label.as_str())
+        });
+        redo_text(cards.chain(labels))
     }
 
     fn change(
@@ -1327,15 +1368,7 @@ impl Board {
         }
         self.change(("Renamed", "rename"), "group", |file| {
             item(&mut file.nodes, id).edit(|node| node["label"] = label.into());
-        })?;
-        self.keep_label(label);
-        Ok(())
-    }
-
-    fn keep_label(&mut self, label: &str) {
-        if let Some(wrote) = &mut self.wrote {
-            wrote.text = Some(label.into());
-        }
+        })
     }
 
     /// The frame goes with its arrows. The cards in it stay.
@@ -1392,9 +1425,7 @@ impl Board {
             side,
             (dest.x, dest.y, dest.width, dest.height),
         )?;
-        self.change(("Added", "add"), "arrow", |file| file.edges.push(edge))?;
-        self.keep_label(label);
-        Ok(())
+        self.change(("Added", "add"), "arrow", |file| file.edges.push(edge))
     }
 
     pub fn label(&mut self, id: &str, label: &str) -> Result<(), String> {
@@ -1406,9 +1437,7 @@ impl Board {
         }
         self.change(("Changed", "change to"), "arrow label", |document| {
             item(&mut document.edges, id).edit(|edge| edge["label"] = label.into());
-        })?;
-        self.keep_label(label);
-        Ok(())
+        })
     }
 
     /// The start and the end change places, each with its card and its side. A mark stays at the
@@ -1685,6 +1714,11 @@ mod tests {
             pairs.map(|(a, b)| (a.to_owned(), b.to_owned())).into()
         );
         let copies = to.paste(&clip, (1000, 1), ("Pasted", "paste")).unwrap();
+        assert_eq!(
+            to.wrote.take().unwrap().text.as_deref(),
+            Some("Tide\n\nOwes"),
+            "Undo takes the card and the new label between existing notes"
+        );
         let (t, d) = (&copies["t"], &copies["d"]);
         assert_eq!((copies.len(), to.cards().len()), (2, 6));
         assert_eq!(
@@ -1713,6 +1747,40 @@ mod tests {
             .is_empty()
         );
         assert_eq!(fs::read(&to.path).unwrap(), before, "nothing to add");
+        assert!(to.wrote.is_none(), "the existing label adds no step");
+        let mut pair = open(
+            "Pair",
+            &[
+                note("1", "Hob.md", Some(hob)),
+                note("2", "Rook.md", Some(rook)),
+            ],
+            &[],
+        );
+        let arrows = from.clip(&["a", "b"].map(str::to_owned).into());
+        assert!(
+            pair.paste(&arrows, (0, 0), ("Pasted", "paste"))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(pair.wrote.take().unwrap().text.as_deref(), Some("Owes"));
+        let group = json!({"id":"g","type":"group","label":"The bank","x":0,"y":0,"width":480,"height":200});
+        let card = json!({"id":"t","type":"text","text":"# Tide\n  At dusk.\n","x":10,"y":50,"width":180,"height":100});
+        let url = json!({"id":"u","type":"link","url":"https://example.org","x":210,"y":50,"width":180,"height":100});
+        let items = json!({"nodes":[group,card,url],"edges":[{"id":"e","fromNode":"t","toNode":"u","label":"See map"}]});
+        let items = Clip::read(&items.to_string()).unwrap();
+        let copies = pair.paste(&items, (0, 0), ("Pasted", "paste")).unwrap();
+        let all = "# Tide\n  At dusk.\n";
+        let expected = format!("The bank\n\n{all}\n\nhttps://example.org\n\nSee map");
+        assert_eq!(
+            pair.wrote.take().unwrap().text.as_deref(),
+            Some(expected.as_str())
+        );
+        pair.duplicate(&copies.into_values().collect(), (0, 200))
+            .unwrap();
+        assert_eq!(
+            pair.wrote.take().unwrap().text.as_deref(),
+            Some(expected.as_str())
+        );
         // Two cards of one note in the clip, by the file and by the ID.
         let twice = open(
             "Twice",

@@ -11,9 +11,9 @@ mod viewport;
 pub(crate) use viewport::{drag_modifiers, key_sections, note_input, takes_zoom_keys, zoom_key};
 
 use crate::canvas::{self, Board};
-use crate::design::ResultOrder;
-use crate::design::acts::{Acts, Redo};
+use crate::design::acts::{Acts, Redo, RedoWords};
 use crate::design::memo::{Revised, Revision};
+use crate::design::{HasUndo, ResultOrder};
 use crate::gui::{SplatRoot, kit, theme};
 use crate::lookup::{Item, NoteFile};
 use crate::persistence::Campaign;
@@ -174,6 +174,10 @@ impl Tab {
 
     fn key(&self) -> String {
         format!("{:?}", self.opened)
+    }
+
+    fn unfinished_labels(&self) -> impl DoubleEndedIterator<Item = &Form> {
+        self.labels.iter().filter(|form| form.unfinished())
     }
 
     /// The owner of a warning about this canvas. It shows only while the canvas is on screen.
@@ -467,8 +471,7 @@ impl State {
     /// The unsaved labels of arrows, each with the file of its canvas.
     pub(crate) fn label_uses(&self) -> impl Iterator<Item = DraftUse> {
         self.active.open.iter().flat_map(|(name, tab)| {
-            let labels = tab.labels.iter().filter(|form| form.unfinished());
-            labels.map(move |form| DraftUse {
+            tab.unfinished_labels().map(move |form| DraftUse {
                 part: DraftPart::Label(form.words.to_string()),
                 // With the saved words: an emptied label is an edit too.
                 ..DraftUse::in_file(
@@ -914,9 +917,9 @@ impl State {
         };
         tab.acted = Some(tab.board.revision());
         let (key, beside, opened) = (tab.key(), tab.beside(), tab.opened);
-        let redo = wrote.text.map(|text| {
-            crate::design::acts::RedoWords::RetryWhile(text, Rc::downgrade(&tab.alive))
-        });
+        let redo = wrote
+            .text
+            .map(|text| RedoWords::RetryWhile(text, Rc::downgrade(&tab.alive)));
         self.leave_discard();
         // Only the side that puts the card on the board needs the note.
         let mut notes = [None, placed];
@@ -929,9 +932,10 @@ impl State {
             .all(|file| file.after.is_none())
             .then(|| self.take_board());
         let redo = redo.map_or(Redo::NoWords, Redo::Text);
+        let order = ResultOrder::step(HasUndo::Now);
         self.active
             .acts
-            .swap(&key, wrote.words, wrote.undo, redo, move |root| {
+            .swap_at(order, &key, wrote.words, wrote.undo, redo, move |root| {
                 let state = &mut root.pages.canvas;
                 let mut stays = String::new();
                 if let Some((file, id)) = &notes[0] {
@@ -942,12 +946,25 @@ impl State {
                     }
                 }
                 let files = &mut root.app.world_page.files;
-                state.swap_board(opened, &mut act, &mut kept, |act| match &owner {
+                let swapped = state.swap_board(opened, &mut act, &mut kept, |act| match &owner {
                     Some(_) => files
                         .swap_canvas_name(act, &mut links)
                         .map(|why| stays = why),
                     None => files.swap_canvas(act),
-                })?;
+                });
+                if let Err(why) = swapped {
+                    // A refused Undo of removal still owns its tab for another try.
+                    // A refused Redo of creation ends the tab and all its retries.
+                    if state.active.acts.pending_redo(order)
+                        && let Some(tab) = kept.take()
+                        && let Some(text) = canvas::redo_text(
+                            tab.unfinished_labels().map(|form| form.words.as_str()),
+                        )
+                    {
+                        state.active.acts.keep_redo_at(order, RedoWords::Copy(text));
+                    }
+                    return Err(why);
+                }
                 if let Some(owner) = &owner {
                     kept_links(&mut state.active.acts, owner.clone(), stays);
                 }

@@ -3213,8 +3213,11 @@ Ctrl+Z and Ctrl+Shift+Z step through the campaign history, including earlier mov
 Undo and Redo exchange the whole canvas file. Check each path for the expected words or absence,
 including both names of a rename. A later write that was undone does not prevent the exchange.
 Keep an outside edit and name the file on refusal. For a text card or label, keep the last saved
-words for **Copy text**. The DM can retry Redo after restoring the file while the original tab is open.
-Undo of creation holds the original tab until Redo restores it or fails. When the original tab is
+words for **Copy text**. For a paste or a card duplicate, include all added text, links, group names
+and arrow labels, even when only arrows were added. Separate the values with a blank line.
+The DM can retry Redo after restoring the file while the original tab is open.
+Undo of creation holds the original tab until Redo restores it or fails. If it fails, keep the
+unfinished arrow labels from that tab for **Copy text** in **Recent actions**. When the original tab is
 gone, offer only the copy, even if a new tab has the same name and contents.
 A refresh that finds a changed file
 ends the result without a message. When a card disappears, give the board the keyboard only if that
