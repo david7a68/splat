@@ -251,7 +251,10 @@ fn statuses(
     for (status, hint, open) in app.attention() {
         let line = status_link(format!("rail-{}", status.word), Status::of(&status))
             .when_some(hint, |line, hint| line.hint(hint));
-        faults = faults.child(line.on_click(clicked(cx, move |root| open(root))));
+        faults = faults.child(line.on_click(cx.listener(move |root, _, window, cx| {
+            open.show(root, window, cx);
+            cx.notify();
+        })));
     }
     facts = facts.children(drafts(root, work, window, cx));
     (live, faults.child(facts))

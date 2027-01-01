@@ -1351,6 +1351,17 @@ fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
     assert_eq!(crate::timeline::parse(&draft).unwrap()[1].notes, notes);
 
     let mut shell = shell.reopen(NAME);
+    for notice in ["Timeline not readable", "Timeline not saved"] {
+        shell.click_through(&["Library", notice]);
+        shell.expect_unclipped("Your timeline draft");
+        let repair = "The timeline file must be repaired first.";
+        assert!(!shell.has_text(|s| s.contains(repair)));
+        shell.press("ctrl-n");
+        shell.expect_contains(repair);
+        assert!(events(&mut shell).is_empty());
+        assert_eq!(fs::read(&path).unwrap(), broken.as_bytes());
+        shell = shell.restart(NAME, crate::gui::harness::Exit::Crash);
+    }
     shell.click("Library");
     shell.expect_target("1 draft", "the unreadable Timeline still has a local draft");
     shell.open_draft("Timeline");
