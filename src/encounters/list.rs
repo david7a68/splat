@@ -22,6 +22,20 @@ pub struct Shown {
     print: Option<Print>,
 }
 
+enum Created {
+    Encounter,
+    Group(Option<Box<Doc<Team>>>),
+}
+
+impl Created {
+    fn noun(&self) -> &'static str {
+        match self {
+            Self::Encounter => "encounter",
+            Self::Group(_) => "group",
+        }
+    }
+}
+
 impl Shown {
     pub fn deletion(&self, campaign: &Campaign) -> Result<NoteDeletion, String> {
         let path = note_path(&campaign.path, &self.path)?;
@@ -1128,10 +1142,8 @@ impl Encounters {
                     act.undo().map_err(back)?;
                     if let Some(removed) = history.take() {
                         world.restore_history(shown.id, removed);
-                    } else if shown.group
-                        && let Some(draft) = &mut world.open.draft
-                    {
-                        draft.groups_read = false;
+                    } else if shown.group {
+                        world.group_returned(shown.id, None);
                     }
                     world.reveal = Some(Reveal::Row(format!("{noun}:{}", shown.path)));
                 } else {
@@ -1263,10 +1275,14 @@ impl Encounters {
             1 => format!("{words} One group stayed with the original."),
             n => format!("{words} {n} groups stayed with the original."),
         };
-        let noun = if group { "group" } else { "encounter" };
-        let undo = format!("Undo copy {noun} {name}");
+        let created = if group {
+            Created::Group(None)
+        } else {
+            Created::Encounter
+        };
+        let undo = format!("Undo copy {} {name}", created.noun());
         self.read_after_write();
-        self.record_creation(id, name, path.clone(), act, (noun, words, undo), None);
+        self.record_creation(id, name, path.clone(), act, (words, undo), created);
         self.edit_file(&path, group, active)?;
         self.refocus_draft();
         Ok(())
@@ -1377,7 +1393,7 @@ impl Encounters {
     pub(super) fn created(&mut self, id: Uuid, name: String, path: String, act: FileAct) {
         let words = format!("Created “{name}”.");
         let label = format!("Undo create {name}");
-        self.record_creation(id, name, path, act, ("encounter", words, label), None);
+        self.record_creation(id, name, path, act, (words, label), Created::Encounter);
     }
 
     pub(super) fn created_group(&mut self, group: Doc<Team>, act: FileAct) {
@@ -1390,11 +1406,25 @@ impl Encounters {
             name,
             group.path.clone(),
             act,
-            ("group", words, label),
-            owner.map(|_| group),
+            (words, label),
+            Created::Group(owner.map(|_| Box::new(group))),
         );
         if let Some(owner) = owner.filter(|owner| self.open.id() == Some(*owner)) {
             self.acts.owned_by(format!("note:{owner}"));
+        }
+    }
+
+    /// A restored file may have no held card. Let the open parent discover it
+    /// on its next read without replacing cards that are already on screen.
+    fn group_returned(&mut self, id: Uuid, card: Option<&Doc<Team>>) {
+        if let Some(draft) = &mut self.open.draft
+            && !draft.groups.iter().any(|current| current.id == id)
+        {
+            match card {
+                Some(group) if group.belongs_to(draft.id) => draft.restore_card(group.clone(), &[]),
+                Some(_) => (),
+                None => draft.groups_read = false,
+            }
         }
     }
 
@@ -1404,9 +1434,10 @@ impl Encounters {
         name: String,
         path: String,
         mut act: FileAct,
-        (noun, words, label): (&'static str, String, String),
-        card: Option<Doc<Team>>,
+        (words, label): (String, String),
+        created: Created,
     ) {
+        let noun = created.noun();
         // A new encounter can take the DM's group notes with it.
         let notes = act.files().iter().filter_map(|file| file.after.as_deref());
         let notes = notes.filter_map(|bytes| std::str::from_utf8(bytes).ok());
@@ -1466,12 +1497,8 @@ impl Encounters {
                     for (roster, removed) in history.drain(..) {
                         world.restore_history(roster, removed);
                     }
-                    if let Some(group) = &card
-                        && let Some(draft) = &mut world.open.draft
-                        && group.belongs_to(draft.id)
-                        && !draft.groups.iter().any(|current| current.id == group.id)
-                    {
-                        draft.restore_card(group.clone(), &[]);
+                    if let Created::Group(card) = &created {
+                        world.group_returned(id, card.as_deref());
                     }
                 }
                 world.read_after_write();

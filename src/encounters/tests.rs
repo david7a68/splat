@@ -5127,6 +5127,12 @@ fn a_removed_note_comes_back_and_never_over_another() {
         ),
         (
             Desk::arena(),
+            "group",
+            RIVALS,
+            "Encounter Groups/Rivals copy.md",
+        ),
+        (
+            Desk::arena(),
             "encounter",
             ARENA,
             "Encounters/Arena copy.md",
@@ -5163,8 +5169,16 @@ fn a_removed_note_comes_back_and_never_over_another() {
         let label = format!("Undo copy {noun} {name}");
         assert_eq!(desk.undo(&label), None);
         assert!(!desk.holds(copy));
+        if source == RIVALS {
+            desk.open(ARENA);
+            assert_eq!(desk.group_names(), ["Rivals"]);
+        }
         assert_eq!(desk.redo_ledger(), None);
         assert_eq!(desk.text(copy), copied);
+        if source == RIVALS {
+            desk.read();
+            assert_eq!(desk.group_names(), ["Rivals", "Rivals copy"]);
+        }
         assert_eq!(desk.undo(&label), None);
         assert!(!desk.holds(copy));
         assert_eq!(desk.undo(&format!("Undo delete {noun} {name}")), None);
