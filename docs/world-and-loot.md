@@ -211,6 +211,7 @@ its connections. Press Alt+Left
 to return. **Draw arrow** connects two cards without changing either
 note’s fields. Press A on a card’s title to choose the other card by name.
 Drag from a dot on a card to another card to draw an arrow without a label.
+If an arrow is there already, drag from its dot for a new one. Click the dot to select that arrow.
 Drop on empty space to choose or create a linked note there. You can also
 press Shift+F10 on the card title and choose **Add linked note…**.
 Select the line or its label, then choose **Go to target** to visit the

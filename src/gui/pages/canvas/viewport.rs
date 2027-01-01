@@ -3053,16 +3053,22 @@ pub(super) fn render(
         Some(arrows::Bar::Below(bar)) => (None, Some(bar)),
         None => (None, None),
     };
-    let handles = arrows::handles(
+    // The selected arrow has its rings first, then each card its dots. The rings of the arrow under
+    // the pointer take what is left.
+    let ends =
+        |of, taken: &[_]| arrows::ends(root, &visible, layout.revision, view, (of, taken), cx);
+    let (selected_ends, mut taken) = ends(true, &[]);
+    let (handles, dots) = arrows::handles(
         root,
         &layout,
         &cards,
         bar.as_ref().map(|(_, r)| *r),
-        &visible.lines,
+        (&visible, &taken),
         window,
         cx,
     );
-    let ends = arrows::ends(root, &visible, layout.revision, view, cx);
+    taken.extend(dots);
+    let (hot_ends, _) = ends(false, &taken);
     let mut labels = Vec::new();
     let mut targets = BTreeMap::<String, Vec<AnyElement>>::new();
     if matches!(root.pages.canvas.mode, Mode::Browse) {
@@ -3178,7 +3184,8 @@ pub(super) fn render(
         .children(edges.into_iter().flatten())
         .children(handles)
         .children(labels)
-        .children(ends)
+        .children(selected_ends)
+        .children(hot_ends)
         .children(marked)
         .children(preview)
         .children(corners.into_iter().flatten())
