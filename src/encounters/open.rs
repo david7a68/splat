@@ -486,6 +486,7 @@ impl Encounters {
         self.pending_save = None;
         self.end_session_route();
         self.keep_rolls(None);
+        self.open.row_acts.move_copies(&mut self.acts);
         let mut old = self.open.id().filter(|_| self.open.kept()).map(|id| {
             let mut was = std::mem::take(&mut self.open);
             was.creature = was.creature.filter(CreatureDraft::dirty);

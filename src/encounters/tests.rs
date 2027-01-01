@@ -942,6 +942,18 @@ fn the_loot_list_owns_a_plain_list_and_leaves_any_other_alone() {
     assert_eq!(id, redo.id);
     assert_eq!(&**copy, format!("{reward}\n{link}"));
     assert!(acts.refused_redo().is_none());
+    desk.page.back();
+    assert!(!desk.page.editor_open());
+    let (id, _, copy, _) = desk
+        .page
+        .acts
+        .copies()
+        .next()
+        .expect("copy after leaving the editor");
+    assert_eq!(id, redo.id);
+    assert_eq!(&**copy, format!("{reward}\n{link}"));
+    desk.open(ARENA);
+    assert!(desk.page.open.row_acts.next(true).is_none());
 
     let save = |desk: &mut Desk, text: &str, edit: fn(&mut Encounter)| {
         desk.write(ARENA, text);

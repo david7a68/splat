@@ -262,13 +262,20 @@ impl<T> Step<T> {
 pub type Act<W> = Step<ResultLine<W>>;
 
 impl<W: ?Sized> Step<ResultLine<W>> {
+    fn recovery(&self) -> Option<(&RedoWords, RedoPreview)> {
+        if !matches!(self.state, State::RefusedRedo { .. }) || !self.live() {
+            return None;
+        }
+        self.kind.redo_words()
+    }
+
+    /// A copy without a retry belongs to the campaign even after its editor closes.
+    fn copy_only(&self) -> bool {
+        self.recovery().is_some_and(|(words, _)| !words.can_retry())
+    }
+
     fn retry_redo(&self) -> bool {
-        matches!(self.state, State::RefusedRedo { .. })
-            && self
-                .kind
-                .redo_words()
-                .is_some_and(|(words, _)| words.can_retry())
-            && self.live()
+        self.recovery().is_some_and(|(words, _)| words.can_retry())
             && self.waiting.is_none()
             && self.run.is_some()
     }
@@ -617,12 +624,23 @@ impl<W: ?Sized> Acts<W> {
     /// Move an owner's results with it, including the original order and the Undo payloads.
     pub fn move_owner(&mut self, owner: impl ToString, to: &mut Self) {
         let owner = owner.to_string();
-        let mine = self
-            .here
-            .extract_if(.., |act| act.owner.as_ref() == Some(&owner));
+        let mine = self.here.extract_if(.., |act| {
+            act.owner.as_ref() == Some(&owner) && !act.copy_only()
+        });
         to.here.extend(mine);
         to.here.sort_by_key(|act| act.id);
         to.ended = to.ended.max(self.ended);
+    }
+
+    /// Keep completed copies in reach when the owner closes or parks an editor.
+    /// Only the campaign store needs them. Its keyboard history stays as it was.
+    pub fn move_copies(&mut self, to: &mut Self) {
+        let before = to.here.len();
+        to.here
+            .extend(self.here.extract_if(.., |act| act.copy_only()));
+        if to.here.len() != before {
+            to.here.sort_by_key(|act| act.id);
+        }
     }
 
     /// One more button on the newest result.
@@ -733,7 +751,8 @@ impl<W: ?Sized> Acts<W> {
     /// The object has other words now, so no act on it can be undone or made again.
     pub fn end(&mut self, object: impl ToString) {
         let object = object.to_string();
-        self.here.retain(|act| act.object != object);
+        self.here
+            .retain(|act| act.object != object || act.copy_only());
     }
 
     pub fn is_refusal(act: &Act<W>) -> bool {
@@ -764,7 +783,7 @@ impl<W: ?Sized> Acts<W> {
     /// Saving ends the edits and refusals, but leaves notices for the DM to dismiss.
     pub fn saved(&mut self) {
         self.here
-            .retain(|act| act.undo.is_none() && !Self::is_refusal(act));
+            .retain(|act| act.copy_only() || act.undo.is_none() && !Self::is_refusal(act));
     }
 
     /// Every object changed by other means. A step that checks its own values stays for the keys,
@@ -997,10 +1016,7 @@ impl<W: ?Sized> Acts<W> {
 
     pub fn copies(&self) -> impl Iterator<Item = (ResultOrder, &str, &Arc<str>, RedoPreview)> {
         self.here.iter().filter_map(|act| {
-            if !matches!(act.state, State::RefusedRedo { .. }) || !act.live() {
-                return None;
-            }
-            let (words, preview) = act.kind.redo_words()?;
+            let (words, preview) = act.recovery()?;
             Some((act.id, act.words.as_str(), words.text(), preview))
         })
     }
