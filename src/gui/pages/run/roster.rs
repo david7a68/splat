@@ -2014,6 +2014,11 @@ pub(super) fn row_menu_id(key: &str) -> ElementId {
     named(format!("run-row-menu-{key}"))
 }
 
+/// The run retains the sheet it used, including when the campaign file has since moved.
+pub(super) fn player_sheet(p: &Participant) -> Option<String> {
+    crate::encounter_run::is_player(p).then(|| format!("{} · {}", p.name, p.definition.path))
+}
+
 fn row_menu(
     id: &ElementId,
     run: &Run,
@@ -2028,6 +2033,9 @@ fn row_menu(
     let key = p.key.as_str();
     let name = p.shown_name();
     let mut menu = kit::LayerMenu::new(id.clone());
+    if let Some(sheet) = player_sheet(p) {
+        menu = menu.top(kit::secondary_text(sheet).px(theme::S).py(theme::XS));
+    }
     let asked = run.asking().is_some_and(|asking| asking.row == index);
     for (heading, items) in run.row_menu(index) {
         for (at, (words, choice)) in items.into_iter().enumerate() {

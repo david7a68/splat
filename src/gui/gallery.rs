@@ -736,8 +736,12 @@ fn controls<V: Host>(
         .child(
             div().w(px(320.)).child(
                 kit::Message::new(kit::Tone::Info, "The two guards tied at 12.").action(
-                    kit::Button::quiet("g-tie", "Move the guard at the ferry before the guard at the gate")
-                        .fit()
+                    kit::Button::pair("g-tie", std::rc::Rc::new(crate::design::acts::NamePair {
+                        verb: "Move",
+                        first: "the guard at the ferry".into(),
+                        between: "before",
+                        second: "the guard at the gate".into(),
+                    }))
                         .on_click(press(cx, "Move the guard at the ferry")),
                 ),
             ),

@@ -35,6 +35,61 @@ pub(crate) fn shaped(window: &Window, font: Font, size: Pixels, words: &str) -> 
     runs_width(window, size, words, &[run])
 }
 
+pub(crate) fn fit_name(window: &Window, ty: Type, name: &str, room: Pixels) -> String {
+    fit_name_at(window, ty, ty.size_px(), name, room)
+}
+
+/// The number or single letter that tells otherwise identical creatures apart.
+pub(crate) fn name_parts(name: &str) -> (&str, &str) {
+    match name.rsplit_once(' ') {
+        Some((head, last))
+            if last.chars().all(|c| c.is_ascii_digit()) || last.chars().count() == 1 =>
+        {
+            (head, &name[head.len()..])
+        }
+        _ => (name, ""),
+    }
+}
+
+pub(crate) fn fit_name_at(
+    window: &Window,
+    ty: Type,
+    size: Pixels,
+    name: &str,
+    room: Pixels,
+) -> String {
+    let fits = |words: &str| shaped(window, ty.font(), size, words) <= room;
+    if name.is_empty() || fits(name) {
+        return name.to_owned();
+    }
+    let (head, mark) = name_parts(name);
+    let letters: Vec<char> = head.chars().collect();
+    let cut = |keep: usize| {
+        let words: String = letters[..keep].iter().collect();
+        format!("{}…{mark}", words.trim_end())
+    };
+    (1..letters.len())
+        .rev()
+        .map(cut)
+        .find(|words| fits(words))
+        .unwrap_or_else(|| cut(letters.len().min(1)))
+}
+
+/// Split the space between the names. A short name gives its spare room to the other.
+pub(super) fn fit_pair(
+    window: &Window,
+    ty: Type,
+    pair: &crate::design::acts::NamePair,
+    room: Pixels,
+) -> String {
+    let fixed = format!("{}  {} ", pair.verb, pair.between);
+    let free = room - width(window, ty, &fixed);
+    let left = (free / 2.).max(free - width(window, ty, &pair.second));
+    let first = fit_name(window, ty, &pair.first, left);
+    let second = fit_name(window, ty, &pair.second, free - width(window, ty, &first));
+    format!("{} {first} {} {second}", pair.verb, pair.between)
+}
+
 /// How far the baseline of a line of this type lies under the middle of the line.
 pub(crate) fn baseline(window: &Window, ty: Type) -> Pixels {
     let run = TextRun {

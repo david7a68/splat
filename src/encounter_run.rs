@@ -921,7 +921,13 @@ impl Run {
             if acted && state.phase == Phase::Running {
                 words.push_str(&format!(" If you move {who}, the turn comes next round."));
             }
-            (first, before, words, format!("Move {who} before {other}"))
+            let action = crate::design::acts::NamePair {
+                verb: "Move",
+                first: who,
+                between: "before",
+                second: other,
+            };
+            (first, before, words, action)
         });
         // Travel clears this result. The run keeps the reverse step.
         if from == ON_RUN {
@@ -945,7 +951,7 @@ impl Run {
             }
         }
         if let Some((first, before, _, label)) = tie {
-            self.added.offer(label, move |run: &mut Run| {
+            self.added.offer_pair(label, move |run: &mut Run| {
                 if run.next_step(false).map(|step| step.id) == Some(id) {
                     run.arrives(from, Command::MoveArrivalBefore(first, before));
                 }
