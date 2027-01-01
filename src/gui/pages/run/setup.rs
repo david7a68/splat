@@ -188,7 +188,11 @@ fn top(
             .child(kit::secondary_text(format!(" {action}")).flex_none()),
         _ => kit::text::one_line(Type::Small, c.muted, words.clone()),
     };
-    let line = kit::target(line.id("run-setup-ready").with_tooltip(hint), words);
+    let line = kit::named_target(
+        line.id("run-setup-ready").with_tooltip(hint),
+        gpui::Role::Label,
+        words,
+    );
     let ready = kit::h_flex()
         .min_w_0()
         .gap(theme::XS)

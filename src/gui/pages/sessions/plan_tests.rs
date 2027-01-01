@@ -5247,7 +5247,18 @@ fn prep_to_table() {
     let before = fields(shell);
     shell.click(&format!("Here: {absent}"));
     assert_eq!(fields(shell), before);
-    assert!(shell.has_text(|words| words.contains("and 3 more need initiative")));
+    let why = shell.read_app(|app| app.encounters.run().unwrap().setup_blocked().unwrap());
+    let ready = shell.expect_unclipped(Query::under("run-setup-ready", &why));
+    let message: String = shell
+        .texts()
+        .into_iter()
+        .filter_map(|(words, at)| ready.contains(&at.center()).then_some(words))
+        .collect();
+    assert!(
+        message.ends_with("and 3 more need initiative."),
+        "{message}"
+    );
+    assert!(shell.drawn_in(ready).ends_with("need initiative."));
     shell.capture("prep-to-table__04-absent-at-start__1200x800");
     shell.click(&format!("Here: {absent}"));
     shell.click_through(&["Roll NPCs", &format!("Initiative for {absent}")]);
