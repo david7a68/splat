@@ -3855,6 +3855,38 @@ fn undo_of_a_group_act_keeps_the_other_edits() {
         assert!(desk.draft().groups.is_empty());
     }
 
+    // The copy can still return while the saved encounter is closed.
+    let mut desk = Desk::patrol();
+    let source = desk.page.find_groups("Patrol").get(0).unwrap().clone();
+    desk.page.new_encounter();
+    desk.page.rename("Watch");
+    desk.page.add_creature(Roster::Encounter, desk.guard, true);
+    desk.saves();
+    desk.read();
+    desk.page.start_owned_group(Some(&source));
+    assert_eq!(desk.back(), None);
+    let needed = desk
+        .page
+        .draft_uses_creature(desk.scout)
+        .expect("the copy needs Scout");
+    assert!(needed.contains("Redo copy Patrol"), "{needed}");
+    desk.page.back();
+    let step = desk.page.row_step(true, false).expect("Redo the copy").id;
+    assert_eq!(
+        desk.page.draft_uses_creature(desk.scout),
+        Some(needed),
+        "Back keeps the roster for Redo"
+    );
+    let (owner, applied) = desk.page.parked_row_owner(step).unwrap();
+    assert!(!applied);
+    assert_eq!(desk.page.take_parked_row(owner, step), None);
+    assert!(desk.page.resume_draft(owner));
+    assert_eq!(desk.group_names(), ["Patrol"]);
+    assert_eq!(
+        desk.group().rows[0].creature.as_ref().unwrap().id,
+        Some(desk.scout)
+    );
+
     // A saved group joins the roster with its side.
     let mut desk = Desk::patrol();
     let guard = desk.guard;

@@ -551,8 +551,7 @@ impl Encounters {
             return Some(removed);
         }
         let owner = self
-            .editors()
-            .chain(self.clean_history.values())
+            .editors_and_history()
             .find(|open| open.groups().any(|group| group.id == id))?
             .id()?;
         self.with_editor(owner, |page| page.open.take_card(id))
@@ -681,6 +680,11 @@ impl Encounters {
         std::iter::once(&self.open).chain(self.waiting.values())
     }
 
+    /// Back can leave a live row step without a draft.
+    pub(super) fn editors_and_history(&self) -> impl Iterator<Item = &Open> {
+        self.editors().chain(self.clean_history.values())
+    }
+
     pub fn editor(&self, id: Uuid) -> Option<&Open> {
         self.waiting
             .get(&id)
@@ -735,8 +739,7 @@ impl Encounters {
                 if restoring {
                     return None;
                 }
-                self.editors()
-                    .chain(self.clean_history.values())
+                self.editors_and_history()
                     .find(|open| open.owns_card(id))
                     .and_then(Open::id)
             })
@@ -988,7 +991,7 @@ impl Encounters {
         let id = group.id;
         let mut restored = false;
         let changed = || format!("{} has other edits. Keep the group.", group.path);
-        for open in self.editors().chain(self.clean_history.values()) {
+        for open in self.editors_and_history() {
             if open
                 .draft
                 .iter()

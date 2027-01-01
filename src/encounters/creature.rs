@@ -366,7 +366,9 @@ impl Encounters {
             held.ids.contains(&id)
                 && held.redo.is_none_or(|step| {
                     self.acts.pending_redo(step)
-                        || self.editors().any(|open| open.row_acts.pending_redo(step))
+                        || self
+                            .editors_and_history()
+                            .any(|open| open.row_acts.pending_redo(step))
                 })
         })?;
         Some(format!(
