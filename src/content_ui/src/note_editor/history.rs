@@ -218,6 +218,16 @@ impl InsertedLink {
         }
     }
 
+    /// Undo already took the link out. Removing its file ends only a Redo
+    /// history that can still restore this insertion.
+    pub fn end_redo(&self) -> Edit {
+        let start = Selection::caret(0);
+        Edit {
+            joining: Joining::EndRedo(self.inserted),
+            ..Edit::exact(0..0, String::new(), start, start)
+        }
+    }
+
     /// Only the very step that took the link out can put it back. Replay
     /// every write, including those made while the editor was out of view.
     pub fn follow(&self, now: &Snapshot) -> bool {
@@ -314,6 +324,8 @@ pub enum Joining {
     Alone,
     /// The file behind a link was removed: no step may bring the link back.
     UndoFile,
+    /// The file behind an already undone insertion was removed.
+    EndRedo(BodyRevision),
     /// The file behind a link just picked could not be made: the pick goes with no Redo.
     Cancel,
 }
@@ -354,15 +366,6 @@ impl Edit {
         Self {
             exact: true,
             ..Self::alone(range, text, before, after)
-        }
-    }
-
-    /// The file of a link that Undo took out was removed. No word and no caret changes.
-    pub fn end_redo() -> Self {
-        let start = Selection::caret(0);
-        Self {
-            joining: Joining::UndoFile,
-            ..Self::exact(0..0, String::new(), start, start)
         }
     }
 

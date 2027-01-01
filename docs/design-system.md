@@ -5442,7 +5442,8 @@ and puts the words back only while the original link or embed and the file are a
 Cutting through the insertion or replacing it ends this Undo, even if the same words stand there again.
 Keep both the file and the DM’s words and say what changed. Only Redo of the insertion restores its link.
 When Ctrl+Z took the link out, the line says `“<name>” is still in the World.` and its Undo
-removes the file. Undo and Redo of the typing cannot bring back a link to a file that this Undo removed.
+removes the file. This ends Redo if it could restore that insertion. A separate Redo after new typing stays.
+Undo and Redo of the typing cannot bring back a link to a file that this Undo removed.
 
 `NoteHandle::insert_link` is the one way to put a link in a note from elsewhere: over the selected words, at the
 caret, or at the end of what the editor shows.

@@ -8,7 +8,7 @@ use crate::gui::kit::{self, Button, IconButton, Message, Tone};
 use crate::gui::theme::{Density, S, XS};
 use crate::world::UnmakeError;
 use gpui::{AnyElement, App, ElementId, Entity, Window, prelude::*};
-use splat_content_ui::note_editor::history::{Edit, InsertedLink, LinkEdit, Snapshot};
+use splat_content_ui::note_editor::history::{InsertedLink, LinkEdit, Snapshot};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -86,7 +86,7 @@ impl Ed<'_, '_> {
                 let link = added.written.take();
                 let taken = link.is_some_and(|link| {
                     let Some(range) = link.range() else {
-                        self.edited(Some(Edit::end_redo()));
+                        self.edited(Some(link.end_redo()));
                         self.flush();
                         return true;
                     };

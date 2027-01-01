@@ -202,6 +202,13 @@ impl NoteBody {
     }
 
     fn record(&mut self, step: Step, joining: Joining) {
+        if let Joining::EndRedo(inserted) = joining {
+            if self.undone.iter().any(|step| step.inserted == inserted) {
+                self.undone.clear();
+            }
+            self.ended.clear();
+            return;
+        }
         let undone = std::mem::take(&mut self.undone);
         let ended = std::mem::replace(&mut self.ended, undone);
         let undoes =
