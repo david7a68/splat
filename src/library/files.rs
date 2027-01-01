@@ -433,7 +433,7 @@ impl Note {
             // A changed baseline must still reach the comparison. A creation
             // cannot replace any bytes, even before the comparison opens.
             if !self.manifest_gone() || !module.path.join(&self.path).exists() {
-                module.check_repair(&folder, &self.path)?;
+                module.check_manifest_path(&folder, &self.path, self.entry.as_ref())?;
             } else if let Some(why) = module.replacement(&folder) {
                 return Err(why);
             }

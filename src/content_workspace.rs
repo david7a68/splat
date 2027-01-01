@@ -145,10 +145,20 @@ pub fn manifest_fault_tone(on_disk: bool) -> crate::design::Tone {
 }
 
 pub(crate) fn manifest_path_in(folder: &content::Folder, module: &Module) -> String {
+    manifest_path_or(folder, module, None).to_owned()
+}
+
+// Only a new repair starts at Package.md. A draft has its own original path.
+fn manifest_path_or<'a>(
+    folder: &'a content::Folder,
+    module: &Module,
+    original: Option<&'a Entry>,
+) -> &'a str {
     let read = module.manifest_in(&folder.entries);
     let read = read.map(|entry| entry.path.as_str());
     let path = read.or_else(|| unread_manifest(folder, &module.path));
-    path.unwrap_or("Package.md").to_owned()
+    path.or_else(|| original.map(|entry| entry.path.as_str()))
+        .unwrap_or("Package.md")
 }
 
 /// The file of the folder that says that it is a package, and that Splat cannot read.
@@ -1130,13 +1140,22 @@ pub(crate) fn occupied_manifest(folder: &content::Folder, path: &str) -> Option<
 
 impl Module {
     pub(crate) fn check_repair(&self, folder: &content::Folder, path: &str) -> Result<(), String> {
+        self.check_manifest_path(folder, path, None)
+    }
+
+    pub(crate) fn check_manifest_path(
+        &self,
+        folder: &content::Folder,
+        path: &str,
+        original: Option<&Entry>,
+    ) -> Result<(), String> {
         if let Some(why) = self.replacement(folder) {
             return Err(why);
         }
         if let Some(why) = occupied_manifest(folder, path) {
             return Err(why);
         }
-        if manifest_path_in(folder, self) != path {
+        if manifest_path_or(folder, self, original) != path {
             let reload = crate::design::RELOAD;
             return Err(format!(
                 "The package files changed. {reload}, then write the manifest."

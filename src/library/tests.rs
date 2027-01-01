@@ -4505,8 +4505,17 @@ fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
     assert_eq!(bench.read("Package.md"), valid);
 
     // This time the manifest parsed when the DM started the draft.
-    for disk in ["missing", "changed"] {
+    for (path, disk) in [
+        ("Package.md", "missing"),
+        ("Package.md", "changed"),
+        ("Core.md", "missing"),
+        ("Core.md", "changed"),
+    ] {
         let mut bench = Bench::new(&["Ash"]);
+        if path != "Package.md" {
+            fs::rename(bench.file("Package.md"), bench.file(path)).unwrap();
+            bench.watch();
+        }
         bench.library.choose_scope(Scope::Package(bench.module.id));
         bench.frame();
         assert!(bench.library.open_about());
@@ -4515,24 +4524,25 @@ fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
         let draft = format!("{}\nMy table rules.\n", bench.library.draft_text());
         bench.library.edit_draft(&draft);
         let note = bench.library.open_note().unwrap();
+        assert_eq!(note.path, path);
         assert_eq!(note.entry.as_ref().unwrap().id, bench.module.id);
         if disk == "missing" {
-            fs::remove_file(bench.file("Package.md")).unwrap();
+            fs::remove_file(bench.file(path)).unwrap();
         } else {
-            bench.write("Package.md", format!("{BROKEN}\nOutside words.\n"));
+            bench.write(path, format!("{BROKEN}\nOutside words.\n"));
         }
         let mut expected = bench.files();
         bench.library.save();
         bench.frame();
-        assert_eq!(bench.disk(), disk);
+        assert_eq!(bench.disk(), disk, "{path} after {disk}");
         assert_eq!(bench.library.draft_text(), draft);
         assert_eq!(bench.files(), expected, "Save must wait for a choice");
         bench.library.keep_draft();
         bench.frame();
-        expected.insert(bench.file("Package.md"), draft.into_bytes());
+        expected.insert(bench.file(path), draft.into_bytes());
         assert_eq!(bench.files(), expected, "Keep draft with {disk}");
         assert!(bench.library.about_open());
-        assert_eq!(bench.library.draft_text(), bench.read("Package.md"));
+        assert_eq!(bench.library.draft_text(), bench.read(path));
         assert_eq!(bench.disk(), "none");
         assert!(!bench.library.dirty());
     }
