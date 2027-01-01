@@ -747,12 +747,17 @@ pub(crate) fn lookup_host(root: &mut SplatRoot) -> crate::lookup::Host {
     }
 }
 
-type TaskPosition = (Uuid, splat_content_ui::note_editor::history::BodyRevision, usize);
+type TaskPosition = (
+    Uuid,
+    splat_content_ui::note_editor::history::BodyRevision,
+    usize,
+);
 
 pub(crate) fn shows_task(root: &mut SplatRoot, id: crate::design::ResultOrder) -> bool {
-    root.app.sessions.task_position(id).is_some_and(|task| {
-        root.pages.screen.task_targets.borrow().contains(&task)
-    })
+    root.app
+        .sessions
+        .task_position(id)
+        .is_some_and(|task| root.pages.screen.task_targets.borrow().contains(&task))
 }
 
 /// Count only controls drawn in Play, on the current grid and tab, inside the scroll view.

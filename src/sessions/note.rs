@@ -79,11 +79,19 @@ pub(super) struct SceneTask {
 
 impl SceneTask {
     fn change(&self, undo: bool) -> (&str, &str) {
-        if undo { (&self.after, &self.before) } else { (&self.before, &self.after) }
+        if undo {
+            (&self.after, &self.before)
+        } else {
+            (&self.before, &self.after)
+        }
     }
 
     /// The line number for a write and the byte of its checkbox for the reader.
-    fn locate(&self, headings: &crate::sessions::Headings<'_>, undo: bool) -> Option<(usize, usize)> {
+    fn locate(
+        &self,
+        headings: &crate::sessions::Headings<'_>,
+        undo: bool,
+    ) -> Option<(usize, usize)> {
         let (expected, other) = self.change(undo);
         scene_task_line(headings, &self.scene, expected, other)
     }
@@ -218,7 +226,10 @@ impl Sessions {
         };
         let task = plain_links(crate::sessions::bare(expected));
         let target = Rc::new(SceneTask {
-            session, scene: scene.clone(), before: back.to_owned(), after: expected.to_owned(),
+            session,
+            scene: scene.clone(),
+            before: back.to_owned(),
+            after: expected.to_owned(),
         });
         let unique = target.locate(&headings, false) == Some((number, at));
         let order = design::ResultOrder::step(design::HasUndo::Now);
@@ -249,7 +260,10 @@ impl Sessions {
 
     /// Resolve the current position only on a history key. A later edit may
     /// have moved the task without changing its heading or words.
-    pub fn task_position(&mut self, order: design::ResultOrder) -> Option<(Uuid, BodyRevision, usize)> {
+    pub fn task_position(
+        &mut self,
+        order: design::ResultOrder,
+    ) -> Option<(Uuid, BodyRevision, usize)> {
         let task = self.task_targets.get(&order)?.upgrade()?;
         let undo = self.acts.applied(order)?;
         let note = self.gv_shown_snapshot(task.session)?;
@@ -400,13 +414,17 @@ impl Sessions {
 
     pub fn gv_note_step(&mut self, back: bool) {
         if !back
-            && let Some(order) = self.draft.as_ref().and_then(|draft| draft.body.redo_result())
+            && let Some(order) = self
+                .draft
+                .as_ref()
+                .and_then(|draft| draft.body.redo_result())
             && let Err((why, text)) = self.check_scene_redo(order)
         {
             self.acts.refuse(why);
             let refusal = self.acts.newest_first().next().map(|act| act.id);
             if let Some(act) = refusal.and_then(|id| self.acts.show_result(id)) {
-                act.refusal_copies.push(("Copy scene".to_owned(), text.to_string()));
+                act.refusal_copies
+                    .push(("Copy scene".to_owned(), text.to_string()));
             }
             return;
         }

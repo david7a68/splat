@@ -1656,14 +1656,20 @@ fn starter_grid_layout() {
 fn scene_task_keys_require_the_checkbox_or_its_undo() {
     let mut shell = at("scene-task-keys", SIZES[1]);
     harbour(&mut shell);
-    write_screen(&mut shell, r#"{ "version": 2, "grids": [
+    write_screen(
+        &mut shell,
+        r#"{ "version": 2, "grids": [
         { "id": "table", "name": "Table", "tiles": [
             { "id": "scene", "col": 0, "row": 0, "cols": 6, "rows": 4, "tabs": [
                 { "id": "live", "kind": "current-scene" }] }] },
         { "id": "notes", "name": "Notes", "tiles": [
             { "id": "book", "col": 0, "row": 0, "cols": 6, "rows": 4, "tabs": [
-                { "id": "party", "kind": "party" }, { "id": "live", "kind": "current-scene" }] }] }] }"#);
-    let note = format!("## At the pier\n\n- [ ] Warn the clerk.\n\n{}", "Waves.\n\n".repeat(80));
+                { "id": "party", "kind": "party" }, { "id": "live", "kind": "current-scene" }] }] }] }"#,
+    );
+    let note = format!(
+        "## At the pier\n\n- [ ] Warn the clerk.\n\n{}",
+        "Waves.\n\n".repeat(80)
+    );
     let done = note.replace("[ ]", "[x]");
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(&note));
     shell.click("Open task: Warn the clerk.");
@@ -1672,7 +1678,10 @@ fn scene_task_keys_require_the_checkbox_or_its_undo() {
     shell.press("ctrl-2 alt-1");
     shell.expect_grid("Notes", "the copy is behind Party");
     shell.expect_no_target("Done task: Warn the clerk.", "hidden tab");
-    shell.expect_no_target("Undo task “Warn the clerk.” in “At the pier”", "the result is closed");
+    shell.expect_no_target(
+        "Undo task “Warn the clerk.” in “At the pier”",
+        "the result is closed",
+    );
     shell.press("ctrl-z");
     shell.expect_note(&done, "the first press only names the hidden task");
     shell.expect_contains("Press again to undo.");

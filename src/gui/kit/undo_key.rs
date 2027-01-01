@@ -100,7 +100,8 @@ impl Site {
                     });
                 let listed = app.page == Encounters
                     && pages::encounters::plan_act(app).is_some_and(|act| act.id == id);
-                let task = app.page == Screen && owner.starts_with("scene-task:")
+                let task = app.page == Screen
+                    && owner.starts_with("scene-task:")
                     && (super::results::shows_undo(cx, id) || pages::screen::shows_task(root, id));
                 (Sessions.name(), here || link || reward || task || listed)
             }

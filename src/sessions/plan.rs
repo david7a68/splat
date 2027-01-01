@@ -1630,16 +1630,24 @@ impl Sessions {
 
     pub fn created_scene_link(&mut self, file: Uuid, link: &str) {
         for (_, target) in crate::world::links_in(link) {
-            self.scene_drafts.created.insert(target, CreatedLink {
-                file,
-                submissions: HashMap::new(),
-            });
+            self.scene_drafts.created.insert(
+                target,
+                CreatedLink {
+                    file,
+                    submissions: HashMap::new(),
+                },
+            );
         }
     }
 
     pub(super) fn check_scene_redo(&self, order: ResultOrder) -> Result<(), (String, Arc<str>)> {
         if let Some((name, text)) = self.scene_drafts.removed.get(&order) {
-            return Err((format!("Undo removed “{name}”. Copy the scene and repair the link before adding it again."), text.clone()));
+            return Err((
+                format!(
+                    "Undo removed “{name}”. Copy the scene and repair the link before adding it again."
+                ),
+                text.clone(),
+            ));
         }
         Ok(())
     }
