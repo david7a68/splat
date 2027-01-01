@@ -3316,7 +3316,8 @@ at the end. Write only the field that changes, and leave out a JSON Canvas defau
 and shows its new colour at once. If the file changed outside Splat, write nothing and say so.
 The menu of one card or of a group has one row for each arrow that leaves it, such as `Arrow to Old quay · Holds…`.
 Use the names, folders and numbers from **Find a card** for both ends. Number equal arrows to the same card
-separately, as in `Arrow 2 to Old quay…`. The row selects the arrow and opens its menu. If no part of the arrow is
+separately, as in `Arrow 2 to Old quay…`. Use the same number in the keyboard name and above the label field.
+The row selects the arrow and opens its menu. If no part of the arrow is
 in view, first move the board as little as needed. Escape leaves the keyboard on the arrow.
 Delete removes the selected arrow. An arrow keeps its identity only while its ID and both ends match, in either direction.
 When Splat moves an end, also with Undo, the selection and the unfinished words stay with the arrow.

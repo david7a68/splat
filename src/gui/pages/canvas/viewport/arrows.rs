@@ -1423,15 +1423,7 @@ pub(super) fn target(
     let edge = line.edge(board);
     let arrow = line.seen(revision);
     let id = &edge.id;
-    let mut name = format!(
-        "{} {} {}",
-        page::controls::card_name(root, &edge.from),
-        edge.sign(),
-        page::controls::card_name(root, &edge.to)
-    );
-    if !edge.label.is_empty() {
-        name.push_str(&format!(", {}", edge.label));
-    }
+    let name = root.pages.canvas.tab().unwrap().arrow_name(&root.app, edge);
     let key = named("arrow", id);
     let rect = line.target();
     let focus = kit::focus::own_stop(&key, window, cx);

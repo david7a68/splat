@@ -9150,7 +9150,7 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
                 "Mara Venn → Fallow Reach, Owes money to",
             ),
             ("Arrow to Fallow Reach…", "Mara Venn → Fallow Reach"),
-            ("Arrow 2 to Fallow Reach…", "Mara Venn → Fallow Reach"),
+            ("Arrow 2 to Fallow Reach…", "Arrow 2 · Mara Venn → Fallow Reach"),
             (
                 "Arrow to Old quay · Lost a key at…",
                 "Mara Venn → Old quay, Lost a key at",
@@ -9187,6 +9187,12 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
                 }
                 shell.press("escape");
                 shell.expect_accessible_focus(arrow);
+                if matches!(n, 1 | 2) {
+                    shell.press("enter");
+                    shell.expect_unclipped("Save label");
+                    shell.expect_words(arrow);
+                    shell.click("Cancel");
+                }
             }
         }
         // An arrow above the view comes into it.

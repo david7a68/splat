@@ -1931,23 +1931,20 @@ fn arrow_rows(
     id: &str,
     cx: &Context<SplatRoot>,
 ) -> Vec<kit::MenuItem> {
-    let Some(board) = super::board(root) else {
+    let Some(tab) = root.pages.canvas.tab() else {
         return Vec::new();
     };
     let revision = layout.revision;
-    let mut seen = HashMap::new();
-    let rows = layout.outgoing(board, id).enumerate();
+    let rows = layout.outgoing(&tab.board, id).enumerate();
     let rows = rows.map(|(row, (index, edge))| {
         let (_, to) = edge.direction();
         let mut words = super::controls::card_name(root, to);
         if !edge.label.is_empty() {
             words = format!("{words} · {}", edge.label);
         }
-        let count = seen.entry((to, &edge.label)).or_insert(0);
-        *count += 1;
-        let words = match *count {
-            1 => format!("Arrow to {words}…"),
-            count => format!("Arrow {count} to {words}…"),
+        let words = match tab.arrow_number(&root.app, edge) {
+            None => format!("Arrow to {words}…"),
+            Some(count) => format!("Arrow {count} to {words}…"),
         };
         let item = arrows::menu_item(arrows::Seen { revision, index }, edge, words, cx);
         if row == 0 { item.rule_before() } else { item }

@@ -36,6 +36,8 @@ pub(super) struct Cards {
     source: Option<(Revision, Option<u64>)>,
     choices: ChoiceList<String>,
     rows: Vec<kit::PickerRow<String>>,
+    // Only the second and later equal arrows need a number.
+    parallel: HashMap<String, usize>,
 }
 
 fn list_names(app: &crate::Splat, cards: &[&Card]) -> Vec<(String, String)> {
@@ -129,7 +131,17 @@ fn index(app: &crate::Splat, board: &super::Board, source: Option<(Revision, Opt
         rows.push(row);
         (card.id.clone(), words, None)
     }));
-    Cards { source, choices, rows }
+    let mut seen = HashMap::new();
+    let mut parallel = HashMap::new();
+    for edge in board.edges() {
+        let pair = super::viewport::direction(edge);
+        let count = seen.entry((pair, &edge.label)).or_insert(0);
+        *count += 1;
+        if *count > 1 {
+            parallel.insert(edge.id.clone(), *count);
+        }
+    }
+    Cards { source, choices, rows, parallel }
 }
 
 impl super::Tab {
@@ -143,6 +155,27 @@ impl super::Tab {
             *kept = std::rc::Rc::new(index(app, &self.board, source));
         }
         kept.clone()
+    }
+
+    pub(super) fn arrow_number(&self, app: &crate::Splat, edge: &Edge) -> Option<usize> {
+        self.indexed(app).parallel.get(&edge.id).copied()
+    }
+
+    fn arrow_heading(&self, app: &crate::Splat, edge: &Edge) -> String {
+        let [from, to] = [&edge.from, &edge.to].map(|id| self.card_name(app, id));
+        let pair = format!("{from} {} {to}", edge.sign());
+        match self.arrow_number(app, edge) {
+            Some(n) => format!("Arrow {n} · {pair}"),
+            None => pair,
+        }
+    }
+
+    pub(super) fn arrow_name(&self, app: &crate::Splat, edge: &Edge) -> String {
+        let mut name = self.arrow_heading(app, edge);
+        if !edge.label.is_empty() {
+            name.push_str(&format!(", {}", edge.label));
+        }
+        name
     }
 
     pub(super) fn card_name(&self, app: &crate::Splat, id: &str) -> String {
@@ -375,13 +408,15 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         Field::MakeNote { .. } => ("World note name".to_owned(), "Make note"),
         Field::Group(_) => ("Group name".to_owned(), "Save name"),
         Field::Arrow { ends, edge } => {
-            let saved = edge.id().zip(board(root));
-            let saved = saved.and_then(|(id, board)| ends.edge(board, id));
-            let sign = saved.map_or("→", crate::canvas::Edge::sign);
+            let tab = root.pages.canvas.tab()?;
             // Another program can turn the arrow around while the form is open.
-            let ends = saved.map_or_else(|| ends.clone(), super::Ends::of);
-            let [from, to] = [&ends.from, &ends.to].map(|id| card_name(root, id));
-            let heading = format!("{from} {sign} {to}");
+            let heading = match edge.id().and_then(|id| ends.edge(&tab.board, id)) {
+                Some(saved) => tab.arrow_heading(&root.app, saved),
+                None => {
+                    let [from, to] = [&ends.from, &ends.to].map(|id| card_name(root, id));
+                    format!("{from} → {to}")
+                }
+            };
             (
                 heading,
                 if edge.id().is_some() {
