@@ -1574,7 +1574,15 @@ impl Sessions {
         let (folder, moved) = if act == FolderAct::Move {
             let old = setting.choice(&campaign)?.current(&campaign)?;
             let files = now.as_deref().expect("reviewed files");
-            let (folder, count) = crate::sessions::move_reviewed(&document, &old, &name, files)?;
+            let (folder, count) = crate::sessions::move_reviewed(&document, &old, &name, files)
+                .inspect_err(|_| {
+                    // A failed move can leave files at the destination. Show the
+                    // remaining set with the recovery instructions on the next draw.
+                    self.folder_files = None;
+                    if self.folder_keeps() != now {
+                        self.folder_review = None;
+                    }
+                })?;
             (folder, Some(count))
         } else {
             if self

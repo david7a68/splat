@@ -4572,6 +4572,51 @@ mod tests {
                 .contains("My other change.")
         );
         assert!(!newer.path.exists() && first.path.exists() && second.path.exists());
+
+        // The destination goes offline after Harbour arrives. The next
+        // file cannot move, and Harbour cannot be put back.
+        use splat_campaign::changes::{Concern, Seen};
+        let later = campaign.path.join("Later");
+        let harbour = later.join(newer.path.file_name().unwrap());
+        let words = fs::read(&harbour).unwrap();
+        let last = note_in(&later, 6, "Island", "");
+        sessions.refresh();
+        sessions.set_folder_text("Nights");
+        let check_files = |sessions: &mut Sessions, expected: &str| {
+            let question = sessions.folder_question().unwrap();
+            assert!(question.contains(expected), "{question}");
+        };
+        check_files(&mut sessions, "keeps 2 files.");
+        let disconnect: Concern = |change| {
+            let folder = change.path.parent().unwrap();
+            fs::rename(folder, folder.with_file_name("Offline")).unwrap();
+            fs::write(folder, "Unavailable").unwrap();
+            true
+        };
+        let arrival = target.join(harbour.file_name().unwrap());
+        let watch = Seen::begin([(arrival.as_path(), disconnect)]);
+        sessions.folder_act(&book, FolderAct::Move);
+        assert!(!watch.holds());
+        drop(watch);
+        let stranded = campaign
+            .path
+            .join("Offline")
+            .join(harbour.file_name().unwrap());
+        assert_eq!(fs::read(&stranded).unwrap(), words);
+        assert!(!harbour.exists() && last.path.exists());
+        let why = sessions.folder_problem().unwrap();
+        assert!(
+            why.contains("Harbour") && why.contains("Move it back"),
+            "{why}"
+        );
+        sessions.refresh();
+        check_files(&mut sessions, "keeps 1 file.");
+        assert_eq!(sessions.folder_problem().as_deref(), Some(why.as_str()));
+
+        fs::rename(&stranded, &harbour).unwrap();
+        sessions.refresh();
+        check_files(&mut sessions, "keeps 2 files.");
+        assert!(sessions.folder_problem().unwrap().contains("choose again"));
     }
 
     #[test]

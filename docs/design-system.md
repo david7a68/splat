@@ -2843,8 +2843,9 @@ D&D Beyond, then Session folder. The second holds the folders for runs, encounte
 comes after both. Each block has its heading with its state and one action, its field with help, its save row,
 and its own messages below. So a refusal or a warning never moves the field that it is about. The reason of a
 failed change of the session folder stays until the DM changes the field, presses again or discards. A read of
-the same files does not clear it. If the files in the question change, ask again in place of the old
-refusal. Technical details, folder errors and conflicts name the current campaign file.
+the same files does not clear it. After a failed move, count the remaining files again and keep
+the instructions for any files left at the destination. If the files in the question then change,
+ask again in place of the old refusal. Technical details, folder errors and conflicts name the current campaign file.
 
 `Rename` acts in place, as in [Settings](#campaigns). Ctrl+S saves the form that has the focus. Only the form
 that owns the key has a primary Save. An unsaved folder or rule leaves the other forms open, but the campaign
