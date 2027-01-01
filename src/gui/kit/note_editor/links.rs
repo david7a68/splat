@@ -170,8 +170,6 @@ pub(super) struct Written {
     pub range: Range<usize>,
     pub link: String,
     pub replaced: String,
-    /// Ctrl+Z took the link out. Its file is still there.
-    pub taken_back: bool,
 }
 
 /// Words that a link can go over: their range, and the label of the link.
@@ -901,7 +899,6 @@ impl Ed<'_, '_> {
                 range: start..start + text.len(),
                 link: text.to_owned(),
                 replaced,
-                taken_back: false,
             };
             Some((written, before))
         });
@@ -1143,7 +1140,6 @@ impl Ed<'_, '_> {
                     range: at + span.start..at + span.end,
                     link: written[span].to_owned(),
                     replaced: std::mem::take(&mut replaced),
-                    taken_back: false,
                 };
                 if let Some((made, folder)) = made {
                     let file = links.added_image(campaign, made, folder, self.cx);

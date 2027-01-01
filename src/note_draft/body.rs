@@ -5,7 +5,7 @@ use crate::design::text_draft::TextDraft;
 use crate::note_editor::folds::FoldOwner;
 use crate::note_editor::history::{
     Applied, BodyRevision, Change, Edit, Joining, Logged, Open, Place, Placement, Snapshot, Step,
-    changes_between, changes_of_key,
+    Write, changes_between, changes_of_key,
 };
 use crate::note_editor::{Selection, floor_boundary, normalise_line_endings, normalised_at};
 use std::ops::Range;
@@ -101,7 +101,7 @@ impl NoteBody {
         (place.revision == self.revision).then(|| place.range.clone())
     }
 
-    fn wrote(&mut self, changes: Vec<Change>, selection: Option<Placement>, step: bool) {
+    fn wrote(&mut self, changes: Vec<Change>, selection: Option<Placement>, write: Write) {
         let from = std::mem::replace(&mut self.revision, BodyRevision::next());
         if self.log.len() == LOG {
             self.log.remove(0);
@@ -111,7 +111,7 @@ impl NoteBody {
             to: self.revision,
             changes,
             selection,
-            step,
+            write,
         });
         self.read = Read::default();
     }
@@ -173,8 +173,16 @@ impl NoteBody {
             })
         };
         let after = place(edit.after.clipped(&self.text));
+        let stated = after.filter(|_| behind || restated);
+        let replaced = Change {
+            at,
+            old: old.len(),
+            new: new.len(),
+        };
+        self.wrote(changes, stated, Write::Edit(replaced));
         self.record(
             Step {
+                inserted: self.revision,
                 result: None,
                 at,
                 open: Open::of(edit.joining, &old, &new),
@@ -185,8 +193,6 @@ impl NoteBody {
             },
             edit.joining,
         );
-        let stated = after.filter(|_| behind || restated);
-        self.wrote(changes, stated, false);
         Applied {
             revision: self.revision,
             carried: behind || restated,
@@ -244,7 +250,9 @@ impl NoteBody {
             selection: Selection::of(range, reversed).map(|at| normalised_at(&words, at)),
             cell: false,
         });
+        self.wrote(changes, after, Write::Rewrite);
         let step = Step {
+            inserted: self.revision,
             result: None,
             at: start,
             old: self.text[start..self.text.len() - tail].to_owned(),
@@ -255,7 +263,6 @@ impl NoteBody {
         };
         let _ = self.text.replace(new);
         self.record(step, Joining::Alone);
-        self.wrote(changes, after, false);
         true
     }
 
@@ -265,7 +272,7 @@ impl NoteBody {
         let _ = self.text.replace(new);
         self.done.clear();
         self.undone.clear();
-        self.wrote(changes, None, false);
+        self.wrote(changes, None, Write::Rewrite);
     }
 
     pub fn loaded(&mut self, words: &str) {
@@ -314,8 +321,18 @@ impl NoteBody {
         if let Some(result) = step.result {
             paired(result);
         }
+        let replaced = Change {
+            at: step.at,
+            old: now.len(),
+            new: then.len(),
+        };
+        let write = if back {
+            Write::Undo(step.inserted, replaced)
+        } else {
+            Write::Redo(step.inserted, replaced)
+        };
         to.push(step);
-        self.wrote(changes, place, true);
+        self.wrote(changes, place, write);
         true
     }
 }

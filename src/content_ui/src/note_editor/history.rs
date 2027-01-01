@@ -1,6 +1,7 @@
 //! One note's words over time: revisions, the changes between them, the DM's edits and the steps of Undo.
 use super::{Selection, common, folds::FoldOwner};
 use crate::note_draft::headings::{self, SharedHeadings};
+use std::cell::Cell;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -165,7 +166,92 @@ pub(crate) struct Logged {
     pub to: BodyRevision,
     pub changes: Vec<Change>,
     pub selection: Option<Placement>,
-    pub step: bool,
+    pub write: Write,
+}
+
+/// Carets follow the differences in the words. An insertion must instead follow
+/// the whole range replaced, even when some or all of its bytes came back.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Write {
+    Edit(Change),
+    Undo(BodyRevision, Change),
+    Redo(BodyRevision, Change),
+    /// A new text with no record of which bytes the writer replaced.
+    Rewrite,
+}
+
+#[derive(Clone, Copy)]
+enum LinkPlace {
+    InNote(usize),
+    /// Redo of this insertion writes at its original place. Until then no
+    /// words in the note belong to it, even if the DM types the same link.
+    TakenBack(usize),
+}
+
+/// A file addition can be undone from its editor or from the World page.
+/// Both follow the same insertion, also for one embed in a batch.
+pub struct InsertedLink {
+    inserted: BodyRevision,
+    place: Cell<(BodyRevision, LinkPlace)>,
+    pub link: String,
+    pub replaced: String,
+}
+
+impl InsertedLink {
+    pub fn new(base: BodyRevision, start: usize, link: String, replaced: String) -> Self {
+        Self {
+            inserted: base,
+            place: Cell::new((base, LinkPlace::InNote(start))),
+            link,
+            replaced,
+        }
+    }
+
+    pub fn base(&self) -> BodyRevision {
+        self.place.get().0
+    }
+
+    pub fn range(&self) -> Option<Range<usize>> {
+        match self.place.get().1 {
+            LinkPlace::InNote(start) => Some(start..start + self.link.len()),
+            LinkPlace::TakenBack(_) => None,
+        }
+    }
+
+    /// Only the very step that took the link out can put it back. Replay
+    /// every write, including those made while the editor was out of view.
+    pub fn follow(&self, now: &Snapshot) -> bool {
+        use LinkPlace::{InNote, TakenBack};
+        let (base, mut place) = self.place.get();
+        let Some(writes) = now.since(base) else {
+            return false;
+        };
+        for logged in writes {
+            place = match (place, logged.write) {
+                (InNote(start), Write::Undo(id, _)) if id == self.inserted => TakenBack(start),
+                (TakenBack(start), Write::Redo(id, _)) if id == self.inserted => InNote(start),
+                (_, Write::Rewrite) => return false,
+                (TakenBack(_), _) => place,
+                (
+                    InNote(start),
+                    Write::Edit(edit) | Write::Undo(_, edit) | Write::Redo(_, edit),
+                ) => {
+                    let kept = edit.covering(start..start + self.link.len());
+                    if kept.is_empty() {
+                        return false;
+                    }
+                    InNote(kept.start)
+                }
+            };
+        }
+        if let InNote(start) = place
+            && now.words.get(start..start + self.link.len()) != Some(self.link.as_str())
+        {
+            return false;
+        }
+        self.place.set((now.revision, place));
+        true
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -189,9 +275,12 @@ impl Snapshot {
             .clone()
     }
 
-    /// The last change is a step of Undo or Redo.
-    pub fn after_step(&self) -> bool {
-        self.log.last().is_some_and(|last| last.step)
+    fn since(&self, at: BodyRevision) -> Option<&[Logged]> {
+        if at == self.revision {
+            return Some(&[]);
+        }
+        let first = self.log.iter().position(|logged| logged.from == at)?;
+        Some(&self.log[first..])
     }
 }
 
@@ -202,16 +291,12 @@ pub fn path(
     at: BodyRevision,
     asked: Option<BodyRevision>,
 ) -> Option<Vec<(Change, Option<Placement>)>> {
-    if at == snapshot.revision {
-        return Some(Vec::new());
-    }
-    let first = snapshot.log.iter().position(|logged| logged.from == at)?;
-    let writes = &snapshot.log[first..];
     let mut path = Vec::new();
-    for logged in writes {
+    for logged in snapshot.since(at)? {
         path.extend(logged.changes.iter().map(|change| (*change, None)));
         if !logged.changes.is_empty()
-            && (!logged.step || asked == Some(logged.to))
+            && (!matches!(logged.write, Write::Undo(..) | Write::Redo(..))
+                || asked == Some(logged.to))
             && let Some((_, stated)) = path.last_mut()
         {
             *stated = logged.selection;
@@ -312,6 +397,8 @@ pub struct Applied {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Step {
+    /// Revision produced by the original edit, unchanged through Undo and Redo.
+    pub inserted: BodyRevision,
     pub result: Option<crate::design::ResultOrder>,
     pub at: usize,
     pub old: String,

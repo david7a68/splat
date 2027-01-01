@@ -505,6 +505,9 @@ editors with Ctrl+H and the party bar. The replacement buttons wait for a match.
 `discarded_npc_layout` shows the table size example after `/` and the Save NPC key after `/gen`.
 In `the_note_shows_its_plan`, compare `session-plan-in-note` and `session-plan-edit-task` at each size.
 **Add to Log** stays in place when the task opens for editing.
+In `the_note_makes_and_links_world_entries`, cut the first sentence with the link to Glass Fort.
+The second sentence keeps its own link. In `a_pasted_image_has_its_own_undo`, compare Redo of
+a paste with typing an identical embed after Undo. Only Redo restores the original insertion.
 For the note editor with campaign links, run
 `devenv shell -- gui-test an_empty_event_note_shows_only_the_scroll_it_needs`.
 Compare the six `empty-event-note` captures with `event-note-end`. The hint wraps without a scroll
