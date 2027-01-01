@@ -2,7 +2,7 @@
 use super::{Field, Form, Mode, SavedWords, Subject, board, properties, selected, title};
 use crate::canvas::{Card, Clip, Content, Frame, Side};
 use crate::design::memo::Revision;
-use crate::gui::theme::{Density, FORM_WIDTH, S, XS};
+use crate::gui::theme::{Density, FORM_WIDTH, ICON_SLOT, S, Type, XS};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use splat_content::matching::choices::ChoiceList;
@@ -963,20 +963,23 @@ fn compact(root: &SplatRoot) -> Option<(crate::design::ResultOrder, Option<Strin
     }
 }
 
-fn card_controls(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> gpui::Div {
+fn card_controls(root: &mut SplatRoot, tight: bool, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let picking = super::connect_mode(root);
     let searching = matches!(root.pages.canvas.mode, Mode::Search(..));
     let add = if searching {
         kit::Button::quiet("canvas-cancel", "Cancel")
-            .icon(icons::CLOSE)
             .reserve_label("Add note")
             .on_click(kit::clicked(cx, super::cancel))
     } else {
         kit::Button::quiet("canvas-add", "Add note")
             .reserve_label("Cancel")
-            .icon(icons::ADD)
             .hint("Double-click empty space to choose where the card goes.")
             .on_click(kit::clicked(cx, super::add_note))
+    };
+    let add = if tight {
+        add
+    } else {
+        add.icon(if searching { icons::CLOSE } else { icons::ADD })
     };
     let mut row = kit::wrapping_row().gap_x(S).gap_y(XS).flex_none();
     row = row.child(add.compact());
@@ -1128,10 +1131,29 @@ pub(super) fn render(
     let narrow = width < px(320.);
     // Reserve the same room for Undo while dragging so the board never moves.
     let together = width >= px(610.);
+    // Leave the tabs and the board in place when the keyboard changes hands.
+    let populated = board(root).is_some_and(|board| !board.cards().is_empty());
+    let line = if together { px(610.) } else { px(320.) };
+    let full = "Type to add a text card";
+    let tight = populated && width < line + kit::measure::width(window, Type::Small, full) + S;
+    let words = if tight { "Type for a card" } else { full };
+    let cue = (populated && super::viewport::takes_text(root, window, cx))
+        .then(|| kit::secondary_text(words).flex_none());
+    let reserve = if populated {
+        kit::measure::width(window, Type::Small, words) + S
+    } else {
+        px(0.)
+    };
     let space = if narrow {
-        width
+        width - reserve
     } else if together {
-        width - px(464.)
+        // In a tight row, omit the icon on Add note and use the Undo icon alone.
+        let saved = if tight {
+            ICON_SLOT + kit::measure::width(window, Type::Body, "Undo")
+        } else {
+            px(0.)
+        };
+        width - px(464.) - reserve + saved
     } else {
         width - px(164.)
     };
@@ -1213,24 +1235,24 @@ pub(super) fn render(
     if moving || lists_cards(window, cx) {
         index_cards(root);
     }
-    let cards = card_controls(root, cx);
-    let undo = toolbar_undo(root, narrow, cx);
+    let cards = card_controls(root, tight && !narrow, cx);
+    let undo = toolbar_undo(root, narrow || tight, cx);
     let scale = root.pages.canvas.viewport().scale();
     let controls = kit::v_flex().gap(XS).flex_none();
     let head = head.child(menu);
     if together {
         controls.child(
-            head.child(cards.children(undo))
+            head.child(cards.children(undo).children(cue))
                 .child(div().flex_1())
                 .child(zoom(scale, cx)),
         )
     } else if narrow {
         let row = kit::h_flex().child(zoom(scale, cx)).children(undo);
-        controls.child(head).child(row).child(cards)
+        controls.child(head.children(cue)).child(row).child(cards)
     } else {
         controls
             .child(head.child(div().flex_1()).child(zoom(scale, cx)))
-            .child(cards.children(undo))
+            .child(cards.children(undo).children(cue))
     }
     .into_any_element()
 }

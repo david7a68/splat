@@ -3144,7 +3144,9 @@ an arrow key, a resize, **Card colour…**, **Duplicate** or Delete acts on the 
 several cards selected, the menu has only actions for all of them. Save a move on
 release and cancel on Escape or a release outside the canvas.
 Give the board its canvas name for a screen reader. When the board has the keyboard, leave its edge
-plain. Keep the focus ring on individual cards and arrows. Name each card as in **Find a card**,
+plain. On a populated board, show **Type to add a text card** by the controls only while typing
+would start a card. Use **Type for a card** in a narrow row. Keep the controls and board still
+as the hint comes and goes. Keep the focus ring on individual cards and arrows. Name each card as in **Find a card**,
 including a folder or number for equal names. Use that name in the hints for **Remove from canvas**,
 **Cancel** and **Show selected card**. Links in a text card have their own Tab stops.
 While a link has the keyboard, the card leaves the keys to the link.

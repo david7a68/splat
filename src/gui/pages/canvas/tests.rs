@@ -317,6 +317,14 @@ fn canvas_layout() {
             shell.click("Card Fallow Reach");
             shell.expect_unclipped("Set place");
             shell.capture_step("world-canvas-20__place");
+            assert!(!shell.shows_text("Type to add a text card"));
+            shell.press("escape");
+            shell.expect_focus("Canvas area");
+            shell.expect_words("Type to add a text card");
+            assert_eq!(shell.expect_unclipped("Canvas area"), area);
+            assert_eq!(shell.expect_unclipped("Add note"), add);
+            shell.capture_layout("world-canvas__type");
+            shell.click("Card Fallow Reach");
             shell.click("Set place");
             shell.expect_unclipped("Find a location");
             shell.press("escape escape");
@@ -2760,7 +2768,7 @@ fn a_double_click_places_a_card() {
 
 #[test]
 fn text_visits_finish_before_the_next_action() {
-    let _ = crate::gui::harness::layouts("session-text-at-once", Seed::Campaign, |shell| {
+    let views = crate::gui::harness::layouts("session-text-at-once", Seed::Campaign, |shell| {
         new_session_on_page(shell, "A tide");
         shell.choose_menu("Left panel view", "Canvas");
         shell.type_in("New canvas", "Low water");
@@ -2810,8 +2818,18 @@ fn text_visits_finish_before_the_next_action() {
         shell.expect_contains("Add a second card first.");
         shell.expect_no_target("Choose target", "there is no second card");
         shell.capture_step("session-canvas-text__single-key");
+        let add = shell.expect_unclipped("Add note");
         shell.press("escape");
+        shell.expect_focus("Canvas area");
+        assert_eq!(shell.expect_unclipped("Add note"), add);
+        let room = shell.expect_unclipped("Canvas area").size;
+        let cue = |shell: &mut Shell| {
+            shell.shows_text("Type to add a text card") || shell.shows_text("Type for a card")
+        };
+        assert!(cue(shell));
+        shell.capture_layout("session-canvas__type");
         shell.type_text("Another ferry");
+        assert!(!cue(shell));
         shell.update_and_notify(crate::gui::SplatRoot::checkpoint_for_close);
         let card = board(shell);
         assert_eq!(card.cards().len(), 2);
@@ -2845,7 +2863,11 @@ fn text_visits_finish_before_the_next_action() {
             shell.expect_contains("stays because you have unsaved changes");
             assert_eq!(read(shell, file), "# A ferry at dusk\n");
         }
+        room
     });
+    assert!(views.minimum.width < views.compact.width && views.compact.width < views.desktop.width);
+    assert!(views.desktop.width < views.full_4k.width);
+    assert!(views.minimum.height < views.narrow.height && views.desktop.height < views.tall.height);
 }
 
 #[test]

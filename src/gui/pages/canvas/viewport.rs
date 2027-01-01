@@ -1208,6 +1208,17 @@ pub(super) fn zoom(root: &mut SplatRoot, act: Zoom, at: Option<Point<Pixels>>, w
     }
 }
 
+fn takes_keys(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+    root.pages.canvas.free() && !root.modal_open(window, cx) && !cx.has_active_drag()
+}
+
+/// Only the board itself takes a letter as the first text of a new card.
+pub(super) fn takes_text(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+    super::board_focus(root).is_some_and(|board| board.is_focused(window))
+        && takes_keys(root, window, cx)
+        && !kit::field::typing(window)
+}
+
 /// Copy, cut and paste, also while a control beside the board has the keyboard.
 pub(super) fn clipboard_key(
     root: &mut SplatRoot,
@@ -1222,11 +1233,7 @@ pub(super) fn clipboard_key(
         is(Chord::Ctrl("x")),
         is(Chord::Ctrl("v")),
     );
-    let free = root.pages.canvas.free()
-        && !root.modal_open(window, cx)
-        && !cx.has_active_drag()
-        && !kit::menu::any_open(window, cx)
-        && !kit::field::typing(window);
+    let free = takes_keys(root, window, cx) && !kit::field::typing(window);
     if !(copy || cut || paste) || !free {
         return false;
     }
@@ -3301,17 +3308,11 @@ pub(super) fn render(
                 let key = &event.keystroke;
                 let held = key.modifiers;
                 let ctrl = held.secondary(cx);
-                let free = root.pages.canvas.free()
-                    && !root.modal_open(window, cx)
-                    && !cx.has_active_drag();
-                if free && !event.is_held && !kit::field::typing(window) {
-                    let menu = board_focus.is_focused(window)
-                        && matches!(card_key(event, cx), Some(CardKey::Menu));
-                    // With no card selected, typed words start a card.
+                if !event.is_held && takes_text(root, window, cx) {
+                    let menu = matches!(card_key(event, cx), Some(CardKey::Menu));
                     let typed = key.key_char.clone().filter(|typed| {
                         let first = typed.chars().next();
                         first.is_some_and(|c| !c.is_whitespace() && !c.is_control())
-                            && board_focus.is_focused(window)
                             && !(held.control || held.alt || held.platform || held.function)
                             && fits(root, key, window, cx).is_none()
                     });
@@ -3336,7 +3337,7 @@ pub(super) fn render(
                         return;
                     }
                 }
-                if free
+                if takes_keys(root, window, cx)
                     && Chord::Ctrl("a").is(&key.key, held, ctrl)
                     && let Some(board) = super::board(root)
                 {
