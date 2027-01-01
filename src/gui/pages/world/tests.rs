@@ -6840,14 +6840,15 @@ fn world_table_rolls_with_no_marker() {
     shell.capture("world-refused-redo__log-read-only__960x1080");
     shell.clip("other".to_owned());
     shell.click("Recent actions");
-    let at = shell.expect_unclipped("Copy text").center();
+    let copy = shell.target_starting("Copy text · Redo failed · ");
+    let at = shell.expect_unclipped(copy.as_str()).center();
     shell.mouse(harness::MouseInput::Down, at, Default::default());
     let poll = |shell: &mut Shell| {
         shell.update_app(|app| app.world_notes.check_next_poll());
         shell.settle();
     };
     poll(&mut shell);
-    let button = shell.bounds("Copy text");
+    let button = shell.bounds(&copy);
     shell.release(at);
     assert!(
         button.is_some_and(|button| button.contains(&at)),
@@ -7412,7 +7413,8 @@ fn world_status_survives_a_crash_while_the_body_saves() {
     shell.press("ctrl-shift-z");
     shell.expect_contains("Nothing more to redo.");
     assert_eq!(read_note(&file), guard);
-    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.click("Recent actions");
+    shell.click_starting("Copy text · Redo failed · ");
     shell.expect_clipboard("Watching", "the saved field is still available to copy");
     assert_eq!(read_note(&file), guard);
 }

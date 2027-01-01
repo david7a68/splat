@@ -273,12 +273,7 @@ impl Message {
         draft: impl Into<SharedString>,
         name: impl Into<SharedString>,
     ) -> Self {
-        self.action(CopyDraft {
-            id: id.into(),
-            draft: draft.into(),
-            label: "Copy my draft".into(),
-            name: name.into(),
-        })
+        self.copy_with_name(id, "Copy my draft", name, draft)
     }
 
     pub fn copy_named(
@@ -288,11 +283,21 @@ impl Message {
         text: impl Into<SharedString>,
     ) -> Self {
         let label = label.into();
+        self.copy_with_name(id, label.clone(), label, text)
+    }
+
+    pub fn copy_with_name(
+        self,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        name: impl Into<SharedString>,
+        text: impl Into<SharedString>,
+    ) -> Self {
         self.action(CopyDraft {
             id: id.into(),
             draft: text.into(),
-            name: label.clone(),
-            label,
+            name: name.into(),
+            label: label.into(),
         })
     }
 

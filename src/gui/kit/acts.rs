@@ -28,7 +28,13 @@ pub(crate) fn redo_copy(
             words.push_str(&start.replace('\n', " "));
         }
     }
-    Message::new(Tone::Warning, words).copy_named(control("redo", "copy", order), "Copy text", text)
+    let name = format!("Copy text · {words}");
+    Message::new(Tone::Warning, words).copy_with_name(
+        control("redo", "copy", order),
+        "Copy text",
+        name,
+        text,
+    )
 }
 
 /// A refusal stays with its object. The window shows the newest completed action.

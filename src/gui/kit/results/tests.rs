@@ -1,4 +1,4 @@
-use super::{addition, keep_clear, keep_messages_clear};
+use super::{addition, keep_clear, keep_messages_clear, report};
 use crate::design::ResultOrder;
 use crate::gui::SplatRoot;
 use crate::gui::kit::{Button, Message};
@@ -8,6 +8,38 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
+
+#[test]
+fn each_failed_redo_names_and_copies_its_own_text() {
+    use crate::design::acts::RedoPreview;
+    use crate::fixtures::Seed;
+    use crate::gui::{harness::Shell, kit};
+
+    let mut shell = Shell::new("redo-copy-names", Seed::Campaign);
+    let cards = ["Watch the ford.", "Guard the gate."].map(|text| (ResultOrder::issue(), text));
+    shell.show_preview(Rc::new(move |_, _, cx| {
+        for (order, text) in cards {
+            let row = || {
+                kit::acts::redo_copy(
+                    order,
+                    "Added text card.",
+                    text.into(),
+                    RedoPreview::Excerpt,
+                )
+            };
+            report(cx, order, row, true);
+        }
+        div().into_any_element()
+    }));
+    shell.settle();
+    shell.click("Recent actions");
+    for (_, text) in cards {
+        let name = format!("Copy text · Redo failed · Added text card. {text}");
+        shell.expect_target(&name, "the button identifies its card without the row");
+        shell.click(&name);
+        shell.expect_clipboard(text, "the card named by this button");
+    }
+}
 
 /// Things of a page that go past under a bar, and messages that come under it.
 #[derive(Clone, Copy, Default)]
