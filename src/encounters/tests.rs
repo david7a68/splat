@@ -2639,6 +2639,67 @@ fn summaries_and_group_replacement_keep_the_creature_file() {
     assert_eq!(desk.group().rows[0], original);
 }
 
+fn remove_guard_from_rivals(desk: &mut Desk, roster: Roster) -> Row {
+    let id = desk.page.all_groups().next().unwrap().id;
+    if matches!(roster, Roster::Encounter) {
+        desk.page.add_here(id);
+    }
+    assert_eq!(desk.page.add_creature(roster, desk.guard, true), None);
+    let key = desk.page.group(id).unwrap().rows[1].key.clone();
+    desk.page.change(&key, |values| {
+        values.note = Some("Stop at the bridge.".into())
+    });
+    let row = desk.page.row(&key).unwrap().clone();
+    desk.page.remove_row(&key);
+    assert!(!desk.page.open.kept());
+    row
+}
+
+#[test]
+fn a_group_takes_its_row_history_into_its_parent() {
+    let mut desk = Desk::arena();
+    let group = desk.group().id;
+    desk.page.back();
+    desk.page
+        .list_act(ListAction::OpenGroup(RIVALS.into()), &desk.active);
+    assert_eq!(desk.alone().id, group);
+    let removed = remove_guard_from_rivals(&mut desk, Roster::Group);
+    let step = desk.page.open.row_acts.next(false).unwrap().id;
+    desk.page.back();
+    desk.open(ARENA);
+    assert_eq!(desk.group().id, group);
+    assert_eq!(
+        desk.page.open.row_acts.next(false).map(|s| s.id),
+        Some(step),
+        "the card in Arena owns the removal"
+    );
+    assert_eq!(desk.back(), None);
+    assert_eq!(desk.group().rows[1], removed);
+    assert!(desk.page.parked_row_owner(step).is_none());
+}
+
+#[test]
+fn a_discarded_group_returns_when_its_card_has_new_history() {
+    let mut desk = Desk::arena();
+    let group = desk.group().id;
+    desk.page.back();
+    desk.page
+        .list_act(ListAction::OpenGroup(RIVALS.into()), &desk.active);
+    assert_eq!(desk.alone().id, group);
+    desk.alone().notes.loaded("Ambush after dusk.");
+    desk.page.discard();
+    desk.page.back();
+    desk.open(ARENA);
+    remove_guard_from_rivals(&mut desk, Roster::Encounter);
+    desk.page.end_discards();
+    assert_eq!(desk.undo("Undo discard of Rivals"), None);
+    assert_eq!(
+        desk.page.group(group).unwrap().notes.as_str(),
+        "Ambush after dusk."
+    );
+    assert!(!desk.text(RIVALS).contains("Ambush after dusk."));
+}
+
 #[test]
 fn back_keeps_removed_words_without_creating_an_unsaved_draft() {
     let mut desk = Desk::patrol();

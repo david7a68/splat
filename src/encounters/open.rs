@@ -226,6 +226,30 @@ impl Open {
         })
     }
 
+    fn owns_card(&self, id: Uuid) -> bool {
+        self.draft.as_ref().is_some_and(|draft| {
+            draft.groups.iter().any(|g| {
+                g.id == id
+                    && self
+                        .row_acts
+                        .last_step_for(Some(&g.key.to_string()))
+                        .is_some()
+            })
+        })
+    }
+
+    /// Restoring a standalone draft replaces any clean card of that file.
+    /// Its row actions cannot apply to the restored opening.
+    fn release_card(&mut self, id: Uuid) {
+        if let Some(draft) = &mut self.draft
+            && let Some(at) = draft.groups.iter().position(|g| g.id == id && !g.dirty())
+        {
+            let group = draft.groups.remove(at);
+            self.row_acts.move_owner(group.key, &mut Acts::default());
+            draft.groups_read = false;
+        }
+    }
+
     fn release_clean_groups(&mut self, rolls: &mut Rolls) {
         if let Some(draft) = &mut self.draft {
             draft.groups.retain_mut(|group| {
@@ -517,25 +541,20 @@ impl Encounters {
         {
             return self.read_creature(id, focus);
         }
-        // A clean card with history still belongs to its parent opening.
+        // A file read may find a live card. Undo of discard supplies the editor
+        // itself and must install it even when a clean card has since been read.
+        let restoring = file.as_ref().is_some_and(Open::kept);
         let owner = owner
             .or_else(|| {
+                if restoring {
+                    return None;
+                }
                 self.editors()
                     .chain(self.clean_history.values())
-                    .find(|open| {
-                        open.draft.is_some()
-                            && open.groups().any(|group| {
-                                group.id == id
-                                    && open
-                                        .row_acts
-                                        .last_step_for(Some(&group.key.to_string()))
-                                        .is_some()
-                            })
-                    })
+                    .find(|open| open.owns_card(id))
                     .and_then(Open::id)
             })
             .unwrap_or(id);
-        let restoring = file.as_ref().is_some_and(Open::kept);
         let active = self.open.id() == Some(owner)
             && (file.is_none()
                 || self.open.kept()
@@ -686,6 +705,16 @@ impl Encounters {
             && next.id() != Some(id)
         {
             self.set_aside(id, was);
+        }
+        if let Some(group) = &next.group {
+            self.clean_history.remove(&group.id);
+            for parent in self
+                .waiting
+                .values_mut()
+                .chain(self.clean_history.values_mut())
+            {
+                parent.release_card(group.id);
+            }
         }
         self.take_refusal();
         if let Some(parent) = next.missing_parent() {

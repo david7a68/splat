@@ -466,6 +466,17 @@ impl Encounters {
             && !self.reading.busy()
         {
             draft.read_groups(&root, snapshot, &self.waiting);
+            // Reopening a group as a card must not give it two row histories.
+            for card in &mut draft.groups {
+                if let Some(mut prior) = self.clean_history.remove(&card.id)
+                    && let Some(group) = prior.group
+                {
+                    prior
+                        .row_acts
+                        .move_owner(group.key, &mut self.open.row_acts);
+                    *card = group;
+                }
+            }
             self.take_rolls();
         }
     }
