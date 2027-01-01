@@ -6998,8 +6998,11 @@ fn back_and_forward_follow_the_cards() {
             .unwrap();
         shell.focus_window_again();
         shell.right_click("Go back");
-        shell.expect_unclipped(&*format!("Nell · Low water · {page}"));
-        shell.press("escape alt-left alt-left");
+        // The reconnected card is above the original Nell card.
+        shell.expect_unclipped(&*format!("Nell 1 · Low water · {page}"));
+        shell.press("escape alt-left");
+        expect(&mut shell, "toll", "the first Nell is the reconnected card");
+        shell.press("alt-left");
         outside.remove_cards(&["toll".to_owned()].into()).unwrap();
         shell.press("alt-right");
         expect(&mut shell, "guild", "a removed card is passed over");
