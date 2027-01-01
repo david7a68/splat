@@ -1153,7 +1153,7 @@ pub(super) fn render(
             px(0.)
         };
         if narrow {
-            width - cue
+            width
         } else if together {
             // In a tight row, omit the icon on Add note and use the Undo icon alone.
             let saved = if tight {
@@ -1260,7 +1260,7 @@ pub(super) fn render(
     if moving || lists_cards(window, cx) {
         index_cards(root);
     }
-    let cards = card_controls(root, tight && !narrow, cx);
+    let cards = card_controls(root, tight, cx);
     let undo = toolbar_undo(root, narrow || tight, cx);
     let scale = root.pages.canvas.viewport().scale();
     let controls = kit::v_flex().gap(XS).flex_none();
@@ -1272,8 +1272,8 @@ pub(super) fn render(
                 .child(zoom(scale, cx)),
         )
     } else if narrow {
-        let row = kit::h_flex().child(zoom(scale, cx)).children(undo);
-        controls.child(head.children(cue)).child(row).child(cards)
+        let row = kit::h_flex().gap(S).child(zoom(scale, cx)).children(cue);
+        controls.child(head).child(row).child(cards.children(undo))
     } else {
         controls
             .child(head.child(div().flex_1()).child(zoom(scale, cx)))

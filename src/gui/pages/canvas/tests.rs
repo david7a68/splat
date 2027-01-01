@@ -6129,6 +6129,8 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     let start = shell.expect_unclipped("Card Mara Venn").center();
     let marker = shell.expect_unclipped("Card Old quay");
     shell.drag(start, start + point(px(20.), px(20.)));
+    shell.expect_unclipped("Flood");
+    shell.expect_unclipped("Low water");
     shell.capture("session-canvas__narrow-fit__1200x800");
     assert_eq!(
         shell.expect_unclipped("Card Old quay"),
