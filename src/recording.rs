@@ -739,7 +739,7 @@ impl AudioSource {
     pub(crate) fn check(&self) -> Result<(), String> {
         let now = Identity::of(&self.path).map_err(file_fault::on_read(&self.path))?;
         if now != self.identity {
-            let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+            let name = file_fault::shown(&self.path);
             return Err(format!(
                 "{name} changed on disk. Restore the matching recording before you continue."
             ));

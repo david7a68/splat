@@ -392,8 +392,12 @@ pub const NO_CHECK_WARNING: &str =
 fn read_file(path: &Path) -> Result<Option<(Vec<u8>, String)>, String> {
     let bytes = file_fault::if_there(fs::read(path)).map_err(file_fault::on_read(path))?;
     let Some(bytes) = bytes else { return Ok(None) };
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|_| format!("Save {} as UTF-8. Nothing was sent.", path.display()))?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| {
+        format!(
+            "Save {} as UTF-8. Nothing was sent.",
+            file_fault::shown(path)
+        )
+    })?;
     let text = splat_content::normalise_line_endings(text).into_owned();
     Ok(Some((bytes, text)))
 }
@@ -505,7 +509,7 @@ impl Transcript {
 
     fn checked(path: &Path, text: &str) -> Result<Self, String> {
         Self::parse(text).ok_or_else(|| {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let name = file_fault::shown(path);
             format!("Check the properties and part counts in {name}. Nothing was sent.")
         })
     }
@@ -550,7 +554,7 @@ impl Transcript {
         // comments and blank lines. Only a new file needs a new header.
         let mut text = if let Some(bytes) = seen {
             let old = std::str::from_utf8(bytes)
-                .map_err(|_| format!("Save {} as UTF-8.", path.display()))?;
+                .map_err(|_| format!("Save {} as UTF-8.", file_fault::shown(path)))?;
             let old = splat_content::normalise_line_endings(old);
             let (header, _) = Self::split(&old);
             crate::content::patch_fields(
@@ -560,7 +564,7 @@ impl Transcript {
                     ("transcript_model", Some(model.into())),
                 ],
             )
-            .map_err(|why| format!("{} was kept. {why}", path.display()))?
+            .map_err(|why| format!("{} was kept. {why}", file_fault::shown(path)))?
         } else {
             format!(
                 "---\ntranscript_parts_done: {}\ntranscript_parts: {}\ntranscript_model: {}\n---\n\n",
@@ -792,7 +796,7 @@ fn read_start(request: &Request, approved: ProcessingPlan) -> Result<Start, Stri
     {
         return Err(format!(
             "{} or its processing files changed. Nothing was sent. Check what processing will send before trying again.",
-            recording.display()
+            file_fault::shown(recording)
         ));
     }
     let mut source = AudioSource::open(recording, approved.wav)?;
