@@ -2249,12 +2249,14 @@ fn library_prose_matches_keep_their_folders() {
                 shown += text.chars().count();
                 let warning = row("Lost Hound · ");
                 assert!(warning.contains(crate::library::SAME_ENTRY), "{warning}");
+                shell.accessible("ListBoxOption", &warning);
                 let area = shell.expect_unclipped(&warning);
                 let text = shell.drawn_in(area);
                 assert!(
                     text.contains(crate::library::SAME_ENTRY) && text.contains(&suffix),
                     "{text}"
                 );
+                assert!(!text.contains("·…") && !text.contains("· …"), "{text}");
             }
             shown
         };

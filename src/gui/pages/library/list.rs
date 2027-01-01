@@ -265,28 +265,37 @@ fn sections_list(
     keys.column("library-sections-keys", "Sections", root, rows, window, cx)
 }
 
+/// Keep the first warning in view and fit whole words after it, just as for a search hit.
+fn detail_line(entry: &EntryRow, rest: &str, color: gpui::Hsla) -> Div {
+    if entry.line.mark.is_some()
+        && let Some(end) = rest.find(" · ")
+    {
+        kit::text::match_line(Type::Small, color, "", rest, 0..end)
+    } else if let Some(hit) = &entry.excerpt
+        && let Some(words) = entry.line.parts.last()
+        && let Some(label) = rest.strip_suffix(words)
+    {
+        kit::text::match_line(Type::Small, color, label, words, hit.clone())
+    } else {
+        kit::text::one_line(Type::Small, color, rest.to_owned())
+    }
+}
+
 /// Keep the distinguishing folder and file. Use the space before them for the source,
 /// and what remains for the facts.
 fn subtitle(entry: &EntryRow) -> Div {
     let line = &entry.line;
     kit::list::detail(&line.marked(&line.facts()), |rest, color| {
-        let part = |words: String| kit::text::one_line(Type::Small, color, words);
         let mut source = line.source.clone();
         if line.folder.is_some() && (!rest.is_empty() || !source.is_empty()) {
             source.push_str(" · ");
         }
-        let facts = if let Some(hit) = &entry.excerpt
-            && let Some(words) = line.parts.last()
-            && let Some(label) = rest.strip_suffix(words)
-        {
-            kit::text::match_line(Type::Small, color, label, words, hit.clone())
-        } else {
-            part(rest.to_owned())
-        };
+        let facts = detail_line(entry, rest, color);
+        let source = kit::text::one_line(Type::Small, color, source);
         let words = kit::flex_row()
             .min_w_0()
             .child(facts.min_w_0())
-            .child(part(source).flex_none().max_w_full());
+            .child(source.flex_none().max_w_full());
         let Some(folder) = &line.folder else {
             return words.flex_1();
         };
@@ -316,8 +325,7 @@ fn named(title: Div, mark: Option<impl IntoElement>, entry: &EntryRow) -> Div {
         words.push_str(&line.facts());
     }
     let beside = (!words.is_empty()).then(|| {
-        let line = |rest: &str, color| kit::text::one_line(Type::Small, color, rest.to_owned());
-        let detail = kit::list::detail(&words, line);
+        let detail = kit::list::detail(&words, |rest, color| detail_line(entry, rest, color));
         if has_detail {
             detail.flex_1()
         } else {

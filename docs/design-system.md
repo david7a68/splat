@@ -2146,7 +2146,8 @@ and in a table the name keeps at least half of the width beside a folder. When a
 Fit the excerpt around the matching word in the space the source leaves, also beside Lookup.
 Keep the source beside the excerpt when another entry has the same name. Always keep
 `In World` or `In Encounters` after an excerpt that opens on that page. Keep a distinguishing
-folder last and fit the match before it. A fault takes precedence over the excerpt. Hover gives the
+folder last and fit the match before it. A fault takes precedence over the excerpt. Fit whole words
+after the first warning and omit a separator at the cut. Hover gives the
 name, every fact in full, also those that the row has no room for, the path and the excerpt. A built-in entry
 says `SRD` when a package or campaign entry has its name. An item whose source says nothing about attunement
 needs none.
