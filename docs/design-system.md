@@ -4521,6 +4521,8 @@ Words read `Bless 9`, `Bless · last round`, `Bless · time is up`, `Legendary a
 `Fire Breath ready` and `Fire Breath spent`. On the row that has the turn, an effect of that turn comes first. A
 counter that is full does not show in the roster. The row's menu has the same moves under `Counters`.
 
+A recharge or daily limit belongs to the action that lists it. When two actions have the same name,
+the card and the roll use the paragraph and list item to find the right counter.
 The first roll of an action with a recharge or with uses per day spends one, and that of an action under
 `Legendary Actions` spends a legendary use, or as many as its own item says: `(Costs 2 Actions)`, `(Costs 2 Uses)` or
 `(Recharge 5–6; Costs Two Actions)` (`Run::uses_of`). A comma or a semicolon can separate the limits, in either order.

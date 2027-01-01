@@ -205,7 +205,7 @@ pub(super) fn head(out: &mut Out<'_>, entry: &Entry) {
     );
 }
 
-fn counter(out: &Out<'_>, source: &str) -> Option<AnyElement> {
+pub(super) fn counter(out: &Out<'_>, source: &str) -> Option<AnyElement> {
     let card = out.view.combat.as_ref()?;
     let of_source = |(c, _): &&(Condition, bool)| matches!(c, Condition::Effect(e) if e.from.as_deref() == Some(source));
     let (condition, rolled) = card.counters.iter().find(of_source)?;
@@ -259,26 +259,6 @@ fn counter(out: &Out<'_>, source: &str) -> Option<AnyElement> {
         .icon(icons::REFRESH)
         .blocked((left == uses).then_some("All uses available."));
     row(spend, restore)
-}
-
-/// The uses or the recharge of the action that this paragraph prints.
-pub(super) fn counter_of(out: &Out<'_>, prose: &str) -> Option<AnyElement> {
-    let plain = prose.replace('*', "");
-    let of_action = |(condition, _): &(Condition, bool)| {
-        let Condition::Effect(effect) = condition else {
-            return None;
-        };
-        let from = effect.from.clone().filter(|f| f.starts_with("action "))?;
-        let rest = plain.strip_prefix(&effect.name)?;
-        rest.starts_with(" (").then_some(from)
-    };
-    let source = if plain.starts_with("Legendary Action Uses:") {
-        Some("legendary".to_owned())
-    } else {
-        let card = out.view.combat.as_ref();
-        card.and_then(|card| card.counters.iter().find_map(of_action))
-    };
-    source.and_then(|source| counter(out, &source))
 }
 
 pub(super) fn paragraph(out: &mut Out<'_>, prose: &SharedString) -> bool {

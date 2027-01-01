@@ -406,6 +406,28 @@ pub fn passed(state: &super::State, spans: &[(i64, i64)]) -> Vec<String> {
     spans.iter().flat_map(own).collect()
 }
 
+/// Where an action is printed in the visible stat block. The first list item keeps
+/// the paragraph's place in a saved fight.
+#[derive(Clone, Copy)]
+pub struct ActionPlace {
+    pub paragraph: usize,
+    pub item: usize,
+}
+
+impl ActionPlace {
+    pub fn in_body(body: &str) -> impl Iterator<Item = (Self, &str)> {
+        dice_text::paragraphs(body)
+            .map(|(paragraph, item, words)| (Self { paragraph, item }, words))
+    }
+
+    pub fn source(self) -> String {
+        match self.item {
+            0 => format!("action {}", self.paragraph),
+            item => format!("action {}.{item}", self.paragraph),
+        }
+    }
+}
+
 /// The counters of the words that the reader shows. A counter says its paragraph there, and the
 /// reader finds it by that number.
 pub fn from_stat_block(body: &str) -> Vec<Condition> {
@@ -437,7 +459,8 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
     if let Some(time) = after.or_else(before) {
         found.push(counter("Legendary actions", time, "legendary".to_owned()));
     }
-    for (at, item, paragraph) in dice_text::paragraphs(body) {
+    let mut printed = std::collections::HashSet::new();
+    for (place, paragraph) in ActionPlace::in_body(body) {
         let plain = paragraph
             .trim_start_matches(['>', ' ', '-', '*', '_'])
             .replace(['*', '_'], "");
@@ -446,8 +469,7 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
             continue;
         };
         let (name, note) = (name.trim(), note.trim_end_matches(')').to_lowercase());
-        // The printed copy of the stat block names the same action again.
-        if name.is_empty() || name.len() > 60 || found.iter().any(|c: &Condition| c.same(name)) {
+        if name.is_empty() || name.len() > 60 {
             continue;
         }
         // The same title can also say what the action costs in legendary uses.
@@ -457,11 +479,12 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
                 None => term.split_once("/day").and_then(|(count, _)| uses(count)),
             }
         });
-        let from = match item {
-            0 => format!("action {at}"),
-            item => format!("action {at}.{item}"),
-        };
-        found.extend(time.map(|time| counter(name, time, from)));
+        // A printed copy repeats the whole rule. Two different actions can share a name.
+        if let Some(time) = time
+            && printed.insert(plain.clone())
+        {
+            found.push(counter(name, time, place.source()));
+        }
     }
     // `each` gives each spell its own counter. A counter is its place in the list.
     for (at, paragraph) in body.split("\n\n").enumerate() {
