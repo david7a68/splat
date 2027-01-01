@@ -295,7 +295,7 @@ pub(super) fn render(
                 cx,
                 move |root| {
                     let threads = &mut root.pages.world.threads;
-                    threads.open.insert(key, Field::Suggested);
+                    threads.open.entry(key).or_insert(Field::Suggested);
                     threads.focus = Some(key);
                 },
             ))

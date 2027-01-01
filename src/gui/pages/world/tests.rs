@@ -9395,10 +9395,21 @@ fn a_thread_draft_belongs_to_its_note() {
     // A real edit replaces the discard.
     let discard = "Discard thread on Esen in Session 1: Fog";
     let undo = "Undo discard of thread on Esen in Session 1: Fog";
-    shell.click_through(&[discard, "Add thread…"]);
-    shell.expect_unclipped(undo);
+    let reopen = |shell: &mut Shell| {
+        shell.click_through(&[discard, "Add thread…"]);
+        shell.expect_unclipped(undo);
+        shell.read(|root| {
+            let acts = &root.pages.world.threads.acts;
+            acts.newest_first()
+                .find(|act| act.undo.as_deref() == Some(undo))
+                .expect("the discarded words still have an Undo")
+                .id
+        })
+    };
+    let edited = reopen(&mut shell);
     shell.replace_in("Thread", "[[Esen]] sails with [[Ira]].");
     shell.expect_no_target(undo, "Esen has a new draft");
+    assert!(shell.read(|root| root.pages.world.threads.acts.applied(edited).is_none()));
     shell.click("Save thread");
     shell.settle();
     show(&mut shell, ira);
@@ -9414,12 +9425,12 @@ fn a_thread_draft_belongs_to_its_note() {
     show(&mut shell, esen);
     shell.click("Add thread…");
     shell.replace_in("Thread", "[[Esen]] stays ashore.");
-    shell.click_through(&[discard, "Add thread…"]);
-    shell.expect_unclipped(undo);
+    let submitted = reopen(&mut shell);
     shell.click("Save thread");
     shell.settle();
     shell.expect_bounds("Complete Esen", "the suggested link was saved");
     shell.expect_no_target(undo, "saving also replaces the discard");
+    assert!(shell.read(|root| root.pages.world.threads.acts.applied(submitted).is_none()));
 }
 
 #[test]

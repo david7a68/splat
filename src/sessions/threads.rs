@@ -26,6 +26,10 @@ pub struct Threads {
     by_entry: HashMap<Uuid, Vec<Thread>>,
 }
 
+fn task_words(visible: &str) -> String {
+    crate::sessions::plain_links(crate::sessions::task_text(visible))
+}
+
 fn open(body: &str) -> (&'static str, Vec<Thread>) {
     let found = headings(body);
     let heading = carry::threads_heading(&found);
@@ -50,7 +54,7 @@ fn open(body: &str) -> (&'static str, Vec<Thread>) {
                 start: block.lines.start,
                 mark: task_mark(line, block.lines.start, &comments)?,
                 line: line.to_owned(),
-                words: crate::sessions::plain_links(crate::sessions::task_text(words)),
+                words: task_words(words),
             })
         })
         .collect();
@@ -238,11 +242,12 @@ impl Sessions {
         use crate::design::acts::Redo;
         let (done, verb, task, redo) = match change {
             Edit::Complete(thread) => ("Completed", "tick", thread.words.clone(), Redo::NoWords),
-            Edit::Add(text) => {
-                let visible = without_comments(text.trim());
-                let task = crate::sessions::plain_links(crate::sessions::task_text(&visible));
-                ("Added", "add", task, Redo::retry(text))
-            }
+            Edit::Add(text) => (
+                "Added",
+                "add",
+                task_words(&without_comments(text.trim())),
+                Redo::retry(text),
+            ),
         };
         let words = format!("{done} “{task}” in {label}.");
         let act = format!("Undo {verb} thread “{task}” in {label}");
