@@ -6467,6 +6467,24 @@ mod tests {
         assert_eq!(run.arrivals_in_run()[&rook.id].0, 3);
         assert_eq!(run.arrivals_in_run()[&tam.id].0, 4);
 
+        // A name is an identity, even without a stat block. Two real sources can
+        // have the same name as the person, so comparing names is not enough.
+        for mut fight in [self::run(), started()] {
+            fight.ad_hoc = form("Rook", "9", "12");
+            fight.ad_hoc.npc = Some(rook.id);
+            fight.add_creature_from_form();
+            let made = fight.row(3);
+            assert!(!made.named_stat_block());
+            assert_eq!(fight.arrivals_in_run()[&rook.id].0, 3);
+            assert!(fight.one_more(3).is_err());
+            let mut namesake = creature();
+            namesake.name = "Rook".into();
+            fight
+                .add_entry_to_fight(Arc::new(namesake), Some(&tam))
+                .unwrap();
+            assert!(fight.row(4).named_stat_block());
+        }
+
         // A Setup saved with two turns for the same World note needs repair.
         let definition = run.row(3).definition.clone();
         run.fixture_state().participants[4].definition = definition;

@@ -810,7 +810,7 @@ impl States {
             let side = crate::design::reader::human_label(&p.side);
             last.push(part(side, c.side.other));
         }
-        if p.npc_identity() {
+        if p.npc_identity() && p.named_stat_block() {
             last.push(part(format!("as {}", p.definition.name), c.muted));
         }
         let count = p.stat_change_rows().len();

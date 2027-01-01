@@ -171,7 +171,7 @@ fn made_up_entry(name: &str, hp: i64, ac: Option<i64>) -> Entry {
     fields.insert("splat_creature".into(), Value::Mapping(Mapping::new()));
     fields.insert("splat_stats".into(), Value::Mapping(stats));
     Entry::from(splat::content::EntryData {
-        path: "Made up in this fight".into(),
+        path: splat_combat::encounter_run::MADE_UP.into(),
         id: crate::hermetic::new_uuid(),
         key: None,
         name: name.to_owned(),

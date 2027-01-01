@@ -20,6 +20,8 @@ use std::{
 };
 use uuid::Uuid;
 
+/// The source recorded in a saved run for a creature without a stat block.
+pub const MADE_UP: &str = "Made up in this fight";
 pub const MAX_PARTICIPANTS: usize = 2000;
 
 pub const NOBODY_PRESENT: &str =
@@ -243,7 +245,14 @@ impl Participant {
         (!lines.is_empty()).then(|| lines.join(" · "))
     }
 
+    pub fn made_up(&self) -> bool {
+        self.definition.path == MADE_UP
+    }
+
     pub fn named_stat_block(&self) -> bool {
+        if self.made_up() {
+            return false;
+        }
         self.npc_identity()
             || self.changes.as_ref().is_some_and(|changes| {
                 changes
