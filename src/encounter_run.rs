@@ -6578,7 +6578,8 @@ mod tests {
                 hero.fields.insert((*field).into(), "dndbeyond:1".into());
             }
             npc.id = Uuid::new_v4();
-            run.add_entry_to_fight(Arc::new(hero), Some(&npc), None).unwrap();
+            run.add_entry_to_fight(Arc::new(hero), Some(&npc), None)
+                .unwrap();
             let p = run.rows().last().unwrap();
             assert_eq!(
                 (is_player(p), p.max_hp),

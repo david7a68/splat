@@ -526,7 +526,10 @@ fn world_properties(path: &Path, text: &str) -> Result<(), String> {
         next += 1;
         Some(letter.into())
     });
-    check_properties(&Properties::read(Some(&front)), &format!(" {}", file_name(path)))
+    check_properties(
+        &Properties::read(Some(&front)),
+        &format!(" {}", file_name(path)),
+    )
 }
 
 fn check_properties(read: &Properties, named: &str) -> Result<(), String> {

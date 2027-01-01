@@ -1492,7 +1492,13 @@ fn same_named_creatures_in_lookup_act_on_the_file_of_the_row() {
         assert!(added.body.contains(HOUND_ATTACKS[at]));
         assert!(hounds.next().is_none());
         assert_eq!(run.undo_label(), format!("Undo: add {title}"));
-        assert!(run.state().log.last().unwrap().starts_with(&format!("{title} joins ")));
+        assert!(
+            run.state()
+                .log
+                .last()
+                .unwrap()
+                .starts_with(&format!("{title} joins "))
+        );
     });
     for (at, id) in choices.into_iter().enumerate() {
         shell.press("ctrl-k");
@@ -1514,13 +1520,13 @@ fn same_named_creatures_in_lookup_act_on_the_file_of_the_row() {
 
 // Leave the form at its original size for the rest of the interaction.
 const STAT_BLOCK_SIZES: [(f32, f32); 6] = [
-        (960., 640.),
-        (960., 1080.),
-        (1920., 1080.),
-        (1920., 2160.),
-        (3840., 2160.),
-        (1200., 800.),
-    ];
+    (960., 640.),
+    (960., 1080.),
+    (1920., 1080.),
+    (1920., 2160.),
+    (3840., 2160.),
+    (1200., 800.),
+];
 
 /// Lookup edits an NPC beside a fight as World does. A field change saves the typed text first,
 /// so its Undo keeps that text.
@@ -1657,8 +1663,7 @@ fn npc_in_lookup() {
     assert!(!shell.read_app(|app| app.lookup.results_shown()));
     shell.expect_words("Add Tam Rook to the fight");
     let mut named = Vec::new();
-    let [small, narrow, desktop, tall, full, default] = STAT_BLOCK_SIZES
-    .map(|(width, height)| {
+    let [small, narrow, desktop, tall, full, default] = STAT_BLOCK_SIZES.map(|(width, height)| {
         shell.resize(width, height);
         shell.expect_focus("Find a stat block");
         let search = shell.expect_unclipped("Find a stat block");
@@ -1674,7 +1679,10 @@ fn npc_in_lookup() {
                 && at.bottom() <= search.top()
                 && at.top() >= gpui::px(0.)
         }));
-        (search.size.width, shell.expect_unclipped("Stat block choices").size.height)
+        (
+            search.size.width,
+            shell.expect_unclipped("Stat block choices").size.height,
+        )
     });
     assert!(small.0 < default.0 && default.0 < desktop.0);
     assert!(small.1 < narrow.1 && default.1 < desktop.1 && desktop.1 < tall.1);

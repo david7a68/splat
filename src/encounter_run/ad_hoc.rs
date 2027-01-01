@@ -431,7 +431,10 @@ impl Run {
                 let name = Base::of(&stat_block, DEFAULT_SIDE).name;
                 let member = (stat_block, 1, Overrides::default());
                 let id = crate::hermetic::new_uuid();
-                (one_group(id, DEFAULT_SIDE, name, member, file), Joins::Creature)
+                (
+                    one_group(id, DEFAULT_SIDE, name, member, file),
+                    Joins::Creature,
+                )
             }
         };
         self.apply(Command::Join(group, None, joins))
@@ -469,7 +472,10 @@ impl Run {
         };
         let row = &self.rows()[index];
         let member = (Arc::clone(&row.definition), 1, changes);
-        let file = self.creatures.get(row.definition.id).and_then(|row| row.file.clone());
+        let file = self
+            .creatures
+            .get(row.definition.id)
+            .and_then(|row| row.file.clone());
         let group = one_group(crate::hermetic::new_uuid(), &row.side, name, member, file);
         self.run_command(Command::Join(group, None, Joins::Creature));
     }

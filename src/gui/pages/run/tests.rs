@@ -4571,9 +4571,15 @@ fn a_creature_is_found_or_made_up_and_joins() {
     shell.click(&add);
     assert_eq!(count(&mut shell), before + 2);
     shell.read_run(|run| {
-        assert_eq!(run.undo_label(), format!("Undo: add 2 × Twin Hound · {file}"));
+        assert_eq!(
+            run.undo_label(),
+            format!("Undo: add 2 × Twin Hound · {file}")
+        );
         let line = run.state().log.last().unwrap();
-        assert!(line.contains(&file) && line.contains("Twin Hound 1, Twin Hound 2"), "{line}");
+        assert!(
+            line.contains(&file) && line.contains("Twin Hound 1, Twin Hound 2"),
+            "{line}"
+        );
         for row in &run.rows()[before..] {
             assert_eq!(row.definition.id, picked);
             assert!(row.definition.body.contains(HOUND_ATTACKS[at]));

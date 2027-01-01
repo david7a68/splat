@@ -1232,7 +1232,14 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let problem = preview_npc(&malformed).unwrap_err();
     assert!(problem.contains("NPC.md") && problem.contains("properties"));
     // A Save from an older preview sees the same fault even before the next scan.
-    let stale = world::create_placed(&campaign, Some(&repaired), None, "Rowan", &world::WorldType::NPC, "");
+    let stale = world::create_placed(
+        &campaign,
+        Some(&repaired),
+        None,
+        "Rowan",
+        &world::WorldType::NPC,
+        "",
+    );
     let mut refusal = stale.err();
     assert!(matches!(&refusal, Some(world::CreateError::Template(_, why)) if why == &problem));
     assert!(world::destination(&malformed, "Tower", &world::WorldType::LOCATION).is_ok());
@@ -1262,7 +1269,7 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     put(dir.path(), "Campaign.md", &text);
     let external = ContentIndex::load(&modules, Some(&campaign)).unwrap();
     assert!(external.template_hints.previews["npc"].is_err());
-    std::fs::write(file, "## The quay\n").unwrap();
+    std::fs::write(&file, "## The quay\n").unwrap();
     let followed = external.followed(&templates).unwrap();
     assert!(followed.template_hints.previews["npc"].is_ok());
     assert_eq!(followed.last_full_read, external.last_full_read);
