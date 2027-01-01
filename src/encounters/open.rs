@@ -458,6 +458,18 @@ impl Encounters {
                 .row_acts
                 .move_owner(format!("roster:{}", draft.key), &mut self.acts);
         }
+        // A visible parent may already have read its groups while this file
+        // was absent. Return the card and its history to that same editor.
+        if let Some(draft) = &mut self.open.draft
+            && !draft.groups.iter().any(|card| card.id == id)
+            && let Some(group) = removed.group.take_if(|group| group.belongs_to(draft.id))
+        {
+            removed
+                .row_acts
+                .move_owner(group.key, &mut self.open.row_acts);
+            draft.restore_card(group, &[]);
+            return;
+        }
         self.set_aside(id, removed);
     }
 

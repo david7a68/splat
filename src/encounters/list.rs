@@ -1118,6 +1118,10 @@ impl Encounters {
                     act.undo().map_err(back)?;
                     if let Some(removed) = history.take() {
                         world.restore_history(shown.id, removed);
+                    } else if shown.group
+                        && let Some(draft) = &mut world.open.draft
+                    {
+                        draft.groups_read = false;
                     }
                     world.reveal = Some(Reveal::Row(format!("{noun}:{}", shown.path)));
                 } else {
@@ -1393,6 +1397,7 @@ impl Encounters {
         let notes = notes.filter_map(|bytes| std::str::from_utf8(bytes).ok());
         let rosters: Vec<_> = notes.clone().filter_map(note_id).collect();
         let text = notes.collect::<Vec<_>>().join("\n");
+        let mut history = Vec::new();
         let mut redo = None;
         let step = design::ResultOrder::step(design::HasUndo::Now);
         self.acts.swap_at(
@@ -1437,14 +1442,21 @@ impl Encounters {
                 act.swap()?;
                 if ids.is_some() {
                     for &roster in &rosters {
-                        world.take_deleted_history(roster);
+                        if let Some(removed) = world.take_deleted_history(roster) {
+                            history.push((roster, removed));
+                        }
                     }
-                } else if let Some(group) = &card
-                    && let Some(draft) = &mut world.open.draft
-                    && group.belongs_to(draft.id)
-                    && !draft.groups.iter().any(|current| current.id == group.id)
-                {
-                    draft.restore_card(group.clone(), &[]);
+                } else {
+                    for (roster, removed) in history.drain(..) {
+                        world.restore_history(roster, removed);
+                    }
+                    if let Some(group) = &card
+                        && let Some(draft) = &mut world.open.draft
+                        && group.belongs_to(draft.id)
+                        && !draft.groups.iter().any(|current| current.id == group.id)
+                    {
+                        draft.restore_card(group.clone(), &[]);
+                    }
                 }
                 world.read_after_write();
                 redo = ids.map(|ids| {

@@ -2774,9 +2774,20 @@ fn deleting_a_group_or_its_parent_releases_the_parked_card() {
                 desk.group_names().is_empty(),
                 "Redo left the deleted card open"
             );
+            // Render the open encounter once while the group file is gone.
+            desk.page.read_owned_groups();
+            assert!(desk.group_names().is_empty());
         }
         assert_eq!(desk.undo(undo), None);
         assert_eq!(desk.text(path), original);
+        if path == RIVALS {
+            desk.page.read_owned_groups();
+            assert_eq!(
+                desk.group_names(),
+                ["Rivals"],
+                "Undo must update open Arena"
+            );
+        }
         desk.open(ARENA);
         assert_eq!(desk.back(), None);
         assert_eq!(desk.group().rows[1], removed);
@@ -4225,6 +4236,17 @@ fn group_creation_checks_the_plan_and_exchanges_only_its_own_file() {
     let path = "Encounter Groups/Relief.md";
     let words = desk.text(path);
     let saved = desk.text(ARENA);
+    // Only the removal history holds the words of this extra row.
+    let first = desk.draft().groups[1].rows[0].key.clone();
+    desk.page.duplicate_row(&first);
+    let extra = desk.draft().groups[1].rows[1].key.clone();
+    desk.page.change(&extra, |values| {
+        values.note = Some("Wait for the second bell.".into())
+    });
+    let removed = desk.page.row(&extra).unwrap().clone();
+    desk.page.remove_row(&extra);
+    let step = desk.page.open.row_acts.next(false).unwrap().id;
+    assert!(!desk.page.open.kept());
     desk.group().notes.loaded("Keep the first card.");
     assert_eq!(desk.undo("Undo create group Relief"), None);
     assert_eq!(desk.group_names(), ["Rivals"]);
@@ -4237,6 +4259,14 @@ fn group_creation_checks_the_plan_and_exchanges_only_its_own_file() {
     assert_eq!(desk.group().notes.as_str(), "Keep the first card.");
     assert_eq!(desk.text(path), words);
     assert_eq!(desk.text(ARENA), saved);
+    assert_eq!(
+        desk.page.open.row_acts.next(false).map(|act| act.id),
+        Some(step),
+        "Redo must restore the row history of Relief"
+    );
+    assert_eq!(desk.back(), None);
+    assert_eq!(desk.draft().groups[1].rows[1], removed);
+    assert_eq!(desk.group().notes.as_str(), "Keep the first card.");
 }
 
 #[test]
