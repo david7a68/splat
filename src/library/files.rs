@@ -361,14 +361,35 @@ impl Module {
         self.check_manifest(&file)
     }
 
-    /// Never index a replacement package as the registered one.
-    pub(crate) fn replacement(&self, folder: &content::Folder) -> Option<String> {
-        let mut manifests = folder.entries.iter().filter(|e| e.kind == "package");
-        let first = manifests.next()?;
-        if manifests.any(|entry| entry.id == self.id) {
-            return None;
+    /// Entries still belong to the registered folder while its manifest is
+    /// missing, damaged or duplicated. Only a readable replacement changes that.
+    pub(crate) fn check_entry_owner(&self) -> Result<(), String> {
+        // The usual case needs just the registered file, even in a large library.
+        if let Ok(text) = fs::read_to_string(self.path.join("Package.md"))
+            && let Ok(entry) = Entry::parse("Package.md", &text)
+            && entry.kind == "package"
+            && entry.id == self.id
+        {
+            return Ok(());
         }
-        self.check_manifest(first).err()
+        // A renamed manifest can be anywhere in the folder.
+        let folder = package_folder(self)?;
+        match self.replacement(&folder) {
+            Some(why) => Err(why),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn manifest_in<'a>(&self, entries: &'a [Entry]) -> Option<&'a Entry> {
+        entries
+            .iter()
+            .filter(|entry| entry.kind == "package")
+            .min_by_key(|entry| (entry.id != self.id, entry.path != "Package.md"))
+    }
+
+    pub(crate) fn replacement(&self, folder: &content::Folder) -> Option<String> {
+        self.check_manifest(self.manifest_in(&folder.entries)?)
+            .err()
     }
 }
 
@@ -377,7 +398,7 @@ impl Owner {
         let root = self.root().ok_or("Built-in entries have no file.")?;
         let file = CheckedFile::new(root, self.key().campaign_id(), relative)?;
         if let Self::Package(module) = self {
-            module.check_identity()?;
+            module.check_entry_owner()?;
         }
         Ok(file)
     }
@@ -395,19 +416,18 @@ impl Owner {
         }
         content::check_file_owners(root, self.key().campaign_id(), paths)?;
         if let Self::Package(module) = self {
-            module.check_identity()?;
+            module.check_entry_owner()?;
         }
         Ok(())
     }
 }
 
 impl Note {
-    /// A damaged manifest can be repaired without a readable ID. No other
-    /// file can use this exception, even if it occupies the usual path.
+    /// A manifest may have disappeared or become unreadable since editing began.
+    /// Check the destination before comparing the draft with what is there now.
     pub fn checked_file(&self) -> Result<CheckedFile<'_>, String> {
         if let Owner::Package(module) = &self.owner
             && self.is_manifest()
-            && self.entry.is_none()
         {
             let folder = content::read_folder(&module.path)?;
             // A changed baseline must still reach the comparison. A creation

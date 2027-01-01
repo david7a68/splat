@@ -145,7 +145,7 @@ pub fn manifest_fault_tone(on_disk: bool) -> crate::design::Tone {
 }
 
 pub(crate) fn manifest_path_in(folder: &content::Folder, module: &Module) -> String {
-    let read = folder.entries.iter().find(|entry| entry.kind == "package");
+    let read = module.manifest_in(&folder.entries);
     let read = read.map(|entry| entry.path.as_str());
     let path = read.or_else(|| unread_manifest(folder, &module.path));
     path.unwrap_or("Package.md").to_owned()
@@ -194,7 +194,7 @@ impl RepairKey {
                         path.display()
                     )
                 })?;
-            module.check_identity()?;
+            module.check_entry_owner()?;
         }
         content::check_file_owners(&self.root, self.owner.campaign_id(), files)
     }
@@ -2531,30 +2531,29 @@ impl Catalogue {
         if replaced.is_none() {
             self.name_errors(&module.path, folder, &format!("{} / ", module.name));
         }
-        let manifest = entries.iter().filter(|entry| own(entry));
-        let manifest = manifest.min_by_key(|entry| entry.path != "Package.md");
-        let mut others = entries.iter().filter(|entry| {
-            entry.kind == "campaign" || entry.kind == "package" && Some(*entry) != manifest
-        });
-        let problem = match (manifest, others.next()) {
-            (Some(manifest), None) => Ok(manifest),
-            (_, Some(other)) if other.kind == "campaign" => Err(format!(
-                "{} is the file of a campaign. Move it out of this package folder.",
-                other.path
-            )),
-            (Some(manifest), Some(other)) => Err(format!(
-                "{} is a second package file. Keep {}, and move the other one out of this folder.",
-                other.path, manifest.path
-            )),
-            (None, _) => Err(format!("{path} {OTHER_ID}.")),
+        if let Some(other) = entries.iter().find(|entry| entry.kind == "campaign") {
+            self.errors.push(format!(
+                "{}: {} is the file of a campaign. Move it out of this package folder.",
+                module.name, other.path
+            ));
+            return Ok(());
+        }
+        let Some(manifest) = module.manifest_in(&entries) else {
+            self.errors
+                .push(format!("{}: {path} {OTHER_ID}.", module.name));
+            return Ok(());
         };
-        let manifest = match problem {
-            Ok(manifest) => manifest,
-            Err(why) => {
-                self.errors.push(format!("{}: {why}", module.name));
-                return Ok(());
+        let manifest = manifest.clone();
+        entries.retain(|entry| {
+            if entry.kind != "package" || entry.path == manifest.path {
+                return true;
             }
-        };
+            self.errors.push(format!(
+                "{}: {} is a second package file. Keep {}, and move the other one out of this folder.",
+                module.name, entry.path, manifest.path
+            ));
+            false
+        });
         let namespace = manifest
             .fields
             .get("splat_namespace")
@@ -5070,10 +5069,7 @@ mod tests {
             let errors = catalogue.errors.join("\n");
             assert!(errors.contains(&format!("{path} {words}")), "{errors}");
             if path == "Package copy.md" {
-                assert!(
-                    catalogue.entries.contains_key(&id),
-                    "a sync copy hid Wolf"
-                );
+                assert!(catalogue.entries.contains_key(&id), "a sync copy hid Wolf");
                 assert_eq!(catalogue.entries[&module.id].entry.path, "Package.md");
                 fs::write(&extra, &other).unwrap();
                 let folder = content::read_folder(temp.path()).unwrap();
