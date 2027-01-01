@@ -115,6 +115,17 @@ fn fight(key: u32) -> (String, Option<kit::picker::Detail>) {
                 None,
             )
         }
+        // In Add fight, type “Fight” and use Down to reach these two in a full list.
+        14 | 15 => {
+            let side = if key == 14 { "north" } else { "south" };
+            (
+                format!(
+                    "Fight {key} on the last night of the harvest fair when the watch captain \
+                     and the smugglers meet under the old lighthouse by the {side} gate"
+                ),
+                None,
+            )
+        }
         // In Add fight, search for “Toll House”. Hover a cut roster to see its bank too.
         32 | 33 => {
             let bank = if key == 32 { "North" } else { "South" };

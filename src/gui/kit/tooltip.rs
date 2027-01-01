@@ -299,7 +299,6 @@ impl ChoiceHint {
 pub(super) fn whole_words(
     words: SharedString,
     at: Bounds<Pixels>,
-    keyboard: Option<(&gpui::ElementId, super::layer::Side)>,
     choice: Option<&ChoiceHint>,
 ) -> AnyElement {
     // Equal words can be cut twice in one row, so the place is the name.
@@ -311,17 +310,6 @@ pub(super) fn whole_words(
     });
     let words = choice.map_or(words, |choice| choice.words.clone());
     place
-        .when_some(keyboard, |place, (id, side)| {
-            let whole = words.clone();
-            place
-                .relative()
-                .child(super::layer::passive_at(id, side, move |width, height| {
-                    // The label's ellipsis also applies here. Let the hint use every line that fits.
-                    wrapped(whole, width)
-                        .line_clamp(title_lines(height))
-                        .into_any_element()
-                }))
-        })
         .tooltip(move |window, cx| {
             let words = words.clone();
             let whole = |_: &mut Context<Whole>| Whole {

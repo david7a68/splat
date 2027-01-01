@@ -3728,6 +3728,41 @@ fn plan_taken_name_layout() {
                 title.top() >= search.bottom(),
                 "keep the typed search clear"
             );
+            let list = shell.expect_unclipped("Fights choices");
+            let name = shell.target_starting(&format!("{first} · "));
+            let row = shell.expect_unclipped(&name);
+            let clear = |words: &str, at: gpui::Bounds<Pixels>, owner: gpui::Bounds<Pixels>| {
+                assert!(
+                    owner.contains(&at.center()) || at.top() >= list.bottom(),
+                    "{words} must stay in its row or below the choices: {at:?} in {list:?}"
+                );
+            };
+            clear(&first, *title, row);
+            shell.press("down");
+            shell.expect_focus(field);
+            let mut choices = Vec::new();
+            probe::for_each_target(|name, area| {
+                if name.starts_with(&long) && list.contains(&area.center()) {
+                    choices.push((area.top(), name.to_owned()));
+                }
+            });
+            choices.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            assert_eq!(choices[0].1, name);
+            let second = &choices[1].1;
+            let next = shell.expect_unclipped(second);
+            let words = second.split_once(" · ").unwrap().0;
+            let shown = |shell: &mut Shell, words: &str| {
+                assert_eq!(shell.expect_unclipped("Fights choices"), list);
+                shell
+                    .drawn_words()
+                    .into_iter()
+                    .find(|(text, _)| text == words)
+                    .unwrap_or_else(|| panic!("missing active title {words}"))
+                    .1
+            };
+            clear(words, shown(shell, words), next);
+            shell.press("up");
+            clear(&first, shown(shell, &first), row);
             shell.type_text(group.strip_prefix("Watch D").unwrap());
             shell.press("tab tab home");
         },
@@ -3748,6 +3783,10 @@ fn plan_taken_name_layout() {
             assert!(
                 area.top() >= list.top(),
                 "keep the refusal above the list clear"
+            );
+            assert!(
+                row.contains(&area.center()) || area.top() >= list.bottom(),
+                "after Tab the full title stays clear of adjacent rows"
             );
             let (inline, _) = drawn
                 .iter()

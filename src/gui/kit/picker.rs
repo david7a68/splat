@@ -5,7 +5,9 @@ use super::menu::{ChoiceFrame, close_open_popup, is_open, open_from};
 use super::{KeyList, ListCommand, Row, TextField, child, target};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex};
-use crate::gui::theme::{Density, FOCUS_WIDTH, ICON_SLOT, MIN_TARGET, S, Type, XS, colors};
+use crate::gui::theme::{
+    Density, FOCUS_WIDTH, ICON_SLOT, MIN_TARGET, S, Type, TypeFace, XS, colors,
+};
 use crate::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow, Found as ChoiceMatches};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -424,7 +426,6 @@ enum RowForm {
 enum DetailHint {
     Choice { focused: bool },
     Title { after: Pixels, focused: bool },
-    IfCut(Pixels),
     FileKey { width: Pixels, focused: bool },
 }
 
@@ -649,6 +650,7 @@ impl<K> Active<K> {
 }
 
 type Slot = Active<usize>;
+type Choice<K> = (PickerRow<Active<K>>, Option<&'static str>);
 
 /// The rows: Clear while the typed words start it, the matches, the ways to make a new choice, then the
 /// removal of the value.
@@ -1113,28 +1115,25 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         }
     }
 
-    fn rows(
-        &self,
+    /// Read the visible range in one batch. The menu can also ask for just the
+    /// active choice before it gives the remaining height to the scrolling list.
+    fn choices_in<'a>(
+        &'a self,
         range: Range<usize>,
-        width: Option<Pixels>,
-        window: &Window,
-        cx: &mut App,
-    ) -> Vec<AnyElement> {
+        cx: &'a App,
+    ) -> impl Iterator<Item = Option<Choice<S::Key>>> + 'a {
         let choices = &*self.choices;
         let (state, view) = (self.state.read(cx), choices.view.read(cx));
         let layout = state.layout;
-        let active = state.list.active(layout.count());
-        let whole_list = range == (0..layout.count());
         let words = state.words.trim();
         let bound = |row| (layout.choice(row).saturating_sub(layout.lead)).min(layout.matches);
         let matched = bound(range.start)..bound(range.end);
         let found = state.found.as_ref().filter(|_| !matched.is_empty());
-        let part = found.and_then(|found| choices.source.second_part(&found.matches));
         let mut found = found
             .map(|found| choices.source.rows(view, &found.matches, matched))
             .unwrap_or_default()
             .into_iter();
-        let mut made = |row| {
+        range.map(move |row| {
             let fixed = |key, words, detail| PickerRow { key, words, detail };
             Some(match layout.slot(row)? {
                 Slot::Clear => (fixed(Active::Clear, choices.clear.clone()?, None), None),
@@ -1172,7 +1171,56 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     (fixed(Active::Row(key), words, detail), icon)
                 }
             })
-        };
+        })
+    }
+
+    fn menu_hint(&self, width: Pixels, window: &Window, cx: &App) -> Option<SharedString> {
+        let state = self.state.read(cx);
+        if !window.last_input_was_keyboard()
+            || !(state.list.focused(window) || super::field::typing(window))
+        {
+            return None;
+        }
+        let at = state.list.active(state.layout.count())?;
+        let (row, _) = self.choices_in(at..at + 1, cx).next()??;
+        // A file key has its own comparison hint beside the list.
+        if matches!(row.detail, Some(Detail::FileKey { .. })) {
+            return None;
+        }
+        let room = width - row_inset();
+        let title = row.title();
+        let cut = super::measure::width(window, Type::Body, &title) > room;
+        let detail = row.detail.as_ref().and_then(|detail| {
+            let shown = detail.shown(&row.words)?;
+            let measure = |text: &str| super::measure::width(window, Type::Small, text);
+            let folder_cut = matches!(detail, Detail::PathThen(path, _)
+                if measure(&Detail::folder(path, &row.words)) > room * FOLDER_SHARE);
+            (folder_cut || measure(&shown) > room).then_some(shown)
+        });
+        match (cut, detail) {
+            (true, Some(detail)) => Some(format!("{title} · {detail}").into()),
+            (true, None) => Some(title.into()),
+            (false, detail) => detail,
+        }
+    }
+
+    fn rows(
+        &self,
+        range: Range<usize>,
+        width: Option<Pixels>,
+        window: &Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let choices = &*self.choices;
+        let (state, view) = (self.state.read(cx), choices.view.read(cx));
+        let layout = state.layout;
+        let active = state.list.active(layout.count());
+        let whole_list = range == (0..layout.count());
+        let made = self.choices_in(range.clone(), cx);
+        let part = state
+            .found
+            .as_ref()
+            .and_then(|found| choices.source.second_part(&found.matches));
         let sides = |row: usize| match (layout.slot(row)?, &state.found) {
             (Slot::Row(at), Some(found))
                 if matches!(choices.form, RowForm::Wide | RowForm::Stacked) =>
@@ -1182,13 +1230,14 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             _ => None,
         };
         range
-            .filter_map(|row| {
+            .zip(made)
+            .filter_map(|(row, choice)| {
                 if layout.heading() == Some(row) {
                     let words = super::secondary_text(part?.1).truncate();
                     let line = flex_row().h(choices.row_height()).items_center().px(S);
                     return Some(line.child(words).into_any_element());
                 }
-                let (drawn, icon) = made(row)?;
+                let (drawn, icon) = choice?;
                 let sides = sides(row).unwrap_or_default();
                 let keyed = matches!(drawn.detail, Some(Detail::FileKey { .. }));
                 let ordinary = !keyed
@@ -1245,10 +1294,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                         after,
                         focused: keyboard,
                     })
-                } else if keyboard {
-                    width
-                        .filter(|_| state.list.focused(window) || super::field::typing(window))
-                        .map(DetailHint::IfCut)
                 } else {
                     None
                 };
@@ -1276,7 +1321,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let checked = self.choices.start.as_ref() == Some(&choice);
         let below = self.choices.form == RowForm::Stacked;
         let two_lines = below || self.choices.form == RowForm::TwoLines;
-        let keyed = matches!(row.detail, Some(Detail::FileKey { .. }));
         let shown = row.detail.as_ref().and_then(|detail| detail.shown(&words));
         for fact in shown.iter().chain(&sides.facts) {
             name.push_str(&format!(" · {fact}"));
@@ -1297,12 +1341,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         };
         let hint = if let Some(hint) = &title_hint {
             CutHint::Choice(hint.clone())
-        } else if let Some(side) = active
-            && window.last_input_was_keyboard()
-            && matches!(detail_hint, Some(DetailHint::IfCut(_)))
-            && row.detail.is_none()
-        {
-            CutHint::Keyboard(child(&self.choices.id, "active-title"), side)
         } else {
             CutHint::Hover
         };
@@ -1315,8 +1353,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 super::text::hinted_line(Type::Body, c.text, end.clone(), hint_for(CutHint::Hover));
             Some(end.text_ellipsis_start().min_w_0())
         });
-        // Keep both halves of a cut second line together for a keyboard reader.
-        let mut extra = None;
         let mut cut_key = false;
         let detail = row.detail.zip(shown).map(|(detail, shown)| {
             let mut key_room = None;
@@ -1342,15 +1378,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 };
                 cut_key = title_cut || measure(&shown) > room;
                 key_room = Some(room);
-            }
-            if let Some(DetailHint::IfCut(width)) = detail_hint {
-                let room = width - row_inset();
-                let measure = |text: &str| super::measure::width(window, Type::Small, text);
-                let folder_cut = matches!(&detail, Detail::PathThen(path, _)
-                    if measure(&Detail::folder(path, &words)) > room * FOLDER_SHARE);
-                if folder_cut || measure(&shown) > room {
-                    extra = Some(shown.clone());
-                }
             }
             let text = || {
                 super::text::hinted_line(
@@ -1405,34 +1432,20 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 false => line.min_w_0(),
             }
         });
-        // One hint for both lines when both are cut. A title without a detail has its own hint.
-        if let Some(DetailHint::IfCut(width)) = detail_hint
-            && detail.is_some()
-            && super::measure::width(window, Type::Body, &words) > width - row_inset()
-        {
-            extra = Some(if extra.is_some() {
-                name.clone().into()
-            } else {
-                words.clone()
-            });
-        }
-        if cut_key && matches!(detail_hint, Some(DetailHint::FileKey { focused: true, .. })) {
-            extra = Some(name.clone().into());
-        }
-        let extra = extra.zip(active).map(|(text, side)| {
-            let key = child(&self.choices.id, "active-detail");
-            let hint = super::tooltip::anchored_at(key, text, "", side);
-            if keyed {
+        let extra = active
+            .filter(|_| {
+                cut_key && matches!(detail_hint, Some(DetailHint::FileKey { focused: true, .. }))
+            })
+            .map(|side| {
+                let key = child(&self.choices.id, "active-detail");
+                let hint = super::tooltip::anchored_at(key, name.clone(), "", side);
                 div()
                     .absolute()
                     .inset_0()
                     .child(super::layer::room_start(Pixels::ZERO))
                     .child(hint)
                     .child(super::layer::room_end())
-            } else {
-                hint
-            }
-        });
+            });
         let mark = icon.or(checked.then_some(icons::OK));
         let mark = mark.map(|mark| super::icon(mark, Type::Body, c.text));
         let line = flex_row().items_baseline().gap(XS);
@@ -1561,12 +1574,22 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Menu<V, S> {
             .w(width)
             .child(picker.field(self.search, opens, cx));
         let list = picker.draw_list(Some(width), window, cx);
+        let hint = picker.menu_hint(width, window, cx).map(|words| {
+            // Keep the header, search and choices usable even with a long file path.
+            let lines = (self.room.height / Type::Small.line_px() / 3.).max(1.) as usize;
+            let hint = super::text::lines(Type::Small, colors().text, words, lines);
+            v_flex()
+                .flex_none()
+                .child(super::rule().my(XS))
+                .child(hint.px(S).pb(XS))
+        });
         v_flex()
             .w(width)
             .max_h(self.room.height)
             .child(self.header)
             .child(search)
             .children(list.map(|list| v_flex().min_h_0().child(super::rule().my(XS)).child(list)))
+            .children(hint)
     }
 }
 
