@@ -362,6 +362,17 @@ impl Sessions {
     }
 
     pub fn gv_note_step(&mut self, back: bool) {
+        if !back
+            && let Some(order) = self.draft.as_ref().and_then(|draft| draft.body.redo_result())
+            && let Err((why, text)) = self.check_scene_redo(order)
+        {
+            self.acts.refuse(why);
+            let refusal = self.acts.newest_first().next().map(|act| act.id);
+            if let Some(act) = refusal.and_then(|id| self.acts.show_result(id)) {
+                act.refusal_copies.push(("Copy scene".to_owned(), text.to_string()));
+            }
+            return;
+        }
         if let Some(draft) = &mut self.draft
             && draft
                 .body

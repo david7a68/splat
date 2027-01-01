@@ -1610,6 +1610,50 @@ fn scene_link_keeps_its_file_and_refused_search() {
     assert_eq!(fs::read_to_string(path).unwrap(), "Outside words");
 }
 
+#[test]
+fn undo_create_stops_both_scene_redos() {
+    for editor in [true, false] {
+        let mut shell = Shell::sized(&format!("plan-scene-redo-{editor}"), Seed::Campaign, 1920., 1080.);
+        let shell = &mut shell;
+        plan_open(shell, TITLE);
+        shell.type_in("Add a scene", "Watch  for");
+        shell.type_in("Link a note", "Night sentry");
+        shell.press("enter");
+        let file = shell.campaign().path.join("Notes/Night sentry.md");
+        assert!(file.exists());
+        let linked = shell.read_app(|app| app.sessions.scene_field().unwrap().1.to_owned());
+        assert!(linked.contains("[[Night sentry]]"));
+        let before = note_words(shell);
+        shell.click("id:plan-scene-add");
+        assert!(note_words(shell).contains("[[Night sentry]]"));
+        if editor {
+            shell.click("Note text");
+            shell.press("ctrl-z");
+        } else {
+            shell.click_starting("Undo add scene");
+        }
+        shell.settle();
+        flush(shell);
+        shell.reload_index(None);
+        shell.expect_note(&before, "the task is gone before the file");
+        shell.click("Undo create Night sentry");
+        assert!(!file.exists());
+        if editor {
+            shell.click("Note text");
+        }
+        shell.press("ctrl-shift-z");
+        shell.settle();
+        shell.expect_note(&before, "Redo cannot write a link to the removed note");
+        shell.expect_contains("Copy the scene and repair the link");
+        if editor {
+            shell.click("Copy scene");
+            assert_eq!(shell.clipboard_text(), Some(linked));
+        }
+        flush(shell);
+        assert!(!saved(shell).contains("[[Night sentry]]"));
+    }
+}
+
 /// On one page or in two columns, keep writing with the last submission in sight.
 #[test]
 fn plan_scene_entry_layout() {

@@ -243,8 +243,17 @@ impl Sessions {
     pub(super) fn note_done(&mut self, words: String, undo: String, redo: Redo, mut act: NoteUndo) {
         let id = act.note;
         self.left().remove(&id.to_string());
-        self.acts
-            .swap(id, words, undo, redo, move |s| s.swap_note(&mut act));
+        let order = ResultOrder::step(HasUndo::Now);
+        self.acts.swap_at(order, id, words, undo, redo, move |s| {
+            if s.acts.applied(order) == Some(false)
+                && let Err((why, text)) = s.check_scene_redo(order)
+            {
+                s.acts
+                    .keep_redo_at(order, design::acts::RedoWords::Copy(text));
+                return Err(why);
+            }
+            s.swap_note(&mut act)
+        });
     }
 
     fn left_done(

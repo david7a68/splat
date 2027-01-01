@@ -1752,7 +1752,9 @@ pub(crate) fn picked_scene(
             };
             let source = SavedCard::Scene(Arc::new(scene));
             let files = &mut root.app.world_page.files;
-            root.pages.sessions.made_note = Some(files.record(&campaign, made, Some(source)));
+            let id = files.record(&campaign, made, Some(source));
+            root.app.sessions.created_scene_link(id, &new.link);
+            root.pages.sessions.made_note = Some(id);
             Ok(words)
         }
         kit::Pick::Clear => Err(String::new()),
