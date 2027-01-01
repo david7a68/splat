@@ -7338,7 +7338,21 @@ fn creature_finder_layout() {
         let search = shell.expect_unclipped(SEARCH);
         shell.capture_layout("creature-finder");
         let notes = "Read-aloud and notes";
-        let height = Query::from(notes).control().0.size.height;
+        let (field, mask) = Query::from(notes).control();
+        // Compare the part the DM can read while searching. The whole field can
+        // now hold the passage even when the roster itself has to scroll.
+        let height = field.intersect(&mask).size.height;
+        let (roster, note) = shell.read(|root| {
+            let key = root.app.encounters.open.draft.as_ref().unwrap().key;
+            let page = &root.pages.encounters;
+            (page.roster_scroll.clone(), page.notes[&key].clone())
+        });
+        let scroll = shell.inspect(|cx| note.scroll(cx));
+        assert_eq!(
+            scroll.offset().y,
+            px(0.),
+            "the start of the note stays in view"
+        );
         if wide {
             use crate::gui::theme::{S, Type, TypeFace as _};
             let field = shell.expect_unclipped(notes);
@@ -7348,12 +7362,29 @@ fn creature_finder_layout() {
                 height >= Type::Prose.line_px() * 12. + S,
                 "all twelve lines fit above Fight options: {field:?}, {keep:?}"
             );
-            let offset = shell.read_root_window(|root, _, cx| {
-                let key = root.app.encounters.open.draft.as_ref().unwrap().key;
-                root.pages.encounters.notes[&key].scroll(cx).offset().y
-            });
-            assert_eq!(offset, px(0.), "the start of the note stays in view");
         }
+        let before = roster.offset();
+        if field.bottom() > mask.bottom() {
+            shell.scroll(
+                roster.bounds().center(),
+                gpui::ScrollDelta::Pixels(gpui::point(px(0.), -roster.max_offset().y)),
+                Default::default(),
+            );
+        }
+        let whole = shell.expect_unclipped(notes);
+        assert_eq!(scroll.offset().y, px(0.), "only the roster has moved");
+        shell.read_root_window(|root, _, cx| {
+            let draft = root.app.encounters.open.draft.as_ref().unwrap();
+            let words = draft.notes.as_str();
+            for line in ["The tower leans over the river.", "The ferryman can help."] {
+                let at = words.find(line).unwrap();
+                let point = note.drawn_point(at + 2, cx).expect("the line is drawn");
+                assert!(whole.contains(&point), "{line} outside the field");
+            }
+        });
+        shell.capture_layout("creature-finder-notes");
+        roster.set_offset(before);
+        shell.settle();
         let bar = shell.expect_unclipped("Window results");
         for name in [
             "Encounter name",

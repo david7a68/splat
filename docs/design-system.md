@@ -3835,8 +3835,10 @@ fold is closed. Enemies follow. When a creature on the roster has another side, 
 `Other participants` and counts all of them.
 
 The fields **Read-aloud and notes** and **Group notes** in their own editors grow with the text. Use the height left
-after the other controls in their column, including Fight options. Leave a blank line at the
-end when it fits. A long note scrolls inside its field.
+after the other controls in their column, including Fight options. When the roster itself
+scrolls, let the field grow to two thirds of the roster view so the DM can read a passage
+by scrolling just the roster. Leave a blank line at the end when it fits. A longer note
+scrolls inside its field.
 
 A creature's side is one of the campaign's sides or a name that the DM types (`Other…`). A side of the DM's own
 offers `All members of Night watch are hostile to the party`. The choice holds for the whole side. A typed name

@@ -152,9 +152,12 @@ impl Writing {
         cx: &mut gpui::App,
     ) -> (usize, gpui::Canvas<()>) {
         let columns = (self.width / (Type::Prose.line_px() / 2.0)) as usize;
+        // When the roster already scrolls, let the DM read a passage by scrolling
+        // that column alone. Leave a third of its view for the surrounding controls.
+        let passage = (scroll.bounds().size.height * (2.0 / 3.0) - S) / Type::Prose.line_px();
         kit::scroll::prose_rows(
             name_id(format!("roster-notes-space:{key}")),
-            self.most,
+            self.most.max(passage as usize),
             |limit| {
                 let lines = words.split('\n').take(limit);
                 let rows: usize = lines
