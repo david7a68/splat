@@ -162,7 +162,10 @@ fn warning(
             "The file is missing. Your draft is safe.".to_owned(),
         ),
         TextState::Failed(words) => (kit::Tone::Error, words.clone()),
-        TextState::Writing => (kit::Tone::Warning, view.read_only?.to_owned()),
+        TextState::Writing => (
+            kit::Tone::Warning,
+            view.read_only?.draft_warning().to_owned(),
+        ),
     };
     Some(kit::Message::new(tone, words).small().into_any_element())
 }

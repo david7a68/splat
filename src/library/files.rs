@@ -413,6 +413,13 @@ impl ReadOnly {
             .or_else(|| locked(root).then_some(Self::Folder))
     }
 
+    pub fn draft_warning(self) -> &'static str {
+        match self {
+            Self::File => "This file is read only. Changes stay in your local draft.",
+            Self::Folder => "The campaign folder is read only. Changes stay in your local draft.",
+        }
+    }
+
     fn cause(self) -> &'static str {
         match self {
             Self::File => "This file is read only. Make it writable, then",

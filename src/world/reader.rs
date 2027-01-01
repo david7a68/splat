@@ -444,9 +444,17 @@ impl FieldResult {
     }
 }
 
+struct Permission {
+    note: Uuid,
+    file: PathBuf,
+    why: crate::library::ReadOnly,
+}
+
 #[derive(Default)]
 pub struct Reader {
     pub acts: Acts<Reader>,
+    /// Match the file checked by the step, even when another note shows its result.
+    permissions: HashMap<ResultOrder, Permission>,
     watch: Watch,
     field_results: HashMap<ResultOrder, FieldResult>,
     /// Results that another note shows too: the group of a new member, the source of a reminder.
@@ -536,6 +544,7 @@ impl Reader {
         if self.campaign.as_ref().map(Campaign::place) != place {
             self.focus_text = None;
             self.field_results.clear();
+            self.permissions.clear();
             self.campaign = campaign.cloned();
             self.acts.campaign(campaign.map(|campaign| campaign.id));
         }
@@ -592,6 +601,27 @@ impl Reader {
         self.relating = None;
     }
 
+    /// A dismissed or unrelated refusal leaves the whole draft warning in place.
+    pub fn explains_permission(&self, item: &Item, why: crate::library::ReadOnly) -> bool {
+        let Some(campaign) = &self.campaign else {
+            return false;
+        };
+        let note = item.entry.id;
+        self.acts
+            .shown(|owner| self.shows_act(owner, Some(note)))
+            .any(|act| {
+                let step = act
+                    .refused_redo_of
+                    .or_else(|| act.refused.as_ref().map(|_| act.id));
+                let Some(permission) = step.and_then(|step| self.permissions.get(&step)) else {
+                    return false;
+                };
+                permission.note == note
+                    && permission.why == why
+                    && permission.file == campaign.path.join(&item.entry.path)
+            })
+    }
+
     /// Whether the reader shows the result of `object` beside the note `open`.
     pub fn shows_act(&self, object: &str, open: Option<Uuid>) -> bool {
         let (Some((campaign, Some(note), part)), Some(own)) =
@@ -611,6 +641,7 @@ impl Reader {
         let old = std::mem::replace(self, Self::new(self.texts.clone()));
         *self = Self {
             acts: old.acts,
+            permissions: old.permissions,
             watch: old.watch,
             field_results: old.field_results,
             elsewhere: old.elsewhere,
@@ -934,8 +965,15 @@ impl Reader {
         if change.created.is_none() && change.ids() == Some((note, note)) {
             self.watch.forget(&object);
             let (path, mut undo) = (change.path, change.undo);
-            self.acts
-                .swap(&object, change.word, change.label, redo, move |reader| {
+            let step = ResultOrder::step(crate::design::HasUndo::Now);
+            self.acts.swap_at(
+                step,
+                &object,
+                change.word,
+                change.label,
+                redo,
+                move |reader| {
+                    reader.permissions.remove(&step);
                     let campaign = reader.campaign.as_ref().ok_or(NOT_SHOWN)?;
                     let index = reader.index.as_ref().ok_or(NOT_SHOWN)?;
                     if index.at_file(note, &path).is_none()
@@ -945,7 +983,24 @@ impl Reader {
                     }
                     no_loop_back(index, note, &path, &undo)?;
                     reader.reload.add(Changed::note(campaign.id, &path));
-                    undo = reader.texts.swap(campaign, &path, note, &undo)?;
+                    undo = reader.texts.swap(campaign, &path, note, &undo, |why| {
+                        // Only refused Undos can survive the start of another step.
+                        let held: HashSet<_> = reader
+                            .acts
+                            .newest_first()
+                            .filter(|act| act.refused.is_some())
+                            .map(|act| act.id)
+                            .collect();
+                        reader.permissions.retain(|id, _| held.contains(id));
+                        reader.permissions.insert(
+                            step,
+                            Permission {
+                                note,
+                                file: campaign.path.join(&path),
+                                why,
+                            },
+                        );
+                    })?;
                     // The open fields go with the file, before the next key.
                     let [was, now] = [undo.replaced(), undo.written()];
                     let entries = [was, now].map(|text| Entry::parse(&path, text));
@@ -958,7 +1013,8 @@ impl Reader {
                     }
                     reader.wrote = Some(undo.written().to_owned());
                     Ok(())
-                });
+                },
+            );
             return object;
         }
         // A new identity or a new file has dependencies beyond the words of this note.

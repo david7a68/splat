@@ -336,6 +336,8 @@ pub struct ResultLine<W: ?Sized> {
     pub pair: Option<Rc<NamePair>>,
     /// Named values needed for a repair. They belong to this attempt alone.
     pub refusal_copies: Vec<(String, String)>,
+    /// The separate refusal of a Redo still belongs to the step that failed.
+    pub refused_redo_of: Option<ResultOrder>,
     /// The one button that takes something away.
     pub removal: Option<(String, OfferFn<W>)>,
     /// The result that has the next steps now, and the steps that come back with its Undo.
@@ -616,6 +618,7 @@ impl<W: ?Sized> Acts<W> {
             offers: Vec::new(),
             pair: None,
             refusal_copies: Vec::new(),
+            refused_redo_of: None,
             removal: None,
             handed: None,
             kind,
@@ -1012,7 +1015,9 @@ impl<W: ?Sized> Acts<W> {
                 self.here.remove(at);
             }
             self.refuse(why.as_str());
-            self.here.last_mut().unwrap().refusal_copies = copies;
+            let refusal = self.here.last_mut().unwrap();
+            refusal.refusal_copies = copies;
+            refusal.refused_redo_of = Some(id);
             if let Some(owner) = owner {
                 self.owned_by(owner);
             }

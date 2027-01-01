@@ -114,7 +114,7 @@ pub struct TextView {
     pub snapshot: Snapshot,
     pub words: Arc<str>,
     pub state: TextState,
-    pub read_only: Option<&'static str>,
+    pub read_only: Option<ReadOnly>,
     pub saved: bool,
     /// The text saves itself in a moment.
     pub edited: bool,
@@ -267,12 +267,7 @@ impl Text {
                     None => TextState::Writing,
                 },
             },
-            read_only: self.read_only.map(|why| match why {
-                ReadOnly::File => "This file is read only. Changes stay in your local draft.",
-                ReadOnly::Folder => {
-                    "The campaign folder is read only. Changes stay in your local draft."
-                }
-            }),
+            read_only: self.read_only,
             saved: self.draft.state == DraftState::Saved,
             edited: self.draft.autosaves(),
         }
@@ -1058,6 +1053,7 @@ impl Texts {
         relative: &str,
         before: &str,
         after: &str,
+        denied: impl FnOnce(ReadOnly),
     ) -> Result<WriteUndo, String> {
         let path = crate::library::note_path(&campaign.path, relative)?;
         #[allow(
@@ -1065,6 +1061,11 @@ impl Texts {
             reason = "Texts has checked the open draft or the exact baseline for repair"
         )]
         crate::file_act::replace(Some(&campaign.path), &path, before, after)
+            .inspect_err(|error| {
+                if let crate::file_act::Refusal::ReadOnly(why) = error {
+                    denied(*why);
+                }
+            })
             .map_err(|error| error.note_words(relative))
     }
 
@@ -1083,7 +1084,7 @@ impl Texts {
             if owner != Some(super::note_id(relative)) || !plain_body_change(&before, &after) {
                 splat::content::Entry::parse(relative, &after)?;
             }
-            undo = Some(Self::replace(campaign, relative, &before, &after)?);
+            undo = Some(Self::replace(campaign, relative, &before, &after, |_| {})?);
             campaign_note_written(&campaign.path, campaign.id, relative);
             let mut store = self.store.borrow_mut();
             store.writes += 1;
@@ -1114,9 +1115,10 @@ impl Texts {
         relative: &str,
         note: Uuid,
         undo: &WriteUndo,
+        denied: impl FnOnce(ReadOnly),
     ) -> Result<WriteUndo, String> {
         self.save_first(campaign, note)?;
-        self.restore_note(campaign, relative, undo, |drafts| {
+        self.restore_note(campaign, relative, undo, |store| {
             let now = super::file_fault::read_note(&campaign.path, relative)?;
             let changed = || format!("{relative} changed. Nothing was put back.");
             if file_id(relative, &now) != Some(note) {
@@ -1130,7 +1132,8 @@ impl Texts {
             if splat::content::file_id(&now).whole().is_some() {
                 let restored = splat::content::Entry::parse(relative, &back)?;
                 let current = splat::content::Entry::parse(relative, &now)?;
-                let mut fields = drafts
+                let mut fields = store
+                    .drafts
                     .iter()
                     .filter(|d| d.note == Some(note))
                     .filter_map(|d| match d.part {
@@ -1144,7 +1147,14 @@ impl Texts {
                     ));
                 }
             }
-            Self::replace(campaign, relative, &now, &back)
+            Self::replace(campaign, relative, &now, &back, |why| {
+                // The write learned this first. The next poll must not move a pressed result.
+                if let Some(text) = store.at_path(campaign.id, note, &campaign.path.join(relative))
+                {
+                    text.read_only = Some(why);
+                }
+                denied(why);
+            })
         })
     }
 
@@ -1164,7 +1174,7 @@ impl Texts {
         campaign: &Campaign,
         relative: &str,
         undo: &WriteUndo,
-        write: impl FnOnce(&[DraftUse]) -> Result<T, String>,
+        write: impl FnOnce(&mut Store) -> Result<T, String>,
     ) -> Result<T, String> {
         let mut store = self.store.borrow_mut();
         let path = campaign.path.join(relative);
@@ -1179,7 +1189,7 @@ impl Texts {
             }
         }
         check_campaign_note(&campaign.path, campaign.id, relative)?;
-        let inverse = write(&store.drafts)?;
+        let inverse = write(&mut store)?;
         campaign_note_written(&campaign.path, campaign.id, relative);
         store.writes += 1;
         if let Some(id) = owners[1]
@@ -1187,6 +1197,7 @@ impl Texts {
             && text.draft.path == path
         {
             text.draft.follow_write();
+            text.read_only = None;
             text.stale = true;
         } else {
             drop(store);
