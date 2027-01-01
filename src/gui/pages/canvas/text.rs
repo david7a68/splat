@@ -489,6 +489,7 @@ impl State {
             &key,
             format!("Discarded the text card draft from {board}."),
             "Undo discard text",
+            crate::design::acts::Redo::NoWords,
             move |root| {
                 let state = &mut root.pages.canvas;
                 // The canvas can have another name since then.

@@ -12,7 +12,7 @@ pub(crate) use viewport::{drag_modifiers, key_sections, note_input, takes_zoom_k
 
 use crate::canvas::{self, Board};
 use crate::design::ResultOrder;
-use crate::design::acts::Acts;
+use crate::design::acts::{Acts, Redo};
 use crate::design::memo::{Revised, Revision};
 use crate::gui::{SplatRoot, kit, theme};
 use crate::lookup::{Item, NoteFile};
@@ -928,9 +928,10 @@ impl State {
             .iter()
             .all(|file| file.after.is_none())
             .then(|| self.take_board());
+        let redo = redo.map_or(Redo::NoWords, Redo::Text);
         self.active
             .acts
-            .swap(&key, wrote.words, wrote.undo, move |root| {
+            .swap(&key, wrote.words, wrote.undo, redo, move |root| {
                 let state = &mut root.pages.canvas;
                 let mut stays = String::new();
                 if let Some((file, id)) = &notes[0] {
@@ -953,9 +954,6 @@ impl State {
                 notes.reverse();
                 Ok(())
             });
-        if let Some(words) = redo {
-            self.active.acts.keep_redo(words);
-        }
         if let Some(why) = renamed {
             kept_links(&mut self.active.acts, beside, why);
         }
