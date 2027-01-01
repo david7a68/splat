@@ -1695,7 +1695,8 @@ fn redo_removed_scene(editor: bool) {
     if editor {
         shell.click("Copy scene");
     } else {
-        shell.click_through(&["Recent actions", "Copy text"]);
+        shell.click("Recent actions");
+        shell.click_starting("Copy text · Redo failed · ");
     }
     assert_eq!(shell.clipboard_text(), Some(linked));
     flush(shell);

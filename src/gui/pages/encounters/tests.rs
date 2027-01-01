@@ -5661,9 +5661,10 @@ fn the_encounters_loot_list() {
         "the refused loot must be available to copy on another page"
     );
     shell.click("Recent actions");
-    shell.expect_unclipped("Copy text");
+    let copy = shell.target_starting("Copy text · Redo failed · ");
+    shell.expect_unclipped(&copy);
     shell.capture_step("run-loot__refused-redo");
-    shell.click("Copy text");
+    shell.click(&copy);
     shell.expect_clipboard(reward, "Undo removed this reward alone");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), prose);
     shell.show_page(Page::Encounters);
