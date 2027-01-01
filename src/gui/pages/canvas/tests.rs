@@ -1333,7 +1333,10 @@ fn obsidian_canvas_layout() {
             shell.press("ctrl-shift-z ctrl-s");
             shell.settle();
             shell.expect_unclipped("Text card · Saved");
-            shell.expect_no_target("Undo discard text · Low water · Midday", "the same visit continues after Save");
+            shell.expect_no_target(
+                "Undo discard text · Low water · Midday",
+                "the same visit continues after Save",
+            );
             assert!(read(shell, BOARD).contains("South bank today"));
             shell.press("escape ctrl-z");
             assert_eq!(read(shell, BOARD), original);
@@ -1544,7 +1547,10 @@ fn obsidian_canvas_layout() {
                     !undo.intersects(&words) && !result.is_some_and(|r| r.intersects(&words)),
                     "the discard must leave the clue clear: {words:?}, {undo:?}, {result:?}"
                 );
-                assert_eq!(shell.expect_unclipped("Undo discard text · Low water · Midday"), undo);
+                assert_eq!(
+                    shell.expect_unclipped("Undo discard text · Low water · Midday"),
+                    undo
+                );
             };
             for arrow in [false, true] {
                 if arrow {
@@ -2716,6 +2722,7 @@ fn a_double_click_places_a_card() {
     shell.show_page(crate::Page::Timeline);
     shell.press("ctrl-shift-z");
     shell.expect_contains("Press again to redo.");
+    shell.expect_contains("Low water · What if the captain lied? · Added text card.");
     assert_eq!(read(&mut shell, BOARD), original);
     shell.press("ctrl-shift-z");
     assert_eq!(read(&mut shell, BOARD), complete);
@@ -2916,6 +2923,135 @@ fn a_double_click_places_a_card() {
     shell.press("ctrl-a backspace ctrl-s");
     shell.expect_no_target("Text card · Saved", "clearing this new card removed it");
     assert_eq!(read(&mut shell, BOARD), before);
+}
+
+fn pan_away(shell: &mut Shell) {
+    let area = shell.expect_unclipped("Canvas area");
+    middle_drag(
+        shell,
+        area.center(),
+        area.center() + point(px(2200.), px(1600.)),
+    );
+    shell.click_at(area.center());
+    shell.expect_focus("Canvas area");
+}
+
+#[test]
+fn a_hidden_step_follows_its_arrow_group_or_pasted_card() {
+    for target in ["Mara Venn → Fallow Reach", "Ferry crew", "Signal fire"] {
+        let mut shell = world("canvas-hidden-step", 1200., 800.);
+        let before = read(&mut shell, BOARD);
+        match target {
+            "Ferry crew" => {
+                shell.update_and_notify(|root| {
+                    root.pages
+                        .canvas
+                        .change(|board| board.group(&["mara".into(), "reach".into()].into()))
+                        .unwrap();
+                });
+                let group = board(&mut shell).cards()[0].id.clone();
+                shell.update_and_notify(|root| {
+                    root.pages
+                        .canvas
+                        .change(|board| board.name_group(&group, target))
+                        .unwrap();
+                });
+            }
+            "Signal fire" => {
+                shell.click("Card Mara Venn");
+                let card = json!({"type":"text","id":"fire","text":target,
+                    "width":260,"height":100,"x":0,"y":0});
+                shell.clip(json!({"nodes":[card],"edges":[]}).to_string());
+                shell.press("ctrl-v");
+                shell.expect_unclipped("Canvas item Signal fire");
+            }
+            _ => {
+                shell.update_and_notify(|root| {
+                    root.pages
+                        .canvas
+                        .change(|board| board.label("trip", "By boat"))
+                        .unwrap();
+                });
+            }
+        }
+        shell.settle();
+        let saved = read(&mut shell, BOARD);
+        assert_ne!(saved, before);
+        pan_away(&mut shell);
+        shell.expect_no_target("Card Mara Venn", "the view left the changed items");
+        shell.press("ctrl-z");
+        assert_eq!(read(&mut shell, BOARD), saved, "{target}");
+        assert!(shell.has_text(|line| line.contains("Low water")
+            && line.contains(target)
+            && line.contains("Press again to undo.")));
+        shell.press("ctrl-z");
+        let undone = read(&mut shell, BOARD);
+        assert_ne!(undone, saved, "{target}");
+        if target == "Ferry crew" {
+            assert_eq!(board(&mut shell).cards()[0].caption(), "");
+        } else {
+            assert_eq!(undone, before, "{target}");
+        }
+    }
+}
+
+#[test]
+fn a_panned_card_needs_confirmation_in_both_hosts() {
+    for session in [false, true] {
+        let mut shell = Shell::sized("canvas-hidden-card", Seed::Campaign, 1200., 800.);
+        low_water(&mut shell);
+        if session {
+            new_session_on_page(&mut shell, "The crossing");
+            shell.choose_menu("Left panel view", "Canvas");
+        } else {
+            shell.click_through(&["World", "Canvases"]);
+        }
+        let before = read(&mut shell, BOARD);
+        shell.click("Card Mara Venn");
+        shell.press("escape");
+        shell.type_text("Meet");
+        shell.advance_clock(SECOND * 2);
+        shell.settle();
+        shell.expect_unclipped("Text card · Saved");
+        shell.press("ctrl-end");
+        shell.insert_text(" at sunset");
+        shell.click("Done");
+        shell.expect_unclipped("Canvas item Meet at sunset");
+        let saved = read(&mut shell, BOARD);
+        assert!(saved.contains("Meet at sunset"));
+        shell.click("Dismiss this message");
+        pan_away(&mut shell);
+        shell.expect_no_target(
+            "Canvas item Meet at sunset",
+            "the whole card left the viewport",
+        );
+        let view = board_view(&mut shell);
+        for (key, verb, from, to) in [
+            ("ctrl-z", "undo", &saved, &before),
+            ("ctrl-shift-z", "redo", &before, &saved),
+        ] {
+            shell.press(key);
+            assert_eq!(&read(&mut shell, BOARD), from, "first {verb} must ask");
+            shell.expect_contains(&format!(
+                "Low water · Meet at sunset · Added text card. Press again to {verb}."
+            ));
+            assert_eq!(
+                board_view(&mut shell),
+                view,
+                "naming the card keeps the view"
+            );
+            shell.press(key);
+            assert_eq!(&read(&mut shell, BOARD), to, "second {verb} acts");
+        }
+        pick_card(&mut shell, "Meet at sunset");
+        shell.expect_unclipped("Canvas item Meet at sunset");
+        shell.press("ctrl-z");
+        assert_eq!(
+            read(&mut shell, BOARD),
+            before,
+            "visible card takes one press"
+        );
+    }
 }
 
 #[test]
@@ -3219,18 +3355,27 @@ fn a_hidden_discard_names_the_draft_before_redo() {
     shell.click("Recent actions");
     for clue in ["First clue", "Last clue"] {
         shell.expect_unclipped(&format!("Undo discard text · Low water · {clue}"));
-        shell.expect_contains(&format!("Discarded the text card draft “{clue}” from Low water."));
+        shell.expect_contains(&format!(
+            "Discarded the text card draft “{clue}” from Low water."
+        ));
     }
     shell.click("Undo discard text · Low water · First clue");
     let drafts = |shell: &mut Shell| {
-        shell.read(|root| root.pages.canvas.text_drafts(root.app.campaigns.active_id().unwrap())
-            .map(|draft| draft.words.clone()).collect::<Vec<_>>())
+        shell.read(|root| {
+            root.pages
+                .canvas
+                .text_drafts(root.app.campaigns.active_id().unwrap())
+                .map(|draft| draft.words.clone())
+                .collect::<Vec<_>>()
+        })
     };
     assert_eq!(drafts(&mut shell), ["First clue", "Other shore"]);
     shell.expect_contains("Text draft kept for Upstream.canvas.");
     shell.press("ctrl-shift-z");
     assert_eq!(drafts(&mut shell), ["First clue", "Other shore"]);
-    shell.expect_contains("Discarded the text card draft “First clue” from Low water. Press again to redo.");
+    shell.expect_contains(
+        "Discarded the text card draft “First clue” from Low water. Press again to redo.",
+    );
     shell.press("ctrl-shift-z");
     assert_eq!(drafts(&mut shell), ["Other shore"]);
     assert_eq!(read(&mut shell, BOARD), saved);
@@ -3504,13 +3649,19 @@ fn pasted_text_survives_sync_and_restart() {
         shell.type_text("Outer bank");
         shell.settle();
         shell.expect_unclipped("Text card · Edited");
-        shell.expect_no_target("Undo discard text · Low water · The other bank", "a new card owns Undo too");
+        shell.expect_no_target(
+            "Undo discard text · Low water · The other bank",
+            "a new card owns Undo too",
+        );
         assert_eq!(read(&mut shell, BOARD), before_add);
         if autosave {
             shell.advance_clock(SECOND * 2);
             shell.settle();
             shell.expect_unclipped("Text card · Saved");
-            shell.expect_no_target("Undo discard text · Low water · The other bank", "the save left the editor open");
+            shell.expect_no_target(
+                "Undo discard text · Low water · The other bank",
+                "the save left the editor open",
+            );
         }
         let written = read(&mut shell, BOARD);
         assert_eq!(written.contains("Outer bank"), autosave);
@@ -5729,7 +5880,8 @@ fn the_pointer_moves_a_card_and_the_view() {
     shell.click_through(&["Add note", "Cancel"]);
     let now = shell.expect_unclipped("Card Old quay").origin;
     assert_eq!(now, quay - delta, "the pan stays");
-    shell.expect_unclipped("Show selected card · Mara Venn");
+    let reveal = shell.expect_unclipped("Show selected card · Mara Venn");
+    assert!(shell.drawn_in(reveal).contains(crate::gui::icons::ARMED));
     assert_eq!(read(&mut shell, BOARD), original, "a pan writes nothing");
     shell.click("Card Old quay");
     shell.press("shift-right");
@@ -7469,6 +7621,7 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.click("Party");
     shell.press("ctrl-z");
     shell.expect_contains("Press again to undo.");
+    shell.expect_contains("Low water · Mara Venn · Moved card.");
     shell.capture("world-canvas__undo-away__1200x800");
     assert_eq!(read(&mut shell, BOARD), positions[5]);
     shell.press("ctrl-z");

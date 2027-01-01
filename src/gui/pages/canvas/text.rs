@@ -404,7 +404,7 @@ impl State {
             unreachable!()
         };
         self.error.take_if(|why| why == CHOOSE_FIRST);
-        if let Some(wrote) = v.card.wrote.take() {
+        if let Some(mut wrote) = v.card.wrote.take() {
             // The step owns the saved version. Keep the proposed position with
             // the draft in case the saved card is gone when the DM returns.
             if let Some(tab) = self
@@ -412,6 +412,12 @@ impl State {
                 .filter(|tab| tab.board.name() == v.card.board)
             {
                 let current = v.card.current(&tab.board);
+                if let Some(words) = wrote.text.as_deref() {
+                    let title = crate::design::short_name(words, "Empty card");
+                    let target = format!("{} · {title}", v.card.board);
+                    wrote.words = format!("{target} · {}", wrote.words);
+                    wrote.undo = format!("{} · {target}", wrote.undo);
+                }
                 tab.board.wrote = Some(wrote);
                 self.wrote(None);
                 if !current {
@@ -561,8 +567,12 @@ impl State {
     /// Keep the last good layout for navigation, but never offer it as the disk version.
     pub(super) fn draft_read_error(&self) -> Option<&str> {
         match &self.mode {
-            Mode::Text(v) if matches!(v.save, Save::Review(_))
-                && self.active.current.as_ref() == Some(&v.card.board) => self.read_error.as_deref(),
+            Mode::Text(v)
+                if matches!(v.save, Save::Review(_))
+                    && self.active.current.as_ref() == Some(&v.card.board) =>
+            {
+                self.read_error.as_deref()
+            }
             _ => None,
         }
     }
@@ -577,7 +587,9 @@ pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyEle
         return None;
     };
     let error = state.draft_read_error();
-    let board = state.tab().map(|tab| &tab.board)
+    let board = state
+        .tab()
+        .map(|tab| &tab.board)
         .filter(|b| b.name() == v.card.board && error.is_none());
     let current = board.and_then(|b| b.card(&v.card.id));
     let saved = current.and_then(|c| match &c.content {
@@ -629,7 +641,9 @@ pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyEle
             ("canvas-text-discard", discard),
             kit::message::DraftRisk::Undo,
             cx.listener(move |root, choice: &DraftChoice, window, cx| {
-                if super::at_revision(root, revision) && root.pages.canvas.draft_read_error().is_none() {
+                if super::at_revision(root, revision)
+                    && root.pages.canvas.draft_read_error().is_none()
+                {
                     let state = &mut root.pages.canvas;
                     match choice {
                         DraftChoice::Keep => state.use_text(window),
@@ -672,13 +686,18 @@ fn resumable(state: &State) -> Option<&TextCard> {
     state.active.text.held.values().next_back()
 }
 
-pub(super) fn shows_discard(root: &SplatRoot, id: crate::design::ResultOrder, owner: &str) -> Option<bool> {
+pub(super) fn shows_discard(
+    root: &SplatRoot,
+    id: crate::design::ResultOrder,
+    owner: &str,
+) -> Option<bool> {
     if !owner.starts_with(DISCARD) {
         return None;
     }
     let state = &root.pages.canvas;
     Some(match state.active.acts.applied(id) {
-        Some(true) => super::controls::compact(root).is_some_and(|(shown, label)| shown == id && label.is_some()),
+        Some(true) => super::controls::compact(root)
+            .is_some_and(|(shown, label)| shown == id && label.is_some()),
         Some(false) => resumable(state).is_some_and(|draft| discard_key(draft) == owner),
         None => false,
     })

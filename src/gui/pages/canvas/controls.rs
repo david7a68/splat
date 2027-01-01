@@ -1362,8 +1362,16 @@ pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<A
             .map(|error| error.message().to_owned())
     });
     let label = state.label_fault();
-    let read = state.read_error.as_ref().filter(|_| state.draft_read_error().is_none());
-    let faults = [read, label.as_ref(), state.error.as_ref(), template.as_ref()];
+    let read = state
+        .read_error
+        .as_ref()
+        .filter(|_| state.draft_read_error().is_none());
+    let faults = [
+        read,
+        label.as_ref(),
+        state.error.as_ref(),
+        template.as_ref(),
+    ];
     let faults = faults.into_iter().flatten();
     let faults = faults.map(|why| (kit::Tone::Error, why.clone()));
     let warning = state.tab().and_then(|tab| tab.board.warning());

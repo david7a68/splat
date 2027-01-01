@@ -25,7 +25,7 @@ use world::canvas::{path, relative};
 
 /// A JSON Canvas node ID is local to the file. A typed World note can
 /// additionally identify itself if another file takes its former path.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Card {
     pub id: String,
     #[serde(default)]
@@ -43,7 +43,7 @@ pub struct Card {
 }
 
 /// Only an entire Markdown file opens in the World editor.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Content {
     #[default]
     Note,
@@ -192,7 +192,7 @@ impl Card {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Edge {
     pub id: String,
     #[serde(rename = "fromNode")]
@@ -455,7 +455,69 @@ impl Clip {
     }
 }
 
+/// The places a keyboard step changes. When the card is absent the
+/// opposite side of the step supplies its place. Arrows use the live route
+/// or, when absent, their endpoints. A card takes its incident arrows with it.
+pub enum Affected {
+    Card {
+        id: String,
+        frame: Frame,
+        caption: String,
+    },
+    Arrow {
+        id: String,
+        from: String,
+        to: String,
+        sign: &'static str,
+    },
+}
+
+impl Layout {
+    fn affected(&self, before: &Self) -> Vec<Affected> {
+        let mut items = Vec::new();
+        let changed = self.cards.iter().filter(|card| {
+            before
+                .positions
+                .get(&card.id)
+                .is_none_or(|&at| before.cards[at] != **card)
+        });
+        let removed = before
+            .cards
+            .iter()
+            .filter(|card| !self.positions.contains_key(&card.id));
+        for card in changed.chain(removed) {
+            items.push(Affected::Card {
+                id: card.id.clone(),
+                frame: card.frame(),
+                caption: design::short_name(card.caption(), "Unnamed group"),
+            });
+        }
+        if items.is_empty() {
+            let changed = self.edges.iter().filter(|edge| {
+                before
+                    .edge_positions
+                    .get(&edge.id)
+                    .is_none_or(|&at| before.edges[at] != **edge)
+            });
+            let removed = before
+                .edges
+                .iter()
+                .filter(|edge| !self.edge_positions.contains_key(&edge.id));
+            for edge in changed.chain(removed) {
+                items.push(Affected::Arrow {
+                    id: edge.id.clone(),
+                    from: edge.from.clone(),
+                    to: edge.to.clone(),
+                    sign: edge.sign(),
+                });
+            }
+        }
+        items
+    }
+}
+
 pub struct Wrote {
+    pub affected: Vec<Affected>,
     pub act: Arc<FileAct>,
     pub words: String,
     pub undo: String,
@@ -667,7 +729,7 @@ impl TextCard {
                 before,
                 after: Some(board.bytes.clone()),
             }]));
-            first.text = board.wrote.take().expect("the latest card edit").text;
+            first.affected = board.wrote.take().expect("the latest save").affected;
         } else {
             self.wrote = board.wrote.take();
         }
@@ -875,8 +937,12 @@ impl Board {
         &self.layout.edges
     }
 
+    pub fn edge_index(&self, id: &str) -> Option<usize> {
+        self.layout.edge_positions.get(id).copied()
+    }
+
     pub fn edge(&self, id: &str) -> Option<&Edge> {
-        Some(&self.layout.edges[*self.layout.edge_positions.get(id)?])
+        Some(&self.layout.edges[self.edge_index(id)?])
     }
 
     /// A file card with no ID follows its path. A typed card also has to match the note there.
@@ -905,6 +971,7 @@ impl Board {
     ) {
         self.receipt = Receipt::watch(&self.path);
         self.wrote = Some(Wrote {
+            affected: Vec::new(),
             act: Arc::new(act),
             words: format!("{did} {object}."),
             undo: format!("Undo {verb} {object}"),
@@ -1022,6 +1089,9 @@ impl Board {
         let act = FileAct::write(changes)?;
         content::campaign_note_written(self.root(), self.owner, &file);
         self.record(act, verb, object, text);
+        if !self.bytes.is_empty() {
+            self.wrote.as_mut().expect("the write").affected = layout.affected(&self.layout);
+        }
         self.layout = Revised::new(layout);
         self.bytes = bytes;
         Ok(())
