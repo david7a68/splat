@@ -4188,6 +4188,12 @@ fn undo_of_a_long_group_name_keeps_the_folder() {
             "{shown}"
         );
         shell.capture_layout("run-group-files");
+        if shell.size().width == px(960.) && shell.size().height == px(640.) {
+            assert!(
+                shell.drawn_words().iter().any(|(text, _)| text == "STATES"),
+                "the final heading can use the space above the menu"
+            );
+        }
         result_below_arrivals(shell);
         shell.expect_unclipped(CASTER);
         if shell.size().width == px(960.) && shell.size().height == px(640.) {

@@ -331,7 +331,12 @@ impl Plan {
             })
             .child(hp)
             .when(self.beside, |row| {
-                row.child(label(self.states, "STATES".into()))
+                // The heading has no row menu or half mark at its right edge.
+                row.child(
+                    kit::text::one_line(Type::Label, colors().muted, "STATES")
+                        .flex_1()
+                        .min_w_0(),
+                )
             })
     }
 
