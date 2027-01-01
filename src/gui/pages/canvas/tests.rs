@@ -2192,6 +2192,24 @@ fn a_card_whose_file_moved_is_reconnected() {
     shell.reload_index(None);
     shell.expect_no_target("Open Mara Venn in World", "the path has another note");
     shell.expect_unclipped("Card Notes/Mara Venn.md");
+    // Sync can repair the ID without changing the path, or move the
+    // reference without changing its ID. Neither is the choice we saw.
+    for outside in [
+        original.replace(&id, &stable_id("another Mara").to_string()),
+        original.replace(MARA, "Notes/Other path.md"),
+    ] {
+        assert_ne!(outside, original);
+        shell.click("Reconnect");
+        assert_eq!(finding(&mut shell), "Mara Fell");
+        write(&mut shell, BOARD, &outside);
+        shell.focus_window_again();
+        shell.click("Mara Fell · NPC · Notes/Copy.md");
+        assert_eq!(read(&mut shell, BOARD), outside, "keep the new reference");
+        shell.expect_no_target("Find a World note", "the old choice is no longer valid");
+        shell.expect_contains("Low water.canvas changed. Check the card for Notes/Mara Venn.md");
+        write(&mut shell, BOARD, &original);
+        shell.focus_window_again();
+    }
     shell.click("Reconnect");
     assert_eq!(
         finding(&mut shell),
@@ -2204,7 +2222,11 @@ fn a_card_whose_file_moved_is_reconnected() {
     shell.press("shift-tab shift-tab");
     shell.expect_focus("Find a World note");
     assert_eq!(read(&mut shell, BOARD), original);
+    let label = original.replace("Goes home?", "By the bridge");
+    assert_ne!(label, original);
+    write_unseen(&mut shell, &label);
     shell.press("enter");
+    assert_eq!(board(&mut shell).edges()[0].label, "By the bridge");
     assert_eq!(
         board(&mut shell).card("mara").unwrap().file,
         "Notes/Copy.md"

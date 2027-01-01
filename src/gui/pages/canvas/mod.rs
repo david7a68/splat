@@ -315,7 +315,38 @@ enum Placement {
         site: Site,
         from: Option<viewport::Pull>,
     },
-    Reconnect(String),
+    Reconnect(Repair),
+}
+
+/// A repair belongs to the missing reference that opened the picker.
+#[derive(Clone)]
+struct Repair {
+    id: String,
+    file: String,
+    note: Option<Uuid>,
+}
+
+impl Repair {
+    fn check(&self, root: &mut SplatRoot) -> Result<(), String> {
+        root.pages.canvas.refresh(true);
+        if let Some(why) = &root.pages.canvas.read_error {
+            return Err(why.clone());
+        }
+        let board = board(root).ok_or("Open a canvas first.")?;
+        if board
+            .card(&self.id)
+            .is_some_and(|card| card.note() && card.file == self.file && card.note_id == self.note)
+        {
+            return Ok(());
+        }
+        let name = board.name();
+        let why = format!(
+            "{name}.canvas changed. Check the card for {} again.",
+            self.file
+        );
+        cancel(root);
+        Err(why)
+    }
 }
 
 impl Placement {
@@ -1545,9 +1576,19 @@ fn reconnect(root: &mut SplatRoot, id: &str) {
     if connect_mode(root) {
         return choose_card(root, id);
     }
+    let Some(card) = board(root)
+        .and_then(|board| board.card(id))
+        .filter(|card| card.note())
+    else {
+        return;
+    };
+    let repair = Repair {
+        id: id.to_owned(),
+        file: card.file.clone(),
+        note: card.note_id,
+    };
     // A note that moved outside Splat is only a suggestion.
-    let suggestion = board(root).and_then(|board| {
-        let note = board.card(id)?.note_id?;
+    let suggestion = repair.note.and_then(|note| {
         let (campaign, index) = super::world::world(root)?;
         let at = index.position(note)?;
         let item = &index.items[at];
@@ -1556,7 +1597,7 @@ fn reconnect(root: &mut SplatRoot, id: &str) {
             && index.duplicate_copies(item).is_none())
         .then(|| item.entry.name.clone())
     });
-    search(root, Placement::Reconnect(id.to_owned()));
+    search(root, Placement::Reconnect(repair));
     let search = root.pages.canvas.search();
     search.set(suggestion.unwrap_or_default());
 }
@@ -1726,6 +1767,11 @@ fn drop_note(root: &mut SplatRoot, file: &kit::drag::Entry, at: (i32, i32), wind
 }
 
 fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>, window: &Window) {
+    if let Some(Placement::Reconnect(repair)) = &placement
+        && let Err(why) = repair.check(root)
+    {
+        return error(root, why);
+    }
     let entry = &item.entry;
     let typed = (entry.kind == "world").then_some(entry.id);
     if !matches!(placement, Some(Placement::Reconnect(_)))
@@ -1805,7 +1851,10 @@ fn put(
     let tab = state.tab_mut().ok_or("Open a canvas first.")?;
     let file = card.file();
     let done = match placement {
-        Placement::Reconnect(id) => tab.board.reconnect(&id, file, note).map(|()| id),
+        Placement::Reconnect(repair) => tab
+            .board
+            .reconnect(&repair.id, file, note)
+            .map(|()| repair.id),
         Placement::Add { site, from } => {
             let size = (viewport::CARD_WIDTH, height);
             let from = from.as_ref().map(viewport::Pull::start);

@@ -3232,8 +3232,9 @@ clear the selection. Allow up to 4 px of pointer movement for a click. A pan kee
 After a rename, a change of Place or closing the editor, return the keyboard to the visible title or the board.
 
 A card whose file is gone says `Check the note path` with **Reconnect**. When a moved note has the same ID,
-write its name in that search and wait for the DM to choose. Never find a card by its title alone: two files can
-share a name.
+write its name in that search and wait for the DM to choose. If the card is gone or its file or note ID
+changed during the search, close the search and name the changed canvas. Keep other changes to the board.
+Never find a card by its title alone: two files can share a name.
 
 **Arrows.** A small bar beside the selection holds **Draw arrow** and **Remove from canvas**. Keep it
 in view when the card is partly outside. Keep the selected title and focus ring clear.
