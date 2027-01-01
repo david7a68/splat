@@ -2423,10 +2423,11 @@ impl Catalogue {
         static BUILTIN: OnceLock<Result<Catalogue, String>> = OnceLock::new();
         let mut result = BUILTIN.get_or_init(Self::with_builtin).clone()?;
         result.built = Default::default();
+        let mut disputed = HashSet::new();
         for (module, read) in modules.iter().zip(folders) {
             match read {
                 Ok(folder) => result
-                    .add_package(module, folder)
+                    .add_package(module, folder, &mut disputed)
                     .map_err(|why| format!("{}: {why}", module.name))?,
                 Err(error) => result.errors.push(format!("{}: {error}", module.name)),
             }
@@ -2445,7 +2446,11 @@ impl Catalogue {
         let readable = content::formats::Readable::new(result.entries.values().map(|e| &e.entry));
         result.registered = registered(modules);
         let packages = result.entries.values().map(|item| &item.entry);
-        let packages = packages.filter(|entry| entry.kind == "package").cloned();
+        // A sync copy leaves the entries available. Only the registered name
+        // can identify the package in Campaign.md until one manifest remains.
+        let packages = packages
+            .filter(|entry| entry.kind == "package" && !disputed.contains(&entry.id))
+            .cloned();
         result.packages = known_names(packages.collect(), &result.registered);
         let mut repairs = HashMap::<Uuid, crate::library::RepairUsers>::new();
         for IndexedEntry { entry, .. } in result.entries.values_mut() {
@@ -2482,7 +2487,12 @@ impl Catalogue {
     }
 
     /// Add the package's notes. Without a manifest that can be read, a stand-in has its place.
-    fn add_package(&mut self, module: &Module, folder: &content::Folder) -> Result<(), String> {
+    fn add_package(
+        &mut self,
+        module: &Module,
+        folder: &content::Folder,
+        disputed: &mut HashSet<Uuid>,
+    ) -> Result<(), String> {
         let mut entries = folder.entries.clone();
         let path = manifest_path_in(folder, module);
         let replaced = module.replacement(folder);
@@ -2548,6 +2558,7 @@ impl Catalogue {
             if entry.kind != "package" || entry.path == manifest.path {
                 return true;
             }
+            disputed.insert(module.id);
             self.errors.push(format!(
                 "{}: {} is a second package file. Keep {}, and move the other one out of this folder.",
                 module.name, entry.path, manifest.path
