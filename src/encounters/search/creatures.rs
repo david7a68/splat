@@ -8,6 +8,8 @@ type Ranks = BTreeMap<Rank, Set>;
 pub(in crate::encounters) struct CreatureIndex {
     entries: Vec<Arc<Creature>>,
     by_id: HashMap<Uuid, u32>,
+    /// Suggestions only. A name and a stat block do not establish a person's identity.
+    people: HashMap<(Uuid, String), Vec<Arc<Creature>>>,
     shelf: OnceLock<Shelf>,
     all: Set,
     linked: Set,
@@ -37,6 +39,13 @@ impl CreatureIndex {
         for (at, creature) in entries.iter().enumerate() {
             let at = at as u32;
             index.by_id.insert(creature.id, at);
+            if let Some(stat) = creature.stat {
+                index
+                    .people
+                    .entry((stat, creature.lower.clone()))
+                    .or_default()
+                    .push(creature.clone());
+            }
             if creature.linked {
                 index.linked.insert(at);
             }
@@ -66,6 +75,12 @@ impl CreatureIndex {
 
     pub(in crate::encounters) fn creature(&self, id: Uuid) -> Option<&Arc<Creature>> {
         Some(&self.entries[*self.by_id.get(&id)? as usize])
+    }
+
+    pub(in crate::encounters) fn people(&self, stat: Uuid, name: &str) -> &[Arc<Creature>] {
+        self.people
+            .get(&(stat, name.trim().to_lowercase()))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// An NPC's row identifies the person. Their stat block can have namesakes of its own.

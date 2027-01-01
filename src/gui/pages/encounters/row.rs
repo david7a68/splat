@@ -269,6 +269,15 @@ pub(super) fn row(
         let step = act(key, cx, move |page, key| page.move_row(key, &to));
         items.push(kit::key_list::move_at_edge(up, edge).on_click(step));
     }
+    if kit::menu::is_open(&id("menu"), window, cx) {
+        for (person, name, why) in root.app.encounters.world_links(table, key) {
+            let link = act(key, cx, move |page, key| {
+                page.link_person(table, key, person)
+            });
+            let item = kit::MenuItem::keyed(person.to_string(), format!("Link to {name} in World"));
+            items.push(item.blocked(why).on_click(link));
+        }
+    }
     if line.can_repeat {
         let blocked = root.app.encounters.copy_row_blocked(key);
         if line.count > 1 {

@@ -3504,7 +3504,10 @@ With the search empty, Escape returns to the choice. Escape again closes the for
 that stat block to the note there. When the run refuses, keep the form and show the
 reason. An NPC in the fight has a link to its row, including in Setup. Match the note ID,
 so two people can share a name and stat block. An older group or roster row with only a name and
-stat block stays a named creature. Remove the linked row to add that person again.
+stat block stays a named creature. If a World NPC has that name and stat block, show
+`No World link` on the row. Its menu offers `Link to <name> in World` for each match with
+the file clue. Only the DM makes the link. Keep the row’s words and changes. Undo takes
+back the link. Remove a linked row to add that person again.
 Splat keeps no draft of this form.
 
 ### The note's text

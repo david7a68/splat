@@ -575,6 +575,16 @@ impl Snapshot {
         self.creatures.creature(id)
     }
 
+    pub(super) fn possible_people(&self, row: &Row) -> &[Arc<Creature>] {
+        if row.extra.contains_key("npc_id") || row.party_slot.is_some() {
+            return &[];
+        }
+        match (row.entry(&self.catalogue), changed_name(&row.overrides)) {
+            (Some(stat), Some(name)) => self.creatures.people(stat.id, name),
+            _ => &[],
+        }
+    }
+
     /// The creature that a row holds for `id`: an NPC joins as its stat block.
     pub fn stat_id(&self, id: Uuid) -> Uuid {
         self.creature(id).map_or(id, |row| row.stat_id())

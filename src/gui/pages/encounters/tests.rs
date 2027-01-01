@@ -8129,6 +8129,75 @@ pub(crate) fn add_rook_to_new_encounter(shell: &mut Shell, name: &str) -> String
     text
 }
 
+#[test]
+fn a_named_guard_links_only_to_the_world_note_the_dm_picks() {
+    let mut shell = Shell::small("encounter-named-guard", Seed::Campaign);
+    let campaign = shell.campaign();
+    let guard = guard(&campaign);
+    let ids = ["North", "South"].map(|file| {
+        let id = splat::character::stable_id(&format!("visual:named-guard:{file}"));
+        let path = format!("NPCs/{file}.md");
+        let fields = format!("splat_id: {id}\nsplat_kind: world\nsplat_name: Rook\nsplat_world:\n  type: npc\n  creature: {{id: {guard}}}\n");
+        let text = splat::content::formats::fixture(&path, &fields, "").unwrap();
+        crate::test_support::write_note_fixture(&campaign.path, &path, None, &text).unwrap();
+        id
+    });
+    empty_encounter(&mut shell, "Encounters/Watch.md");
+    shell.focus_window_again();
+    shell.expect_index();
+    ready(&mut shell);
+    open_encounter(&mut shell, "Watch");
+    shell.update_and_notify(|root| {
+        let page = &mut root.app.encounters;
+        page.add_from_reader(guard, 1).unwrap();
+        let key = page.rows(Table::Roster)[0].key.clone();
+        page.change(&key, |values| {
+            values.name = Some("Rook".into());
+            values.note = Some("Wait at the gate.".into());
+            values.armor_class = Some(Change::Set(17));
+        });
+    });
+    shell.settle();
+    shell.click_through(&["Save encounter", "id:encounter-back"]);
+    open_encounter(&mut shell, "Watch");
+    let original = shell.read_app(|app| app.encounters.rows(Table::Roster)[0].clone());
+    let menu = format!("id:roster-menu:{}-button", original.key);
+    shell.scroll_into_view(&menu);
+    let row = shell.expect_unclipped("Facts of row 1");
+    assert!(
+        shell
+            .drawn_in(row)
+            .replace('\u{a0}', " ")
+            .contains("No World link")
+    );
+    shell.click(&menu);
+    let choices = ["North", "South"].map(|file| format!("Link to Rook · {file}.md in World"));
+    for choice in &choices {
+        shell.expect_unclipped(choice);
+    }
+    shell.capture_step("encounter-named-guard__link");
+    shell.click(&choices[1]);
+    let mut linked = original.clone();
+    linked
+        .extra
+        .insert("npc_id".into(), ids[1].to_string().into());
+    assert_eq!(
+        shell.read_app(|app| app.encounters.rows(Table::Roster)[0].clone()),
+        linked
+    );
+    shell.expect_no_target("How many of Rook · South.md", "one turn per person");
+    shell.click("Undo link to Rook · South.md");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.rows(Table::Roster)[0].clone()),
+        original
+    );
+    shell.click_through(&[&menu, &choices[0], "Save encounter", "id:encounter-back"]);
+    open_encounter(&mut shell, "Watch");
+    let person =
+        shell.read_app(|app| app.encounters.rows(Table::Roster)[0].extra["npc_id"].clone());
+    assert_eq!(person, ids[0].to_string());
+}
+
 /// An NPC keeps its own name; Lookup drops add to the roster; a copy of its note is separated.
 #[test]
 fn an_npc_is_found_and_added_by_its_name() {

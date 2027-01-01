@@ -3551,6 +3551,13 @@ fn a_named_scout_is_not_either_of_two_world_notes_with_the_same_name() {
         found.rows.iter().find(|row| row.id == id).unwrap()
     };
     assert!(!find(&mut desk, first).in_roster);
+    let rows = desk.page.roster_lines(&StateContext::new(), None);
+    assert!(
+        rows[0]
+            .facts
+            .iter()
+            .any(|(words, ..)| words.replace('\u{a0}', " ") == "No World link")
+    );
     assert_eq!(desk.page.replacement_rows("Rook", 0, 10).2, 0);
     let (stats, _, _) = desk.page.replacement_rows("Scout", 0, 10);
     assert!(stats.iter().any(|row| row.id == desk.scout));
