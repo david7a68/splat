@@ -402,7 +402,12 @@ fn total_field(
             run.type_in(&edited, Field::Total, words);
         }))
         .on_escape(escape(cx, move |run| {
-            run.take_typed(&key, Field::Total).unwrap_or_default()
+            // Escape and deleting the last character both leave an explicit edit.
+            let old = run.typed(&key, Field::Total).unwrap_or_default().to_owned();
+            if !old.is_empty() {
+                run.type_in(&key, Field::Total, "");
+            }
+            old
         }))
 }
 

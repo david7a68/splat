@@ -1058,6 +1058,7 @@ impl Run {
         self.recover_numbers(None, saved.unwrap_or_default());
         let free = self.numbers_to_keep(None);
         claim.changes(drafts, !free.is_empty(), || free);
+        self.detach_edited_arrival();
         let arrival = self.arrival_key();
         let saved = !self.unsaved;
         self.ad_hoc
@@ -5825,6 +5826,10 @@ mod tests {
         run.ad_hoc.hp = "12".into();
         run.recover(&mut drafts);
         run.add_creature_from_form();
+        run.undo();
+        assert_eq!(run.ad_hoc.hp, "12");
+        run.recover(&mut drafts);
+        run.redo();
         let mut run = close_and_reopen(&mut run, campaign);
         drafts.restart();
         run.recover(&mut drafts);
@@ -5841,6 +5846,47 @@ mod tests {
             run.recover(&mut drafts);
             assert_eq!(words(&run)[1][3], expected, "only the copy owns the draft");
         }
+    }
+
+    #[test]
+    fn an_edited_arrival_survives_redo_and_recovery_without_joining_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = started();
+        let campaign = stored(&mut run, dir.path());
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
+        let picked = known(creature());
+        run.ad_hoc = form("", "22", "+9");
+        run.ad_hoc.picked = Some(picked.clone());
+        run.ad_hoc.ac = "14".into();
+        run.ad_hoc.side = Some("party".into());
+        run.recover(&mut drafts);
+        run.add_creature_from_form();
+        assert_eq!(run.participant_count(), 4);
+        run.recover(&mut drafts);
+        run.undo();
+        assert_eq!(
+            run.ad_hoc.picked.as_ref().unwrap().entry.id,
+            picked.entry.id
+        );
+        assert_eq!(run.ad_hoc.side(), "party");
+        assert_eq!(run.ad_hoc.total, "+9");
+        run.ad_hoc.hp = "23x".into();
+        run.recover(&mut drafts);
+        run.redo();
+        assert_eq!(run.row(3).max_hp, Some(22));
+        assert_eq!(run.ad_hoc.hp, "23x");
+        // Close before the next draft checkpoint.
+        let mut run = close_and_reopen(&mut run, campaign);
+        drafts.restart();
+        let before = json(&run);
+        run.recover(&mut drafts);
+        assert_eq!(json(&run), before);
+        assert_eq!(run.ad_hoc.hp, "23x");
+        assert_eq!(run.ad_hoc.ac, "14");
+        assert_eq!(
+            run.ad_hoc.picked.as_ref().unwrap().entry.id,
+            picked.entry.id
+        );
     }
 
     #[test]
@@ -6275,6 +6321,38 @@ mod tests {
     }
 
     #[test]
+    fn undo_returns_only_the_total_that_the_group_took() {
+        let mut run = started();
+        let wave = guard_group("Wave", 2);
+        let other = guard_group("Wave", 1);
+        let key = wave.id.to_string();
+        let second = other.id.to_string();
+        run.groups = Some(Arc::new(vec![wave.clone(), other]));
+        run.type_in(&key, Field::Total, "+12");
+        run.add_group_from_panel(wave.id);
+        assert_eq!(run.typed(&key, Field::Total), None);
+        run.type_in(&second, Field::Total, "4x");
+        run.undo();
+        assert_eq!(run.typed(&key, Field::Total), Some("+12"));
+        assert_eq!(run.typed(&second, Field::Total), Some("4x"));
+        run.redo();
+        assert_eq!(run.typed(&key, Field::Total), None);
+        run.undo();
+        run.type_in(&key, Field::Total, "7");
+        run.redo();
+        assert_eq!(run.row(3).initiative, Some(12));
+        run.undo();
+        assert_eq!(run.typed(&key, Field::Total), Some("7"));
+        run.add_group_from_panel(wave.id);
+        run.undo();
+        assert_eq!(run.take_typed(&key, Field::Total).as_deref(), Some("7"));
+        run.redo();
+        run.undo();
+        assert_eq!(run.typed(&key, Field::Total), None);
+        assert_eq!(run.typed(&second, Field::Total), Some("4x"));
+    }
+
+    #[test]
     fn a_group_that_cannot_join_leaves_the_run_as_it_was() {
         let mut run = started();
         run.initiative.grouping = Grouping::Individual;
@@ -6409,6 +6487,24 @@ mod tests {
         }
         run.undo();
         assert_eq!(run.participant_count(), 3);
+        let check_form = |run: &Run| {
+            let form = &run.ad_hoc;
+            assert_eq!(form.query, "  Ghost of the Mill ");
+            assert_eq!(
+                (&*form.hp, &*form.ac, &*form.count, &*form.total),
+                ("22", "14", "2", "9")
+            );
+        };
+        check_form(&run);
+        run.redo();
+        assert!(!run.ad_hoc.has_input());
+        run.undo();
+        check_form(&run);
+        run.ad_hoc.reset_overrides();
+        run.redo();
+        run.undo();
+        assert_eq!(run.ad_hoc.query, "  Ghost of the Mill ");
+        assert!(!run.ad_hoc.has_overrides(), "the explicit reset stays");
         // By side, it takes its side's total with no roll.
         run.initiative.grouping = Grouping::BySide;
         run.ad_hoc = form("Ghost", "5", "");

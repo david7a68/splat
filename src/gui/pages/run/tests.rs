@@ -3688,6 +3688,21 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     assert!(count(&mut shell) > after);
     shell.press("ctrl-z");
     assert_eq!(count(&mut shell), after, "the group leaves whole");
+    let key = shell.read_run(|run| {
+        let groups = run.groups.as_ref().unwrap();
+        groups
+            .iter()
+            .find(|group| group.name == second)
+            .unwrap()
+            .id
+            .to_string()
+    });
+    shell.read_run(|run| assert_eq!(run.typed(&key, Field::Total), Some("3")));
+    shell.click("id:run-redo");
+    shell.type_in(&format!("Initiative total for {second}"), "8");
+    shell.press("escape");
+    on_run(&mut shell, Run::undo);
+    shell.read_run(|run| assert_eq!(run.typed(&key, Field::Total), Some("")));
 
     // Two groups of one name keep their folders, and each its own total.
     let north = splat::character::stable_id("visual:group:goblin-wave-north");

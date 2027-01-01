@@ -364,7 +364,7 @@ impl Run {
             Ok(total) => {
                 let join = Command::Join(group, total, super::command::Joins::Group);
                 if self.arrives(super::ON_RUN, join) {
-                    self.take_typed(&id.to_string(), Field::Total);
+                    self.keep_arrival_total(id);
                 }
             }
         }
