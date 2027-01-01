@@ -160,6 +160,23 @@ impl Run {
         self.open_dialog(Dialog::End);
     }
 
+    fn can_edit_outcome(&self) -> bool {
+        self.state.phase == Phase::Running
+    }
+
+    pub fn confirm_end(&mut self) {
+        if self.ending() && self.can_edit_outcome() {
+            self.dismiss_dialog();
+            let outcome = self.outcome.as_str().trim().to_owned();
+            if self.try_command(Command::End(outcome))
+                && let Phase::Ended { outcome } = &self.state.phase
+            {
+                // Only submission accepts the trimmed words. Recovery compares exact text.
+                self.outcome = outcome.as_str().into();
+            }
+        }
+    }
+
     pub fn ask_close(&mut self) {
         self.open_dialog(Dialog::Close);
     }
@@ -352,7 +369,7 @@ pub struct Run {
     pub dice_error: Option<String>,
     /// Successful uses of the free dice since opening this fight.
     pub dice_rolls: usize,
-    pub outcome: String,
+    pub outcome: drafts::OutcomeInput,
     pub error: Option<String>,
     pub setup_details: String,
     dialog: Dialog,
@@ -427,7 +444,7 @@ pub(crate) fn continue_blocked(
 pub enum Draft {
     Row(String, Panel, Option<RowFocus>),
     /// The recovery key of work that only the read-only review can show.
-    Ended(String),
+    Review(String),
     /// A number with no target.
     Amount,
     Creature,
@@ -591,7 +608,7 @@ impl Run {
                 let words = format!("{what} for {}", p.shown_name());
                 let draft = if self.ended() && field.is_some() {
                     let row = draft_row(&format!("run/{}", self.id), p);
-                    Draft::Ended(splat_content::recovery::key::run(&row, what))
+                    Draft::Review(splat_content::recovery::key::run(&row, what))
                 } else {
                     Draft::Row(p.key.clone(), panel, field)
                 };
@@ -603,14 +620,19 @@ impl Run {
         }
         if self.ad_hoc.has_input() {
             let draft = if self.ended() {
-                Draft::Ended(self.arrival_key())
+                Draft::Review(self.arrival_key())
             } else {
                 Draft::Creature
             };
             drafts.push((self.ad_hoc.draft_label(), draft));
         }
-        if !self.ended() && !self.outcome.is_empty() {
-            drafts.push(("outcome".to_owned(), Draft::Outcome));
+        if self.outcome.draft(&self.state.phase).is_some() {
+            let draft = if self.can_edit_outcome() {
+                Draft::Outcome
+            } else {
+                Draft::Review(self.outcome_key())
+            };
+            drafts.push(("outcome".to_owned(), draft));
         }
         drafts
     }
@@ -638,8 +660,8 @@ impl Run {
         match draft {
             Draft::Amount => self.page.show(Panel::Reference),
             Draft::Creature => self.show_arrivals(),
-            Draft::Outcome if self.state.phase == Phase::Running => self.open_dialog(Dialog::End),
-            Draft::Outcome | Draft::Ended(_) => {}
+            Draft::Outcome if self.can_edit_outcome() => self.open_dialog(Dialog::End),
+            Draft::Outcome | Draft::Review(_) => {}
             Draft::Row(key, panel, field) => {
                 if let Some(index) = self.row_of(key) {
                     self.select(index);
@@ -1071,16 +1093,7 @@ impl Run {
         let saved = !self.unsaved;
         self.ad_hoc
             .recover(drafts, &self.draft_editor, arrival, &self.state, saved);
-        if self.ended() && self.unsaved {
-            return;
-        }
-        let outcome = key::run(&owner, "outcome");
-        let (claim, saved) = drafts.claim(&self.draft_editor, outcome);
-        let open = !self.ended();
-        if let Some(words) = saved.filter(|_| open && self.outcome.is_empty()) {
-            self.outcome = words;
-        }
-        claim.changes(drafts, open && !self.outcome.is_empty(), || &self.outcome);
+        self.recover_outcome(drafts);
     }
 
     pub fn ended(&self) -> bool {
@@ -2211,6 +2224,13 @@ mod tests {
         assert!(run.apply(Command::Damage(0, 2)).is_err());
         run.undo();
         assert_eq!(run.state().phase, Phase::Running);
+        assert_eq!(run.redo_label(), None, "Undo End ends that step");
+        assert_eq!(run.outcome.as_str(), "Enemies fled");
+        assert!(
+            run.drafts()
+                .iter()
+                .any(|(_, draft)| *draft == Draft::Outcome)
+        );
     }
 
     /// Each hit on a concentrating row gives it one more save, its DC 10, or half
@@ -5380,7 +5400,11 @@ mod tests {
         run.unend(&mut book);
         tell(&mut book, &mut said, &mut run);
         assert_eq!(result(&book, &run), "Round 1");
-        assert_eq!(run.outcome, "Won", "the next End offers the last outcome");
+        assert_eq!(
+            run.outcome.as_str(),
+            "Won",
+            "the next End offers the last outcome"
+        );
         assert_eq!(
             run.info(PathBuf::new(), None, true).standing,
             Standing::Unfinished
@@ -5850,11 +5874,222 @@ mod tests {
         run.save_as_new_run().unwrap();
         run.recover(&mut drafts);
         drafts.restart();
-        for (path, expected) in [(&*original, ""), (run.path().unwrap(), "Wait here")] {
+        for (path, expected, outcome) in [
+            (&*original, "", ""),
+            (run.path().unwrap(), "Wait here", "A truce"),
+        ] {
             let mut run = Run::open(path, campaign).unwrap();
             run.recover(&mut drafts);
             assert_eq!(words(&run)[1][3], expected, "only the copy owns the draft");
+            assert_eq!(run.outcome.as_str(), outcome);
         }
+
+        // Sync restores an ending with the same ID. History can also Continue
+        // directly, before the first poll has claimed the pending outcome.
+        let path = run.path().unwrap();
+        let mut sync = Run::open(path, campaign).unwrap();
+        sync.play(Command::End("Fled".into()));
+        sync.save().unwrap();
+        let ending = fs::read(path).unwrap();
+        for resume in [false, true] {
+            let mut saved = drafts.clone();
+            saved.restart();
+            let mut restored = Run::open(path, campaign).unwrap();
+            if resume {
+                restored.play(Command::Continue);
+            }
+            let before = json(&restored);
+            restored.recover(&mut saved);
+            assert_eq!(
+                restored.outcome.as_str(),
+                "A truce",
+                "Continue first: {resume}"
+            );
+            assert_eq!(words(&restored)[1][3], "Wait here");
+            assert_eq!(json(&restored), before);
+            assert_eq!(fs::read(path).unwrap(), ending);
+        }
+    }
+
+    #[test]
+    fn continue_keeps_an_ending_that_never_reached_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = started();
+        let campaign = stored(&mut run, dir.path());
+        let path = run.path().unwrap().to_owned();
+        let key = format!("run/{}/outcome", run.id);
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
+        let mut sync = Run::open(&path, campaign).unwrap();
+        sync.play(Command::Damage(0, 1));
+        sync.save().unwrap();
+        let outside = fs::read(&path).unwrap();
+
+        let words = "They  accepted the terms";
+        run.outcome = words.into();
+        run.play(Command::End(words.into()));
+        assert!(run.save().is_err());
+        run.recover(&mut drafts);
+        assert!(drafts.is_open(&key));
+        run.play(Command::Continue);
+        assert_eq!(run.state.phase, Phase::Running);
+        run.recover(&mut drafts);
+        assert!(drafts.is_open(&key), "Continue lost the unwritten ending");
+        drop(run);
+        drafts.restart();
+        let mut resumed = Run::open(&path, campaign).unwrap();
+        resumed.recover(&mut drafts);
+        assert_eq!(resumed.outcome.as_str(), words);
+        assert_eq!(json(&resumed), json(&sync));
+        assert_eq!(fs::read(&path).unwrap(), outside);
+    }
+
+    #[test]
+    fn continue_protects_a_saved_ending_until_the_next_write() {
+        for replace_before_continue in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut run = started();
+            let campaign = stored(&mut run, dir.path());
+            let path = run.path().unwrap().to_owned();
+            let key = format!("run/{}/outcome", run.id);
+            let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
+            let playing = fs::read(&path).unwrap();
+            let words = "The envoy  escaped";
+            run.outcome = words.into();
+            run.play(Command::End(words.into()));
+            run.save().unwrap();
+            run.recover(&mut drafts);
+            assert!(drafts.keys(&key).is_empty());
+            drop(run);
+
+            let mut run = Run::open(&path, campaign).unwrap();
+            assert!(run.ended());
+            if replace_before_continue {
+                fs::write(&path, &playing).unwrap();
+            }
+            run.play(Command::Continue);
+            assert_eq!(run.state.phase, Phase::Running);
+            assert_eq!(run.outcome.as_str(), words);
+            if !replace_before_continue {
+                run.recover(&mut drafts);
+                assert!(drafts.is_open(&key));
+                fs::write(&path, &playing).unwrap();
+            }
+            assert!(run.save().is_err());
+            run.recover(&mut drafts);
+            assert!(drafts.is_open(&key), "Sync replaced the saved ending");
+            drop(run);
+            drafts.restart();
+            let mut resumed = Run::open(&path, campaign).unwrap();
+            let before = json(&resumed);
+            resumed.recover(&mut drafts);
+            assert_eq!(resumed.outcome.as_str(), words);
+            assert_eq!(json(&resumed), before);
+            assert_eq!(fs::read(&path).unwrap(), playing);
+        }
+    }
+
+    #[test]
+    fn undo_continue_keeps_the_outcome_edit_beside_the_saved_ending() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = started();
+        let campaign = stored(&mut run, dir.path());
+        let path = run.path().unwrap().to_owned();
+        let key = format!("run/{}/outcome", run.id);
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
+        run.outcome = "Fled".into();
+        run.recover(&mut drafts);
+        run.play(Command::End("Fled".into()));
+        run.recover(&mut drafts);
+        assert!(drafts.is_open(&key), "End has yet to reach the file");
+        run.save().unwrap();
+        let ended = fs::read(&path).unwrap();
+        // A crash after the run write leaves a matching checkpoint.
+        let mut matching = drafts.clone();
+        matching.restart();
+        let mut reopened = Run::open(&path, campaign).unwrap();
+        reopened.recover(&mut matching);
+        assert!(matching.keys(&key).is_empty() && !reopened.has_inputs());
+        run.recover(&mut drafts);
+        run.play(Command::Continue);
+        run.save().unwrap();
+        run.recover(&mut drafts);
+        assert_eq!(run.outcome.as_str(), "Fled");
+        let offered = drafts.keys(&key);
+
+        let playing = fs::read(&path).unwrap();
+        let words = "A truce  at the ford";
+        let other = run.row(1).key.clone();
+        run.outcome = words.into();
+        run.type_in(&other, Field::Note, "Keep the seal");
+        run.recover(&mut drafts);
+        assert!(drafts.is_open(&key));
+        fs::write(&path, &ended).unwrap();
+        run.undo();
+        run.recover(&mut drafts);
+        assert_eq!(
+            run.retry_label(false).as_deref(),
+            Some("Undo: continue fight")
+        );
+        assert_eq!(run.state.phase, Phase::Running);
+        assert_eq!(run.outcome.as_str(), words);
+        assert_eq!(fs::read(&path).unwrap(), ended);
+        fs::write(&path, &playing).unwrap();
+        run.undo();
+        run.recover(&mut drafts);
+        assert!(
+            run.ended() && drafts.is_open(&key),
+            "Undo Continue lost the new outcome"
+        );
+        assert_eq!(fs::read(&path).unwrap(), ended);
+        let seen = FightDraft::review(Some(&run), Some(&drafts), &key).unwrap();
+        assert_eq!(seen.contents().1, words);
+        seen.discard(Some(&mut run), &mut drafts).unwrap();
+        assert!(drafts.keys(&key).is_empty());
+        run.redo();
+        assert_eq!(run.state.phase, Phase::Running);
+        run.outcome = "Newer unsent words".into();
+        assert!(!seen.restore(Some(&mut run), &mut drafts));
+        assert_eq!(run.outcome.as_str(), "Newer unsent words");
+        run.outcome = "".into();
+        run.undo();
+        assert!(run.ended());
+        assert!(seen.restore(Some(&mut run), &mut drafts));
+        run.recover(&mut drafts);
+        assert_eq!(run.typed(&other, Field::Note), Some("Keep the seal"));
+        drop(run);
+        assert_eq!(drafts.pending::<&str>(&key), Some(words));
+        let mut loaded = Run::open(&path, campaign).unwrap();
+        let unchanged = json(&loaded);
+        loaded.recover(&mut drafts);
+        assert_eq!(
+            json(&loaded),
+            unchanged,
+            "recovery never submits the outcome"
+        );
+        assert_eq!(loaded.typed(&other, Field::Note), Some("Keep the seal"));
+        loaded.play(Command::Continue);
+        assert_eq!(loaded.outcome.as_str(), words);
+        assert!(
+            seen.discard(Some(&mut loaded), &mut drafts).is_none(),
+            "now editable"
+        );
+        loaded.play(Command::End(words.into()));
+        loaded.save().unwrap();
+        // Direct Continue can precede recovery of the same checkpoint.
+        let mut earlier = drafts.clone();
+        earlier.restart();
+        let mut continued = Run::open(&path, campaign).unwrap();
+        continued.play(Command::Continue);
+        continued.recover(&mut earlier);
+        assert_eq!(continued.outcome.as_str(), words);
+        assert!(earlier.is_open(&key));
+        continued.save().unwrap();
+        continued.recover(&mut earlier);
+        assert!(earlier.keys(&key).is_empty());
+        loaded.recover(&mut drafts);
+        assert!(drafts.keys(&key).is_empty());
+        assert_eq!(loaded.typed(&other, Field::Note), Some("Keep the seal"));
+        assert!(offered.is_empty(), "the suggestion is already in the Log");
     }
 
     #[test]

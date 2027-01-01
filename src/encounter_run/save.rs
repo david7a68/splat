@@ -515,7 +515,8 @@ impl Run {
             self.leave_amount();
         }
         let keyboard = self.keyboard_in(&state);
-        let was = self.install(state);
+        let undo_end = !forward && step.words == END_STEP;
+        let was = self.install(state, undo_end);
         let started = was != Phase::Running && self.state.phase == Phase::Running;
         (self.notice, self.kept_temp) = (None, None);
         self.end_waiting();
@@ -564,7 +565,7 @@ impl Run {
             }
         }
         let starts_turn = step.starts_turn && self.state.phase == Phase::Running;
-        if !forward && step.words == END_STEP {
+        if undo_end {
             self.steps.retain(RunStep::applied);
         } else {
             self.steps.insert(at, step);
@@ -581,7 +582,7 @@ impl Run {
     }
 
     /// A typed total goes when its row gets another one.
-    pub(super) fn install(&mut self, state: State) -> Phase {
+    pub(super) fn install(&mut self, state: State, keep_outcome: bool) -> Phase {
         self.continue_refusal = None;
         self.reviewed_save = None;
         // Both commands and Undo start with the current state. Only End adds to the set.
@@ -594,12 +595,9 @@ impl Run {
                 self.typed.remove(&total);
             }
         }
-        if let (Phase::Ended { outcome }, Phase::Running) = (&old.phase, &self.state.phase)
-            && self.outcome.is_empty()
-        {
-            self.outcome.clone_from(outcome);
-        }
-        if self.state.phase != Phase::Running {
+        if self.state.phase == Phase::Running {
+            self.outcome.resume(&old.phase, keep_outcome);
+        } else {
             // Only a fight that runs has several targets.
             self.page.set_other_targets(BTreeSet::new());
         }

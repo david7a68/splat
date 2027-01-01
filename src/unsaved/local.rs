@@ -260,7 +260,7 @@ impl Splat {
         if let Some(run) = self.encounters.run() {
             let owner = run.id();
             rows.extend(run.drafts().into_iter().map(|(label, draft)| {
-                if let Draft::Ended(key) = draft {
+                if let Draft::Review(key) = draft {
                     return fight_draft(key, format!("{label} · {}", run.name));
                 }
                 let field = format!("{draft:?}");

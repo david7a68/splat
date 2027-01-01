@@ -1735,12 +1735,15 @@ save or the draft file failed. Only a successful write of the file earns `Saved`
   shows its row in Ready, where Resume is.
 - If a changed file keeps the Library from opening another entry draft or the package form, show the
   changed entry and ask the DM to choose what to do with its file first. Both drafts stay in the menu.
-- After a fight ends, each unfinished participant note, effect and new creature opens **Review draft**.
-  Its row names the fight and the participant or new creature. After **Close fight**, the first words
-  identify a note or effect. Show the creature’s name, source, side and entered values, even invalid ones.
-  When the file is unavailable, say so and keep the fight ID. Show the title of the Timeline event
+- After a fight ends, each unfinished outcome, participant note, effect and new creature opens **Review draft**.
+  Its row names the fight and any participant or new creature. After **Close fight**, the first words
+  identify an outcome, note or effect. Show the creature’s name, source, side and entered values, even invalid ones.
+  When the file is unavailable, also offer **Review draft** for an unfinished outcome.
+  Say the file is unavailable and keep the fight ID. Show the title of the Timeline event
   if exactly one event has that ID.
   Copy, Discard and Undo leave the fight and its Log unchanged, even after a later fight or rest.
+  If Undo takes the fight back to Setup, **Review draft** still opens the outcome. Once the
+  fight starts again, the same row opens the field for editing.
 - **Unfinished answers** opens **Tasks and questions** at the draft. When a draft's object or editor is not there, its row
   opens **Review draft** with the saved words, `Copy draft` and `Discard draft`. A discard keeps an Undo under
   **Discarded drafts**, which stays in the menu after the last draft goes. When the session folder
@@ -4799,7 +4802,12 @@ access to it. An open fight keeps its original path. Give the reason under the r
 a retry. A later fight or rest blocks both [Continue](encounters-and-runs.md#running-an-encounter-as-dm)
 and its Redo. Show `This fight cannot go on: a later fight or rest was played.` under the header.
 Put the hints for Undo and Redo above the buttons on hover and keyboard focus so the reason stays
-in view. The next End starts with the last outcome.
+in view. The next End starts with the unfinished outcome if there is one. Otherwise Continue
+offers the last saved outcome. Undo of End removes that outcome from the Log. It returns to the
+field as a draft unless a different draft is there. Continue also keeps an unsaved ending as a
+draft. Until the continued fight saves, keep a local copy even of a suggested outcome.
+Undo of Continue and a restored fight file keep a different draft separate from the
+recorded outcome.
 
 The body shows `Final state` with the fight's own rows, then the rewards. Beside the heading,
 `Show rewards` takes the keyboard and the view to `Copy rewards`. When the fight has loot, the
