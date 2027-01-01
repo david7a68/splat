@@ -570,6 +570,24 @@ fn an_entry_search_pins_once_and_undo_gives_the_bytes_back() {
     shell.press("escape");
     shell.click("Search entries to pin");
     first_found(&mut shell).expect("the search resumes with its words");
+    shell.screen_reader();
+    shell.press("down");
+    let second = shell.target_starting("Goblin Minion · ");
+    assert_eq!(shell.accessible("Button", &second)["selected"], true);
+    shell.click_through(&["Pin to DM screen", "Add tab to Lookup", "Pin here"]);
+    let saved: serde_json::Value = serde_json::from_slice(&file.read().unwrap()).unwrap();
+    assert_eq!(saved["grids"][0]["tiles"][1]["tabs"][1]["pin"]["name"], "Verori");
+    file.expect_pins(&["Goblin Boss", "Setting"], "the first tile stays put");
+    let resume = |shell: &mut Shell| {
+        shell.click("Search entries to pin");
+        shell.expect_unclipped(&second);
+        assert_eq!(shell.accessible("Button", &second)["selected"], true);
+    };
+    resume(&mut shell);
+    let undo = undo_named(&mut shell, "Undo pin");
+    shell.click(&undo);
+    file.expect_bytes(&held, "Undo restores only the Lookup tile");
+    resume(&mut shell);
     shell.click("Cancel");
     shell.resize(1920., 1080.);
     shell.press("alt-1 ctrl-tab alt-n");

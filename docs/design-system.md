@@ -6398,7 +6398,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   after a scan removes the selection. If Splat cannot write `DM screen.json`, show the reason in the
   search and keep the words and selected file for another try. In Arrange and Play, if the destination
   grid or tile is gone or the tab to replace has changed, close the search and show the reason on the page.
-  A later change of layout ends the Play search.
+  A later change of layout ends a refused Play search.
 - A pin to a section of a named note needs one heading of that name. Check it again when the DM pins it.
   A Section tile for this session can name a heading before the DM writes it. When the layout changed, say
   `The grid changed. Refresh the map and choose again.` The grid menu waits for **Refresh map** too.
@@ -6437,7 +6437,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - **Add tab → Entry** and Alt+N open a search in the strip's place with up to eight results. Say when more
   match. Place results below the field or above it when they need more room. Scroll the list to show the
   selected row and keep the field in place. Leaving the tile hides the results. Return to the tile to
-  see the same words and selected row. Keep a failed replacement's reason and the hint about more
+  see the same words and selected row. Before submission, a pin or Undo in another tile keeps the search. A change to the
+  tab strip ends Add. A change to the missing tab ends Replace. Keep a failed replacement's reason and the hint about more
   matches outside the scrolling list. Scrolling with the wheel keeps the selection. If the selected
   row is partly or wholly out of view, Enter shows it first. Enter on a visible choice or a click
   pins it as the last tab or replaces the missing pin, with Undo.

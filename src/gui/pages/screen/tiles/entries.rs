@@ -26,8 +26,16 @@ enum Refusal {
 }
 
 #[derive(Default)]
+enum Target {
+    #[default]
+    Arrange,
+    Add(TileKey, Vec<crate::screen::Tab>),
+    Replace(TabKey, Kind),
+}
+
+#[derive(Default)]
 pub(crate) struct Search {
-    replaces: Option<(TabKey, Kind)>,
+    target: Target,
     refused: Option<Refusal>,
     pub(crate) words: String,
     chosen: Option<EntryFile>,
@@ -39,17 +47,51 @@ pub(crate) struct Search {
 }
 
 impl Search {
-    /// A refusal belongs to the layout the write just read. A later layout ends the search.
-    pub(crate) fn refused_on(&self, revision: Revision) -> bool {
-        matches!(self.refused, Some(Refusal::Grid(at, _)) if at == revision)
+    pub(crate) fn arrange() -> Self {
+        Self::new(Target::Arrange)
     }
 
-    pub(crate) fn new(replaces: Option<(TabKey, Kind)>) -> Self {
+    fn new(target: Target) -> Self {
         Self {
-            replaces,
+            target,
             focus: true,
             ..Self::default()
         }
+    }
+
+    /// A write can read a new tab strip. Its refusal still needs a place to
+    /// retry Add, but Replace must never switch to another tab.
+    fn can_retry(&self, key: &TileKey, tile: &Tile, kept: Option<&str>) -> bool {
+        match &self.target {
+            Target::Add(owner, _) => owner == key,
+            Target::Replace(tab, was) => {
+                tab.tile == *key
+                    && tile
+                        .selected(kept)
+                        .is_some_and(|held| held.id == tab.tab && held.kind == *was)
+            }
+            Target::Arrange => false,
+        }
+    }
+
+    pub(crate) fn belongs_to(
+        &self,
+        key: &TileKey,
+        tile: &Tile,
+        kept: Option<&str>,
+        revision: Revision,
+    ) -> bool {
+        if !self.can_retry(key, tile, kept) {
+            return false;
+        }
+        if let Some(Refusal::Grid(at, _)) = self.refused {
+            return at == revision;
+        }
+        !matches!(&self.target, Target::Add(_, tabs) if *tabs != tile.tabs)
+    }
+
+    fn replacing(&self) -> bool {
+        matches!(self.target, Target::Replace(..))
     }
 
     pub(crate) fn typed(&mut self, words: &str) {
@@ -202,9 +244,10 @@ pub(crate) fn field(
     cx: &mut Context<SplatRoot>,
 ) -> Option<kit::TextField> {
     let search = search_at(root, tile, cx)?;
-    let label = match search.replaces {
-        None => SEARCH_HINT,
-        Some(_) => "Search for a replacement entry",
+    let label = if search.replacing() {
+        "Search for a replacement entry"
+    } else {
+        SEARCH_HINT
     };
     let (typed, stepped, taken) = (tile.cloned(), tile.cloned(), tile.cloned());
     let field = kit::TextField::new(id, search.words.clone())
@@ -338,7 +381,7 @@ pub(super) fn view(room: &mut Room, pin: &Pin) -> View {
     let (replaced, was) = (key.clone(), Kind::Entry(pin.clone()));
     let replace = kit::Button::quiet(id(&key.tile, "replace-missing"), "Replace entry");
     let replace = replace.on_click(room.on(move |root, _, _, cx| {
-        let search = Search::new(Some((replaced.clone(), was.clone())));
+        let search = Search::new(Target::Replace(replaced.clone(), was.clone()));
         root.pages.screen.tile(&replaced.tile, cx).tabs.search = Some(search);
     }));
     let column = kit::v_flex().items_start().gap(S);
@@ -405,8 +448,8 @@ pub(crate) fn open_search(root: &mut SplatRoot, key: &TileKey, cx: &mut gpui::Ap
     }
     let search = &mut root.pages.screen.tile(key, cx).tabs.search;
     match search {
-        Some(search) if search.replaces.is_none() => search.focus = true,
-        _ => *search = Some(Search::new(None)),
+        Some(search) if !search.replacing() => search.focus = true,
+        _ => *search = Some(Search::new(Target::Add(key.clone(), tile.tabs.clone()))),
     }
 }
 
@@ -485,7 +528,7 @@ fn results(
     for item in rows {
         let entry = &index.items[item].entry;
         let detail = index.result_detail(item);
-        let status = match row_of(&index, tile, entry.id, search.replaces.is_some()) {
+        let status = match row_of(&index, tile, entry.id, search.replacing()) {
             Row::Free(_) => None,
             Row::Pinned(_) => Some("Pinned"),
             Row::Blocked(why) => Some(why),
@@ -573,7 +616,7 @@ fn take(root: &mut SplatRoot, key: &TileKey, id: Uuid, window: &mut Window, cx: 
     ) else {
         return;
     };
-    let one = match row_of(&index, tile, id, search.replaces.is_some()) {
+    let one = match row_of(&index, tile, id, search.replacing()) {
         Row::Blocked(_) => {
             search.refuse(&index, id, None);
             return;
@@ -583,9 +626,12 @@ fn take(root: &mut SplatRoot, key: &TileKey, id: Uuid, window: &mut Window, cx: 
     if !search.check(&index, one) {
         return;
     }
-    let result = match search.replaces.clone() {
-        None => pin(root, key, &index, one, window, cx),
-        Some((tab, was)) => {
+    let result = match &search.target {
+        Target::Arrange => return,
+        Target::Add(..) => pin(root, key, &index, one, window, cx),
+        Target::Replace(tab, was) => {
+            let tab = tab.clone();
+            let was = was.clone();
             let entry = Kind::Entry(Pin::of(&index, one));
             root.app
                 .screen
@@ -612,16 +658,19 @@ pub(crate) fn finish_pin(
         Err(why) => {
             let screen = &root.app.screen;
             if let Some(key) = search {
-                let replace = root
+                let kept = root
+                    .app
+                    .campaigns
+                    .active_id()
+                    .and_then(|campaign| root.app.screen_kept.tab(campaign, key));
+                let active = root
                     .pages
                     .screen
                     .tile_if(key)
-                    .and_then(|tile| tile.tabs.search.as_ref())
-                    .and_then(|search| search.replaces.as_ref());
-                if screen.tile(key).is_none()
-                    || replace.is_some_and(|(tab, was)| {
-                        screen.tab(tab).is_none_or(|now| now.kind != *was)
-                    })
+                    .and_then(|tile| tile.tabs.search.as_ref());
+                if !active
+                    .zip(screen.tile(key))
+                    .is_some_and(|(search, tile)| search.can_retry(key, tile, kept))
                 {
                     super::super::refuse(root, why);
                     return None;

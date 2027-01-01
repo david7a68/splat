@@ -284,12 +284,16 @@ fn follow(root: &mut SplatRoot) {
     if let Ok(screen) = screen.screen() {
         loaded.grids.retain(|id, _| screen.grid(id).is_some());
     }
-    loaded.tiles.retain(|key, _| screen.tile(key).is_some());
-    for tile in loaded.tiles.values_mut() {
-        tile.tabs
-            .search
-            .take_if(|search| !search.refused_on(revision));
-    }
+    loaded.tiles.retain(|key, state| {
+        let Some(tile) = screen.tile(key) else {
+            return false;
+        };
+        state.tabs.search.take_if(|search| {
+            let kept = campaign.and_then(|campaign| root.app.screen_kept.tab(campaign, key));
+            !search.belongs_to(key, tile, kept, revision)
+        });
+        true
+    });
     let gone = loaded.tabs.extract_if(|key, _| screen.tab(key).is_none());
     let mut gone: Vec<_> = gone.map(|(key, _)| key).collect();
     let mut tabs = loaded.tabs.keys();
