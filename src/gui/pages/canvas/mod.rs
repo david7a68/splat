@@ -1262,7 +1262,7 @@ impl Subject {
             error(root, format!("Check {}. {why}", self.file.path()));
         } else {
             choose_card(root, &self.card);
-            history(root, false);
+            history(root, false, window, cx);
             root.app.world_page.reveal(self.campaign, self.file.id());
             root.show_page(crate::Page::World, cx);
             window.focus(&root.focus, cx);
@@ -1879,7 +1879,7 @@ pub(crate) fn poll(root: &mut SplatRoot, activated: bool) {
 
 /// Keep the places of Back and Forward in step with the canvases. A tab's first revision follows
 /// a rename: its name alone can be used again. A step reads each canvas that it can reach.
-pub(crate) fn history(root: &mut SplatRoot, navigating: bool) {
+pub(crate) fn history(root: &mut SplatRoot, navigating: bool, window: &Window, cx: &gpui::App) {
     let Some(campaign) = root.app.campaigns.active_id() else {
         return;
     };
@@ -1922,7 +1922,12 @@ pub(crate) fn history(root: &mut SplatRoot, navigating: bool) {
     }
     if visible && root.places.card().is_some() {
         let tab = root.pages.canvas.tab().filter(|tab| !tab.unreadable);
-        let current = tab.map(|tab| card_visit(root, tab, tab.selected()));
+        let current = tab.map(|tab| {
+            let id = tab
+                .selected()
+                .or_else(|| tab.view.group_visit(&tab.board, window, cx));
+            card_visit(root, tab, id)
+        });
         root.places.follow_selection(current);
     }
 }

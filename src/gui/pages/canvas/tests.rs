@@ -6678,6 +6678,27 @@ fn back_and_forward_follow_the_cards() {
         outside.remove_cards(&["toll".to_owned()].into()).unwrap();
         shell.press("alt-right");
         expect(&mut shell, "guild", "a removed card is passed over");
+
+        // A group outside the view is a destination even though it is never selected.
+        let mut file: serde_json::Value = serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
+        file["nodes"].as_array_mut().unwrap().push(json!({
+            "id":"bank", "type":"group", "label":"Far bank",
+            "x":2400, "y":0, "width":300, "height":200
+        }));
+        write(&mut shell, BOARD, &file.to_string());
+        shell.focus_window_again();
+        pick_card(&mut shell, "Far bank");
+        shell.expect_focus("Canvas item Far bank");
+        shell.press("alt-left");
+        expect(&mut shell, "guild", "Back from a group");
+        shell.press("alt-right");
+        shell.expect_focus("Canvas item Far bank");
+        shell.expect_target("Resize Far bank", "Forward restores the group handles");
+        assert_eq!(selected(&mut shell), None);
+        shell.press("delete");
+        assert!(board(&mut shell).card("bank").is_none());
+        shell.press("ctrl-z");
+        assert!(board(&mut shell).card("bank").is_some());
     }
 }
 

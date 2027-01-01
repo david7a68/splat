@@ -566,6 +566,21 @@ impl State {
         Bounds::from_corners(self.point(start.min(&end)), self.point(start.max(&end)))
     }
 
+    /// A history jump can be waiting for the frame that draws the group.
+    pub(super) fn group_visit(
+        &self,
+        board: &Board,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Option<&str> {
+        let id = match &self.keyboard {
+            Some(Focus::Card(id)) => id,
+            Some(_) => return None,
+            None => self.group(window, cx)?,
+        };
+        board.card(id).is_some_and(Card::is_group).then_some(id)
+    }
+
     /// The group that has the keyboard.
     fn group(&self, window: &Window, cx: &gpui::App) -> Option<&str> {
         let focus = window.focused(cx)?;
