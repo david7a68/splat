@@ -2214,6 +2214,9 @@ file line has the path. Offer `Try again` when the disk refused the file, and `F
 are at fault. The editor opens with the caret on the line to fix. If `splat_kind` opens a list or a group,
 show a valid single kind at the first error. For a campaign or package file, show its kind.
 When only the namespace identifies it as one of the two, give both examples.
+For an unclosed bracket on a single value, show the expected value or type. The schema takes the number 2.
+If the campaign file under repair has lost its ID, show the registered ID with a reminder to check the file
+and a Copy campaign ID action. Leave the replacement to the DM.
 If only the letter case of `splat_kind` is wrong, show the exact spelling. In the editor, name up to three broken
 links, each with `Go to line <N>`. The state of a repair draft comes from the draft, checked as Save checks
 it: `Unsaved` means that Save would take it. A draft that Save would refuse (another UUID, kind or key)

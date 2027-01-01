@@ -454,7 +454,7 @@ fn an_act_stops_when_the_folder_as_it_is_now_does_not_allow_it() {
     let mut content = loaded_page(&active, &[]);
     fs::write(&file, "---\nsplat_id: [\n---\n").unwrap();
     content.toggle_package(package, false);
-    let why = "Campaign.md: Line 2 opens a list with [ that never closes. Add ] at its end.";
+    let why = "Campaign.md: Line 2 opens a list with [ that never closes. Use the original ID without brackets.";
     assert_eq!(content.acts.refusal(), Some(why));
 }
 

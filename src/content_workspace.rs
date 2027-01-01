@@ -79,9 +79,14 @@ pub(crate) fn bracket_problem(yaml: &str, path: &str, text: &str) -> Option<(Str
         '[' => ("list", ']'),
         _ => ("group", '}'),
     };
-    let key = row.split_once(':');
-    let repair = if key.is_some_and(|(name, _)| name.trim() == "splat_kind") {
-        match path {
+    let key = row.split_once(':').map(|(name, _)| name.trim());
+    let repair = match key {
+        Some("splat_schema") => "Use splat_schema: 2.".to_owned(),
+        Some("splat_id") => "Use the original ID without brackets.".to_owned(),
+        Some("splat_name" | "splat_namespace" | "splat_key") => {
+            "Use one text value in quotes.".to_owned()
+        }
+        Some("splat_kind") => match path {
             "Campaign.md" => "For a campaign, use splat_kind: campaign.",
             "Package.md" => "For a package, use splat_kind: package.",
             _ if note_property(text, "splat_namespace:").is_some() => {
@@ -89,9 +94,8 @@ pub(crate) fn bracket_problem(yaml: &str, path: &str, text: &str) -> Option<(Str
             }
             _ => "Use one kind, for example splat_kind: rule.",
         }
-        .to_owned()
-    } else {
-        format!("Add {end} at its end.")
+        .to_owned(),
+        _ => format!("Add {end} at its end."),
     };
     let words = format!("Line {line} opens a {thing} with {bracket} that never closes. {repair}");
     Some((words, line))
@@ -7147,6 +7151,21 @@ mod tests {
                 expected,
                 "{editor}: the DM reads which line to correct, and how"
             );
+        }
+        for (field, repair) in [
+            ("splat_schema: [2 # version", "Use splat_schema: 2."),
+            ("splat_schema: {2", "Use splat_schema: 2."),
+            ("splat_id: [", "Use the original ID"),
+            ("splat_name: [Winter", "Use one text value"),
+            ("splat_namespace: {winter", "Use one text value"),
+            ("splat_key: [winter:rule", "Use one text value"),
+            ("splat_requires: [", "Add ] at its end."),
+        ] {
+            let text = format!("---\n{field}\n---\n");
+            let (why, line) = repair_problem("Campaign.md", &text);
+            assert_eq!(line, Some(2), "{field}");
+            let why = why.unwrap();
+            assert!(why.contains(repair), "{field}: {why}");
         }
         for (path, kind) in [("Package.md", "package"), ("Campaign.md", "campaign")] {
             let manifest = note_text("Harbour", kind, Some("harbour"));

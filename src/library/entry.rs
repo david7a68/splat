@@ -1481,6 +1481,15 @@ impl Library {
         })
     }
 
+    /// Only the reviewed campaign file can use this ID. Never suggest the
+    /// campaign ID for another note with a damaged ID in the same folder.
+    pub fn registered_campaign_id(&self) -> Option<Uuid> {
+        let note = self.open_note()?;
+        let Owner::Campaign(campaign) = &note.owner else { return None };
+        self.loaded.as_ref()?.campaign_to_repair(&note.file())?;
+        note_id(&note.text).is_none().then_some(campaign.id)
+    }
+
     pub fn write_manifest(&mut self) {
         let locked = self.open_locked().is_some();
         let Some(repair) = self.manifest_repair().filter(|_| !locked) else {
