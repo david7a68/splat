@@ -4170,7 +4170,8 @@ number in that name and on Edit, as in `Cinder Wolf (row 6)`. When a row has sev
 `each of 3` so the DM knows that each carries the loot. Each line starts with a count of items or rolls.
 The field and any rejected count follow their line when another line moves or goes away.
 When the file replaces a reward in place, show its new count. Keep the keyboard in the
-description if the DM was editing it. Ordinary words edit in place. An item name opens its entry in Lookup, and an explicit link keeps its own target.
+description if the DM was editing it. Ordinary words edit in place. An item name opens its entry
+in Lookup, and an explicit link keeps its own target.
 A quantity above one is part of the words (`2× A pearl`).
 Undo and Redo of an addition, removal or replacement check only that owner’s list, including unfinished
 descriptions. They restore the exact links and quantities and keep other owners’ changes.
@@ -4197,14 +4198,15 @@ aloud, the added line and the results of adding and removing it. Keep Add beside
 The list of tables starts with the keyboard in its search. Search and suggestions match the key or
 the visible name (the last heading above the table, or the file name). A row gives that name and the dice.
 Tables with the same name in the campaign also show the file and key, even on separate pages or
-after a search. Each hint gives the file and key. A table shows its file, dice and possible results. `Roll now` draws results that the DM can reroll one at a
-time. Put each reroll die between its roll number and result. `Add to loot` takes the results,
-and `Save rolls for play` keeps the roll itself as a line. A saved roll offers
-another table and a roll now, which replaces only that line. If the line goes away or changes, keep the results
-for review and offer `Add to loot`, even when another line has the same words. A
-lower count hides results and draws none again when it goes back up. Explain what prevents adding
-the visible results beside the button. Update the reason on every reroll and count change. A result that
-is empty or names another roll has to be added by hand. A missing or faulty table says why it cannot roll.
+after a search. Each hint gives the file and key. A table shows its file, dice and possible results.
+`Roll now` draws results that the DM can reroll one at a time. Put each reroll die between its roll
+number and result. `Add to loot` takes the results, and `Save rolls for play` keeps the roll itself
+as a line. A saved roll offers another table and a roll now, which replaces only that line. If the line
+goes away or changes, keep the results for review and offer `Add to loot`, even when another line
+has the same words. A lower count hides results and draws none again when it goes back up.
+When the DM cannot add the visible results, give the reason beside the button. Update it on every
+reroll and count change. A result that is empty or names another roll has to be added by hand.
+A missing or faulty table says why it cannot roll.
 
 The draft keeps typed words, a quantity and rolled results for their own encounter. A roll holds neither Back
 nor Save. When Splat reloads a changed file, it clears that file’s pending rolls and says so.

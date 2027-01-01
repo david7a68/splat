@@ -5210,6 +5210,7 @@ fn only_visible_roll_results_can_block_adding_loot() {
     let encounter = shell.read_app(|app| app.encounters.open.title().unwrap().0.to_string());
     shell.click("Roll on a table for the encounter");
     held(&mut shell, &encounter, "Roll gems");
+    shell.capture_step("held-loot-results__nested");
     shell.click("Add to loot");
     assert_eq!(loot(&mut shell), before);
     shell.expect_words(NESTED);
@@ -5222,6 +5223,11 @@ fn only_visible_roll_results_can_block_adding_loot() {
     );
     shell.click("Increase loot rolls");
     shell.expect_words(NESTED);
+    shell.replace_in("loot rolls", "0");
+    shell.expect_words("Enter 1 to 20.");
+    shell.expect_words(NESTED);
+    shell.press("escape");
+    shell.expect_unclipped("Reroll result 2");
     shell.click("Reroll result 1");
     shell.expect_words(NESTED);
     shell.click("Reroll result 2");
@@ -5248,6 +5254,8 @@ fn only_visible_roll_results_can_block_adding_loot() {
     shell.click(&format!("id:loot-generate:{key}"));
     let carried = shell.read_app(|app| app.encounters.loot(&key));
     held(&mut shell, &key, "A ring; a pearl");
+    shell.scroll_into_view("Add to loot");
+    shell.capture_step("held-loot-results__separator");
     shell.click("Add to loot");
     shell.expect_words(NO_SEPARATOR);
     assert_eq!(shell.read_app(|app| app.encounters.loot(&key)), carried);
