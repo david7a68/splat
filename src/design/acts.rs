@@ -272,6 +272,20 @@ impl<T> Step<T> {
 pub type Act<W> = Step<ResultLine<W>>;
 
 impl<W: ?Sized> Step<ResultLine<W>> {
+    /// A refusal changes the retry order, never the time that Undo removed the words.
+    fn refuse_redo(&mut self) -> Option<&RedoWords> {
+        let undone = self.undone()?;
+        if !self.live() {
+            return None;
+        }
+        let (words, _) = self.change.kind.redo_words()?;
+        self.state = State::RefusedRedo {
+            undone,
+            tried: ResultOrder::issue(),
+        };
+        Some(words)
+    }
+
     fn recovery(&self) -> Option<(&RedoWords, RedoPreview)> {
         if !matches!(self.state, State::RefusedRedo { .. }) || !self.live() {
             return None;
@@ -847,12 +861,11 @@ impl<W: ?Sized> Acts<W> {
         self.here.retain(|act| act.id != id);
     }
 
-    /// End the old steps. Let the Redo in progress finish its refusal so its
-    /// words join the copies from earlier refusals.
-    pub fn forget_before(&mut self, when: ResultOrder, refusing: ResultOrder) {
-        self.here.retain(|act| {
-            act.id > when || act.copy_only() || (act.id == refusing && !act.applied())
-        });
+    /// The file changed. End all its old steps together, keeping every live
+    /// copy even when the step that discovered the change was an Undo.
+    pub fn forget_before(&mut self, when: ResultOrder) {
+        self.here
+            .retain_mut(|act| act.id > when || act.refuse_redo().is_some());
     }
 
     /// Every object of the open campaign changed by other means.
@@ -963,15 +976,8 @@ impl<W: ?Sized> Acts<W> {
         } else {
             let owner = act.owner.clone();
             let copies = std::mem::take(&mut act.refusal_copies);
-            if let Some((words, _)) = act.kind.redo_words()
-                && let State::Undone(undone) | State::RefusedRedo { undone, .. } = act.state
-                && act.live()
-            {
+            if let Some(words) = act.refuse_redo() {
                 words.advise(why);
-                act.state = State::RefusedRedo {
-                    undone,
-                    tried: ResultOrder::issue(),
-                };
             } else {
                 self.here.remove(at);
             }

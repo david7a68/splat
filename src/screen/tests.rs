@@ -491,29 +491,42 @@ fn a_change_from_another_path_stops_the_way_back() {
     );
     assert_eq!(desk.screen.tile(&desk.key("fight")).unwrap().place.col, 8);
 
-    // The file changed after Undo. The old layout cannot return, but the
-    // new grid's name can still be copied after the refusal is dismissed.
-    let mut desk = Desk::new(Some(LAYOUT));
-    let name = "The last night of the hunt";
-    desk.screen.add_grid(name).unwrap();
-    desk.step(false).unwrap();
-    assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
-    let add = desk.screen.acts.next(true).unwrap().id;
-    desk.outside(&outside);
-    let refusal = desk.step(true).unwrap();
-    assert!(refusal.contains(why), "{refusal}");
-    assert_eq!(desk.disk().as_deref(), Some(&*outside));
-    desk.screen.acts.take_refusal().unwrap();
-    assert_eq!(desk.step(false), None);
-    assert_eq!(desk.step(true), None);
-    assert!(desk.screen.acts.refused_redo().is_none());
-    let (id, _, copy, _) = desk
-        .screen
-        .acts
-        .copies()
-        .next()
-        .expect("the new grid's name");
-    assert_eq!((id, &**copy), (add, name));
+    // An outside change can first stop either key. Keep every name removed
+    // by Undo, even after dismissal. No old layout can return.
+    for redo in [true, false] {
+        let mut desk = Desk::new(Some(LAYOUT));
+        let first = "The last night of the hunt";
+        let second = "The ferryman’s promise";
+        desk.screen.add_grid(first).unwrap();
+        let add = desk.screen.acts.next(false).unwrap().id;
+        desk.screen.add_grid(second).unwrap();
+        desk.step(false).unwrap();
+        let later = desk.screen.acts.next(true).unwrap().id;
+        if redo {
+            desk.step(false).unwrap();
+            assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
+        }
+        assert_eq!(desk.screen.acts.next(redo).unwrap().id, add);
+        desk.outside(&outside);
+        let refusal = desk.step(redo).unwrap();
+        assert!(refusal.contains(why), "{refusal}");
+        assert_eq!(desk.disk().as_deref(), Some(&*outside));
+        desk.screen.acts.take_refusal().unwrap();
+        assert_eq!(desk.step(false), None);
+        assert_eq!(desk.step(true), None);
+        assert!(desk.screen.acts.refused_redo().is_none());
+        let copies = desk
+            .screen
+            .acts
+            .copies()
+            .map(|(id, _, copy, _)| (id, &**copy));
+        let copies = copies.collect::<Vec<_>>();
+        if redo {
+            assert_eq!(copies, [(add, first), (later, second)]);
+        } else {
+            assert_eq!(copies, [(later, second)]);
+        }
+    }
 
     // An Undo in Arrange of a pin from another page is a step of the visit.
     for before in [true, false] {
