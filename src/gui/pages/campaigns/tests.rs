@@ -235,6 +235,19 @@ fn a_folder_choice_while_the_campaign_file_is_missing() {
     assert_eq!(fs::read(file).unwrap(), original);
     shell.expect_no_target(CHOOSE, "the campaign is available");
     assert!(!shell.has_text(|text| text.contains("This folder has another campaign")));
+
+    // A failed save of this link must not direct the DM to repair the next campaign.
+    fs::remove_file(active.path.join("Campaign.md")).unwrap();
+    shell.click_through(&["Link and folder", "D&D Beyond campaign link", "Not linked"]);
+    let problem = "Campaign.md is missing. Use Campaign → Packages";
+    shell.expect_contains(problem);
+    assert_eq!(shell.campaign(), active);
+    shell.update_and_notify(|root| root.app.campaigns.choose(Some(other.id)));
+    shell.click_through(&["Campaign", "Link and folder"]);
+    shell.settle();
+    assert_eq!(shell.campaign().id, other.id);
+    shell.expect_unclipped("D&D Beyond campaign link");
+    assert!(!shell.has_text(|words| words.contains(problem)));
 }
 
 #[test]

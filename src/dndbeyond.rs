@@ -134,7 +134,6 @@ pub struct DndBeyond {
     /// Keep the last good list for this account through a retry or failure.
     pub remotes: Vec<Remote>,
     read: ListRead,
-    save_error: Option<String>,
 }
 
 /// One choice of a campaign's link: its ID, its label and why the DM cannot take it.
@@ -179,6 +178,7 @@ impl DndBeyond {
                 ..Default::default()
             };
             local.pause_import();
+            local.link_error = None;
             return;
         }
         if let ListRead::Reading(rx) | ListRead::Refreshing(rx) = &self.read {
@@ -192,7 +192,7 @@ impl DndBeyond {
             self.read = match result {
                 Ok(remotes) => {
                     self.remotes = remotes;
-                    self.save_error = self.save_linked_name(local).err();
+                    local.link_error = self.save_linked_name(local).err();
                     ListRead::Listed
                 }
                 Err(why) => ListRead::Failed(why),
@@ -217,7 +217,6 @@ impl DndBeyond {
 
     pub fn refresh(&mut self, session: Session, ctx: &StateContext) {
         if self.account == (session.epoch(), true) {
-            self.save_error = None;
             self.read.start(ctx.background(move || fetch(session)));
         }
     }
@@ -243,10 +242,6 @@ impl DndBeyond {
             ListRead::Failed(why) => Some(why),
             _ => None,
         }
-    }
-
-    pub fn error(&self) -> Option<&str> {
-        self.save_error.as_deref().or_else(|| self.refresh_error())
     }
 
     pub fn remote(&self, id: &str) -> Option<&Remote> {
@@ -339,13 +334,13 @@ impl DndBeyond {
         let name = name.map(|remote| remote.name.clone());
         match local.write_link(campaign.id, selected, name) {
             Ok(()) => self.record_link(local, campaign),
-            Err(error) => self.save_error = Some(error),
+            Err(error) => local.link_error = Some(error),
         }
     }
 
     /// The open campaign has a new link. Undo puts back the link that it had in `before`.
     pub fn record_link(&mut self, local: &mut Campaigns, before: Campaign) {
-        self.save_error = None;
+        local.link_error = None;
         let saved = local
             .campaign(before.id)
             .map(|c| c.dndbeyond_campaign_id.clone());

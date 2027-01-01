@@ -177,6 +177,8 @@ pub struct Campaigns {
     pub acts: design::Acts<Self>,
     pub forms: design::Acts<Self>,
     pub links: design::Acts<Self>,
+    /// A refused save belongs to the open campaign, even on the same account.
+    pub link_error: Option<String>,
     pub packages: design::Acts<Self>,
     pub package_refresh: Option<PathBuf>,
     /// The DM asked for the open campaign, and not for a page of it. The next frame takes this.
@@ -1245,6 +1247,7 @@ impl Campaigns {
         if self.data.active_campaign_id != data.active_campaign_id {
             self.acts.clear();
             self.links.clear();
+            self.link_error = None;
             self.forms.clear();
             self.packages.clear();
         }
