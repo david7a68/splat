@@ -247,6 +247,23 @@ impl Command<'_> {
         }
     }
 
+    fn rows(&mut self, page: &mut splat_encounters_ui::encounters::Encounters) {
+        let retry = matches!(self, Self::Refused(..));
+        match self {
+            Self::Find(redo, found) | Self::Refused(redo, found) => {
+                *found = page.row_step(*redo, retry);
+            }
+            Self::Take(id, why) if let Some((owner, _)) = page.parked_row_owner(*id) => {
+                *why = page.take_parked_row(owner, *id);
+            }
+            #[cfg(test)]
+            Self::Holds(id, applied) if let Some((_, held)) = page.parked_row_owner(*id) => {
+                *applied = Some(held);
+            }
+            _ => self.visit(page, |s| &mut s.open.row_acts),
+        }
+    }
+
     fn fight(&mut self, app: &mut crate::Splat) {
         let Some(run) = app.encounters.run() else {
             return;
@@ -280,7 +297,7 @@ macro_rules! stores {
 stores! { |r, q|
     On(Screen) => q.visit(&mut r.app.screen, |s| &mut s.acts),
     On(Encounters) => q.visit(&mut r.app.encounters, |s| &mut s.acts),
-    Rows => q.visit(&mut r.app.encounters, |s| &mut s.open.row_acts),
+    Rows => q.rows(&mut r.app.encounters),
     InCampaign(CampaignTab::RunSettings) => q.visit(&mut r.app.encounters, |s| s.settings_acts()),
     Fight => q.fight(&mut r.app),
     On(Sessions) => q.visit(&mut r.app.sessions, |s| &mut s.acts),

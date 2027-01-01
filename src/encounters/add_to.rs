@@ -125,7 +125,7 @@ impl Encounters {
         {
             return Err("Check the number of creatures.".into());
         }
-        let editor = to.and_then(|id| self.editor(id));
+        let editor = to.and_then(|id| self.editor(id).or_else(|| self.clean_history.get(&id)));
         let copy = editor.and_then(|editor| editor.copying_row().map(str::to_owned));
         let title = to
             .map(|id| self.listed_name(&Listed::Note(id)).ok_or(GONE))
@@ -136,6 +136,11 @@ impl Encounters {
             Some(id) if self.open_encounter() == Some(id) => {
                 self.open.draft.as_mut().ok_or(GONE)?
             }
+            Some(id) if self.clean_history.contains_key(&id) => self
+                .clean_history
+                .get_mut(&id)
+                .and_then(|open| open.draft.as_mut())
+                .ok_or(GONE)?,
             Some(id) if self.waiting.contains_key(&id) => self
                 .waiting
                 .get_mut(&id)
@@ -178,6 +183,9 @@ impl Encounters {
         }
         rows.push(made.clone());
         draft.include_sides(&Sides::default());
+        if let Some(open) = self.clean_history.remove(&id) {
+            self.park(id, open);
+        }
         if let Some(draft) = fresh {
             if to.is_none() {
                 self.create(draft.into(), open::Destination::Page);
@@ -201,7 +209,7 @@ impl Encounters {
         self.acts.checked(object, words, label, move |page| {
             page.take_back(id, opening, &made, was.as_ref())
         });
-        self.acts.owned_by(opening);
+        self.acts.owned_by(format!("roster:{opening}"));
         let result = self.acts.newest_first().next().expect("this add").id;
         self.ledger.forget();
         Ok(result)
@@ -247,7 +255,7 @@ impl Encounters {
         if !open.kept()
             && let Some(removed) = self.take_parked(id)
         {
-            self.drafts.forget_title(&removed);
+            self.set_aside(id, removed);
         }
         self.ledger.forget();
         Ok(())

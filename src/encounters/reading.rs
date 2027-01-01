@@ -112,6 +112,7 @@ impl Encounters {
             || self.reading.busy()
             || self.reading.failed.is_some()
             || self.editor_open()
+            || !self.clean_history.is_empty()
             || self.open.creature.is_some()
             || self.unsaved()
     }

@@ -1186,6 +1186,8 @@ impl Encounter {
         root: &std::path::Path,
         snapshot: &Snapshot,
         waiting: &BTreeMap<Uuid, Open>,
+        history: &mut BTreeMap<Uuid, Open>,
+        acts: &mut Acts<Encounters>,
     ) {
         self.groups_read = true;
         let held: HashSet<_> = self
@@ -1199,7 +1201,16 @@ impl Encounter {
             !held.contains(&g.id) && !waiting.contains_key(&g.id) && !elsewhere.contains(&g.id)
         }) {
             match Doc::open_group(root, &group.path, Some(snapshot)) {
-                Ok(draft) if draft.id == group.id && draft.belongs_to(self.id) => {
+                Ok(mut draft) if draft.id == group.id && draft.belongs_to(self.id) => {
+                    // Keep the opening and its steps when a group becomes a card.
+                    // The words come from the file we just read.
+                    if let Some(mut prior) = history.remove(&draft.id)
+                        && let Some(card) = prior.group
+                    {
+                        draft.key = card.key;
+                        draft.follow_rows(&card.rows);
+                        prior.row_acts.move_owner(card.key, acts);
+                    }
                     self.groups.push(draft);
                 }
                 Ok(_) => self.group_faults.push(format!(

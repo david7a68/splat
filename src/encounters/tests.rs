@@ -518,6 +518,20 @@ impl Desk {
         acts::undo(&mut self.page, |page| &mut page.open.row_acts, step)
     }
 
+    #[track_caller]
+    fn redo_row(&mut self) {
+        let step = self
+            .page
+            .open
+            .row_acts
+            .next(true)
+            .expect("Redo the row action");
+        assert_eq!(
+            acts::undo(&mut self.page, |p| &mut p.open.row_acts, step.id),
+            None
+        );
+    }
+
     /// Press the Undo of this label. The answer is why it did nothing.
     #[track_caller]
     fn undo(&mut self, label: &str) -> Option<String> {
@@ -2623,6 +2637,294 @@ fn summaries_and_group_replacement_keep_the_creature_file() {
     assert!(desk.page.replace_creature(&offer, desk.guard, false));
     assert_eq!(desk.undo("Undo replace Scout with Guard · Campaign"), None);
     assert_eq!(desk.group().rows[0], original);
+}
+
+#[test]
+fn restoring_a_group_keeps_the_clean_parents_row_history() {
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+    let home = tempfile::tempdir().unwrap();
+    let mut desk = Desk::arena();
+    let parent = desk.draft().id;
+    let group = desk.group().id;
+    desk.group().notes.loaded("Bring the torch.");
+    desk.page.delete_owned(group);
+    set_test_trash(TestTrash {
+        data: Some(home.path().into()),
+        top: None,
+    });
+    desk.saves();
+    set_test_trash(Default::default());
+    desk.page.add_creature(Roster::Encounter, desk.guard, true);
+    let key = desk.draft().rows[2].key.clone();
+    desk.page
+        .change(&key, |values| values.note = Some("Watch the road.".into()));
+    let removed = desk.page.row(&key).unwrap().clone();
+    desk.page.remove_row(&key);
+    let step = desk.page.open.row_acts.next(false).unwrap().id;
+    desk.page.back();
+    assert!(!desk.page.unsaved());
+    assert_eq!(desk.undo("Undo delete group Rivals"), None);
+    assert!(desk.page.resume_draft(parent));
+    assert_eq!(desk.group().notes.as_str(), "Bring the torch.");
+    assert_eq!(
+        desk.page.open.row_acts.next(false).map(|act| act.id),
+        Some(step),
+        "restoring a group must keep the parent’s history"
+    );
+    assert_eq!(desk.back(), None);
+    assert_eq!(desk.draft().rows[2], removed);
+    assert_eq!(desk.group().notes.as_str(), "Bring the torch.");
+}
+
+fn remove_guard_from_rivals(desk: &mut Desk, roster: Roster) -> Row {
+    let id = desk.page.all_groups().next().unwrap().id;
+    if matches!(roster, Roster::Encounter) && desk.draft().add_to != Some(id) {
+        desk.page.add_here(id);
+    }
+    assert_eq!(desk.page.add_creature(roster, desk.guard, true), None);
+    let key = desk.page.group(id).unwrap().rows[1].key.clone();
+    desk.page.change(&key, |values| {
+        values.note = Some("Stop at the bridge.".into())
+    });
+    let row = desk.page.row(&key).unwrap().clone();
+    desk.page.remove_row(&key);
+    assert!(!desk.page.open.kept());
+    row
+}
+
+#[test]
+fn deleting_a_group_or_its_parent_releases_the_parked_card() {
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+    let home = tempfile::tempdir().unwrap();
+    for (row, path, undo) in [
+        (
+            format!("encounter:{ARENA}"),
+            ARENA,
+            "Undo delete encounter Arena",
+        ),
+        (
+            format!("group:{RIVALS}"),
+            RIVALS,
+            "Undo delete group Rivals",
+        ),
+    ] {
+        let mut desk = Desk::arena();
+        let group = desk.group().id;
+        let original = desk.text(path);
+        let removed = remove_guard_from_rivals(&mut desk, Roster::Encounter);
+        desk.page.back();
+        desk.read();
+        let ledger = desk.ledger();
+        let at = ledger.row_of(&row).unwrap();
+        let note = match &ledger.rows[at].kind {
+            RowKind::Ready { note, .. } | RowKind::Group { note, .. } => note.clone(),
+            _ => panic!("expected the saved note"),
+        };
+        set_test_trash(TestTrash {
+            data: Some(home.path().into()),
+            top: None,
+        });
+        desk.page.list_act(ListAction::Remove(note), &desk.active);
+        set_test_trash(Default::default());
+        assert!(!desk.holds(path));
+        if path == RIVALS {
+            desk.open(ARENA);
+            assert!(
+                desk.group_names().is_empty(),
+                "the deleted card stayed in Arena"
+            );
+        } else {
+            desk.page
+                .list_act(ListAction::OpenGroup(RIVALS.into()), &desk.active);
+            assert_eq!(
+                desk.page.open.id(),
+                Some(group),
+                "Rivals must open on its own"
+            );
+        }
+        assert!(desk.page.disk_views().is_empty());
+        desk.page.back();
+        assert_eq!(desk.undo(undo), None);
+        assert_eq!(desk.text(path), original);
+        desk.open(ARENA);
+        assert_eq!(desk.back(), None);
+        assert_eq!(desk.group().rows[1], removed);
+    }
+}
+
+#[test]
+fn a_group_takes_its_row_history_into_its_parent() {
+    let mut desk = Desk::arena();
+    let group = desk.group().id;
+    desk.page.back();
+    desk.page
+        .list_act(ListAction::OpenGroup(RIVALS.into()), &desk.active);
+    assert_eq!(desk.alone().id, group);
+    let removed = remove_guard_from_rivals(&mut desk, Roster::Group);
+    let step = desk.page.open.row_acts.next(false).unwrap().id;
+    desk.page.back();
+    let outside = format!("{}\nReach the river.\n", desk.text(RIVALS));
+    desk.write(RIVALS, &outside);
+    desk.open(ARENA);
+    assert_eq!(desk.group().id, group);
+    assert!(desk.group().notes.as_str().contains("Reach the river."));
+    assert_eq!(
+        desk.page.open.row_acts.next(false).map(|s| s.id),
+        Some(step),
+        "the card in Arena owns the removal"
+    );
+    assert_eq!(desk.back(), None);
+    assert_eq!(desk.group().rows[1], removed);
+    assert!(desk.group().notes.as_str().contains("Reach the river."));
+    assert_eq!(desk.text(RIVALS), outside);
+    assert!(desk.page.parked_row_owner(step).is_none());
+}
+
+#[test]
+fn a_discarded_group_returns_when_its_card_has_new_history() {
+    let mut desk = Desk::arena();
+    let group = desk.group().id;
+    desk.page.back();
+    desk.page
+        .list_act(ListAction::OpenGroup(RIVALS.into()), &desk.active);
+    assert_eq!(desk.alone().id, group);
+    desk.alone().notes.loaded("Ambush after dusk.");
+    desk.page.discard();
+    desk.page.back();
+    desk.open(ARENA);
+    remove_guard_from_rivals(&mut desk, Roster::Encounter);
+    desk.page.end_discards();
+    assert_eq!(desk.undo("Undo discard of Rivals"), None);
+    assert_eq!(
+        desk.page.group(group).unwrap().notes.as_str(),
+        "Ambush after dusk."
+    );
+    assert!(!desk.text(RIVALS).contains("Ambush after dusk."));
+}
+
+#[test]
+fn back_keeps_removed_words_without_creating_an_unsaved_draft() {
+    let mut desk = Desk::patrol();
+    let group = desk.alone().id;
+    let path = "Encounter Groups/Patrol.md";
+    let saved = desk.text(path);
+    desk.page.add_creature(Roster::Group, desk.guard, true);
+    let key = desk.alone().rows[1].key.clone();
+    desk.page.change(&key, |values| {
+        values.note = Some("Wait by the gate.".into())
+    });
+    desk.page.set_count(&key, &Err("2d".into()));
+    let removed = desk.page.row(&key).unwrap().clone();
+    assert_eq!(
+        Overrides::parse(&removed.overrides)
+            .unwrap()
+            .note
+            .as_deref(),
+        Some("Wait by the gate.")
+    );
+    desk.page.remove_row(&key);
+    let step = desk.page.open.row_acts.next(false).unwrap().id;
+    assert!(!desk.page.open.kept());
+    desk.page.back();
+    let mut drafts = Drafts::new(Some(desk.active.id));
+    desk.page.recover(&mut drafts);
+    assert!(drafts.is_empty() && !desk.page.unsaved());
+    assert!(!desk.page.has_draft(group));
+    desk.page
+        .list_act(ListAction::OpenGroup(path.into()), &desk.active);
+    assert_eq!(desk.alone().id, group);
+    assert_eq!(
+        desk.page.open.row_acts.next(false).map(|step| step.id),
+        Some(step),
+        "Back must keep the removal even when the group matches disk"
+    );
+    assert_eq!(desk.back(), None);
+    assert_eq!(desk.page.row(&key), Some(&removed));
+    assert_eq!(desk.page.typed(&key, "count"), Some("2d"));
+    assert_eq!(desk.text(path), saved);
+}
+
+#[test]
+fn back_keeps_a_removed_card_with_its_notes() {
+    let mut desk = Desk::arena();
+    desk.page.start_owned_group(None);
+    let group = desk.draft().target().unwrap().id;
+    desk.page
+        .edit_group(group, |card| card.notes.loaded("Circle the tower."));
+    desk.page.delete_owned(group);
+    let step = desk.page.open.row_acts.next(false).unwrap().id;
+    assert!(!desk.page.open.kept());
+    desk.page.back();
+    assert!(!desk.page.unsaved());
+    desk.open(ARENA);
+    assert_eq!(
+        desk.page.open.row_acts.next(false).map(|s| s.id),
+        Some(step)
+    );
+    assert_eq!(desk.back(), None);
+    assert_eq!(
+        desk.page.group(group).unwrap().notes.as_str(),
+        "Circle the tower."
+    );
+}
+
+#[test]
+fn back_keeps_the_redo_of_encounter_loot() {
+    let mut desk = Desk::arena();
+    let key = desk.draft().key.to_string();
+    assert!(desk.page.change_loot(
+        &key,
+        None,
+        vec!["The warden’s key".into()],
+        "Added a key.".into(),
+        "Undo add loot"
+    ));
+    assert_eq!(desk.back(), None);
+    assert!(desk.page.loot(&key).is_empty());
+    desk.page.back();
+    assert!(!desk.page.unsaved());
+    desk.open(ARENA);
+    desk.redo_row();
+    assert_eq!(desk.page.loot(&key), ["The warden’s key"]);
+}
+
+#[test]
+fn a_refused_parked_loot_redo_gives_the_campaign_the_only_copy() {
+    let mut desk = Desk::arena();
+    let owner = desk.draft().id;
+    let key = desk.draft().key.to_string();
+    assert!(desk.page.set_loot(&key, vec!["30 gp".into()]));
+    desk.saves();
+    let saved = desk.text(ARENA);
+    let reward = "Sealed letter from the regent";
+    assert!(desk.page.change_loot(
+        &key,
+        None,
+        vec![reward.into()],
+        "Added a letter.".into(),
+        "Undo add loot"
+    ));
+    assert_eq!(desk.back(), None);
+    let step = desk.page.open.row_acts.next(true).unwrap().id;
+    desk.page.back();
+    assert!(!desk.page.unsaved());
+    let changed = saved.replace("30 gp", "A brass key");
+    assert_ne!(saved, changed);
+    desk.write(ARENA, &changed);
+    desk.read();
+    assert_eq!(desk.page.row_step(true, false).unwrap().id, step);
+    let (_, why) = desk.page.take_parked_row(owner, step).unwrap();
+    assert!(why.contains("The loot changed"), "{why}");
+    assert_eq!(desk.text(ARENA), changed);
+    assert!(!desk.page.editor_open() && !desk.page.unsaved());
+    let (ticket, _, text, _) = desk
+        .page
+        .acts
+        .copies()
+        .next()
+        .expect("copy after hidden Redo");
+    assert_eq!(ticket, step);
+    assert_eq!(&**text, reward);
 }
 
 #[test]

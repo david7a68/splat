@@ -645,6 +645,20 @@ impl<W: ?Sized> Acts<W> {
         }
     }
 
+    /// The last step that still needs this owner, including hidden results and pending Redo.
+    pub fn last_step_for(&self, owner: Option<&str>) -> Option<ResultOrder> {
+        self.here
+            .iter()
+            .rev()
+            .find(|act| {
+                owner.is_none_or(|key| act.owner.as_deref() == Some(key))
+                    && act.undo.is_some()
+                    && act.live()
+                    && (act.applied() || act.after(self.ended))
+            })
+            .map(|act| act.id)
+    }
+
     /// Move an owner's results with it, including the original order and the Undo payloads.
     pub fn move_owner(&mut self, owner: impl ToString, to: &mut Self) {
         let owner = owner.to_string();
@@ -1343,14 +1357,17 @@ mod tests {
         assert_eq!(world.names, ["Bell"]);
         assert_eq!(world.acts.next(true).map(|step| step.id), Some(ash));
         assert!(world.acts.pending_redo(ash));
+        assert_eq!(world.acts.last_step_for(None), Some(ash));
         let why = undo(&mut world, |world| &mut world.acts, ash).unwrap();
         assert!(why.contains("Cannot add Ash."));
         assert_eq!(world.acts.refused_redo().map(|step| step.id), Some(ash));
         assert!(world.acts.pending_redo(ash));
+        assert_eq!(world.acts.last_step_for(None), Some(ash));
         assert_eq!(world.names, ["Bell"]);
         world.acts.end_steps();
         assert!(world.acts.refused_redo().is_none());
         assert!(!world.acts.pending_redo(ash));
+        assert_eq!(world.acts.last_step_for(None), None);
     }
 
     #[test]

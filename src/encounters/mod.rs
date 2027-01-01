@@ -133,6 +133,10 @@ pub struct Encounters {
     held_rosters: Vec<std::rc::Weak<creature::HeldRoster>>,
     pending_save: Option<save::PendingSave>,
     waiting: BTreeMap<Uuid, Open>,
+    /// Only drafts with row actions participate in the keyboard history.
+    waiting_rows: BTreeSet<Uuid>,
+    /// Clean openings kept only for Undo and Redo. Never index or back these up as drafts.
+    clean_history: BTreeMap<Uuid, Open>,
     drafts: list::DraftIndex,
     pub reveal: Option<Reveal>,
     rolls: open::Rolls,
@@ -229,6 +233,8 @@ impl Encounters {
         self.open = Open::default();
         self.pending_save = None;
         self.waiting.clear();
+        self.waiting_rows.clear();
+        self.clean_history.clear();
         self.drafts = Default::default();
         if !same {
             self.recent.clear();
@@ -363,9 +369,13 @@ impl Encounters {
         if let Some(old) = &self.snapshot {
             new.keep_names(old);
         }
-        if !self.waiting.is_empty()
+        if (!self.waiting.is_empty() || !self.clean_history.is_empty())
             && let Ok(files) = disk::Files::new(&campaign.path, &new)
         {
+            // A hidden Redo checks the same refreshed rows as the open editor.
+            for open in self.clean_history.values_mut() {
+                open.follow(&new, &files);
+            }
             for (&id, open) in &mut self.waiting {
                 let before = open.notes().revision();
                 open.follow(&new, &files);
@@ -412,6 +422,10 @@ impl Encounters {
 
     /// Whether the open editor lies over the list with the row of this act: another note or a fight.
     pub fn editor_covers(&self, owner: &str) -> bool {
+        // Reader additions belong to the opening, even while its saved note is listed.
+        if let Some(key) = owner.strip_prefix("roster:") {
+            return !self.owns_row_act(key);
+        }
         let note = owner.strip_prefix("note:");
         let open = self.open.id().map(|id| id.to_string());
         self.editor_open()
@@ -451,7 +465,13 @@ impl Encounters {
             && !draft.groups_read
             && !self.reading.busy()
         {
-            draft.read_groups(&root, snapshot, &self.waiting);
+            draft.read_groups(
+                &root,
+                snapshot,
+                &self.waiting,
+                &mut self.clean_history,
+                &mut self.open.row_acts,
+            );
             self.take_rolls();
         }
     }

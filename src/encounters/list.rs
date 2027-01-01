@@ -1065,6 +1065,7 @@ impl Encounters {
         let words = format!("Deleted {noun} “{name}”.");
         let undo = format!("Undo delete {noun} {name}");
         let ids = snapshot.roster_ids([shown.id]);
+        let mut history = self.take_deleted_history(shown.id);
         self.roster_undo(
             format!("note:{}", shown.id),
             words,
@@ -1076,6 +1077,9 @@ impl Encounters {
                     .can_come_back(shown.id, &shown.path, act.act())
                     .map_err(back)?;
                 act.undo().map_err(back)?;
+                if let Some(removed) = history.take() {
+                    world.restore_history(shown.id, removed);
+                }
                 world.read_after_write();
                 world.reveal = Some(Reveal::Row(format!("{noun}:{}", shown.path)));
                 Ok(())
