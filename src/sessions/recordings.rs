@@ -94,6 +94,7 @@ pub type ProcessBlock = (String, Option<SettingsLink>);
 pub enum ReadingScroll {
     Reset,
     Keep,
+    Appended,
 }
 
 pub struct Reading {
@@ -1185,7 +1186,7 @@ impl Sessions {
                 && old.part < new.parts.len()
             {
                 // The selected part still owns its scroll. Find indexes the longer text.
-                new.show(old.part, ReadingScroll::Keep);
+                new.show(old.part, ReadingScroll::Appended);
             } else {
                 new.near(old.place().time);
             }

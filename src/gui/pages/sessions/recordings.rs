@@ -680,6 +680,9 @@ fn reading(
     {
         kit::results::end(done.id, window, cx);
     }
+    if matches!(opening, Some(ReadingScroll::Appended)) {
+        page.recording_find.appended();
+    }
     let reset_scroll = matches!(opening, Some(ReadingScroll::Reset));
     if reset_scroll {
         let scroll = &mut page.reading[made as usize];

@@ -63,6 +63,7 @@ pub(crate) struct Gallery {
     toll_paid: bool,
     filter: Filter,
     find: kit::FindHandle,
+    ferry_added: bool,
     pub tab: usize,
     pub kind: Option<&'static str>,
     pub dialog: bool,
@@ -1024,17 +1025,31 @@ fn controls<V: Host>(
     let find = gallery.find.clone();
     let note = "See **[[Guide.pdf|Fireball]]**, the ==silver key== and the [brass key](splat-missing:Vault.canvas).";
     let table = "| Level | Bonus |\n|---|---|\n| 1–2 | +2 |\n| 3–4 | +3 |";
-    let example = v_flex()
-        .child(kit::button::line([kit::Button::quiet(
-            "g-find-key",
-            "Find “key”",
+    let keys = kit::Button::quiet("g-find-key", "Find “key”").on_click(move |_, window, cx| {
+        find.excerpt("key", 1, window, cx);
+    });
+    // Search for “ferry” before adding the last line.
+    let append = kit::Button::quiet("g-find-append", "Add “ferry”")
+        .blocked(
+            gallery
+                .ferry_added
+                .then_some("The last line is already here."),
         )
-        .on_click(move |_, window, cx| {
-            find.excerpt("key", 1, window, cx);
-        })]))
+        .on_click(kit::clicked(cx, |root: &mut V| {
+            let gallery = root.gallery_mut();
+            gallery.ferry_added = true;
+            gallery.find.appended();
+        }));
+    let last = if gallery.ferry_added {
+        "\n\nThe ferry arrived."
+    } else {
+        ""
+    };
+    let example = v_flex()
+        .child(kit::button::line([keys, append]))
         .child(kit::FindBar::new("g-find-bar", &gallery.find))
         .child(
-            kit::Markdown::new("g-find-note", format!("{note}\n\n{table}"))
+            kit::Markdown::new("g-find-note", format!("{note}\n\n{table}{last}"))
                 .passage(Some(0..note.len()))
                 .find(&gallery.find),
         );
