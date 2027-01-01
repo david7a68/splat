@@ -6160,8 +6160,9 @@ write names its target and changes the newest valid layout; a target that is gon
   one act of the DM: a run of arrow keys that moves or resizes the same tiles is one step (`screen::By`), and
   another act ends the run. Undo and Redo put the exact tiles back (`DmScreen::turn`). They check first that
   these tiles are as the step left them. In Play the keys name a change on another grid or behind another
-  tab and wait for a second press unless its Undo is visible. The same rule applies to **Put the layout back**
-  because it can restore every grid at once. Play stays on the current grid.
+  tab and wait for a second press unless its Undo is visible. This includes a change to another grid’s
+  name or contents, even when all names fit in the bar. The same rule applies to a change of grid order
+  and **Put the layout back**. Play stays on the current grid.
   In Arrange the page then shows the grid and the tile that changed, and
   the tile has the keyboard. A change ends the results of the objects it changes; a swap or split belongs to
   both tiles, and a move to another grid to the tile in both grids. The keys still reach those older steps.

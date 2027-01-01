@@ -853,6 +853,40 @@ fn a_grid_is_copied_and_moved() {
         Some("Quay"),
         "a double click"
     );
+
+    // Only the name of Table fits in Play. The other names and their order are hidden.
+    let grids = TWO_GRIDS.replace("Notes", "The crossing of the long northern river");
+    let mut shell = arranged("screen-hidden-grid-copy", SIZES[0], &grids);
+    let file = shell.screen_file();
+    shell.choose_menu("More actions for grid “Table”", "Duplicate grid");
+    let copy = file.read().unwrap();
+    assert_ne!(copy, grids.as_bytes());
+    for change in ["Added “Table copy”", "Moved grid “Table copy”"] {
+        let before = if change.starts_with("Moved") {
+            shell.click("Arrange");
+            shell.press("ctrl-3");
+            shell.choose_menu("More actions for grid “Table copy”", "Move left");
+            copy.as_slice()
+        } else {
+            grids.as_bytes()
+        };
+        let after = file.read().unwrap();
+        assert_ne!(before, after);
+        shell.press("ctrl-1");
+        shell.click("Done");
+        shell.expect_unclipped("Switch grid");
+        for (key, verb, start, end) in [
+            ("ctrl-z", "undo", after.as_slice(), before),
+            ("ctrl-shift-z", "redo", before, after.as_slice()),
+        ] {
+            shell.press(key);
+            file.expect_bytes(start, "the first press must leave the hidden grid alone");
+            shell.expect_contains(&format!("{change}. Press again to {verb}."));
+            shell.press(key);
+            file.expect_bytes(end, "the second press changes only the named grid step");
+            shell.expect_grid("Table", "Play stays on Table");
+        }
+    }
 }
 
 /// `Move to grid` is one step over two grids. The page and the keyboard stay with the other tiles.

@@ -18,6 +18,7 @@ const CHANGED: &str = "DM screen.json changed outside Splat. Your last change wa
 const PUT_BACK: &str = "put back";
 /// The object of a step that changes every grid.
 const ALL: &str = "*";
+const BUILT_IN: &str = "built-in";
 
 #[cfg(feature = "test-support")]
 pub const ASKS_FOR_ITS_WAKE: &str = file!();
@@ -389,9 +390,12 @@ struct Sides {
 }
 
 impl Sides {
-    /// Settings and pins can change a tab behind another one. The result still
-    /// belongs to the whole tile for replacement, but the keys need its tab too.
-    fn tab_owner(&self) -> Option<String> {
+    /// The keys need the whole order or the specific tab, without changing
+    /// which results a later action replaces.
+    fn key_owner(&self) -> Option<String> {
+        if matches!(self.now, Part::Order(_)) {
+            return Some(ALL.to_owned());
+        }
         let (Part::Tiles(now), Part::Tiles(other)) = (&self.now, &self.other) else {
             return None;
         };
@@ -893,7 +897,7 @@ impl DmScreen {
             undone: false,
             shows: shows.map(|shown| (shown.tile, shown.tab)),
         };
-        let owner = step.sides.tab_owner();
+        let owner = step.sides.key_owner();
         self.acts.swap_at(
             id,
             told.object,
@@ -1195,7 +1199,7 @@ impl DmScreen {
         let mut shown = true;
         // No tile changed, so a later change of one leaves this step.
         self.acts
-            .swap_at(id, "built-in", words, label, Redo::NoWords, move |screen| {
+            .swap_at(id, BUILT_IN, words, label, Redo::NoWords, move |screen| {
                 screen.fresh()?;
                 let (now, next) = match shown {
                     true => (Some(&kept), None),
@@ -1462,29 +1466,31 @@ fn parts(object: &str) -> impl Iterator<Item = (&str, &str)> {
 }
 
 impl DmScreen {
-    /// The grid bar shows grid operations. A tile change needs its own grid.
+    /// Play shows one grid. Other names can be in a closed menu.
     /// An absent tab leaves a visible gap in its strip, unlike a hidden tab.
     pub(crate) fn shows_layout(owner: &str, shown: Option<&ShownGrid>, kept: &Kept) -> bool {
-        // Play shows one grid. Put back can restore every grid and hidden tab.
-        if owner == ALL {
-            return false;
+        if owner == BUILT_IN {
+            return true;
         }
-        parts(owner).all(|(grid, part)| {
-            let Some(tile) = part.strip_prefix('#') else {
-                return true;
-            };
-            let Some(shown) = shown else { return false };
-            if grid != shown.grid.id {
-                return false;
-            }
-            let Some((tile, tab)) = tile.split_once('\t') else {
-                return true;
-            };
-            shown.grid.tile(tile).is_some_and(|held| {
-                let current = held.selected(kept.tab(shown.campaign, &shown.key(tile)));
-                held.tab(tab).is_none() || current.is_some_and(|shown| shown.id == tab)
+        let Some(shown) = shown else { return false };
+        // Both the whole layout and the order have no single grid to show.
+        let mut changes = parts(owner).peekable();
+        changes.peek().is_some()
+            && changes.all(|(grid, part)| {
+                if grid != shown.grid.id {
+                    return false;
+                }
+                let Some(tile) = part.strip_prefix('#') else {
+                    return true;
+                };
+                let Some((tile, tab)) = tile.split_once('\t') else {
+                    return true;
+                };
+                shown.grid.tile(tile).is_some_and(|held| {
+                    let current = held.selected(kept.tab(shown.campaign, &shown.key(tile)));
+                    held.tab(tab).is_none() || current.is_some_and(|shown| shown.id == tab)
+                })
             })
-        })
     }
 }
 
