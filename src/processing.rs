@@ -573,6 +573,9 @@ impl Transcript {
                 json!(model)
             )
         };
+        if !text.ends_with('\n') {
+            text.push_str("\n\n");
+        }
         text.push_str(&self.body);
         match file_batch::write(path, seen, text.as_bytes()) {
             Ok(()) => Ok(text.into_bytes()),
@@ -1793,16 +1796,15 @@ mod tests {
         assert!(sent[1].1.contains("Second part.") && sent[1].1.contains("Emberfall Marches"));
         assert!(!sent[1].1.contains("Corrected by the DM."));
         let whole = read(&raw);
-        assert!(
-            whole.contains(mine),
-            "Continue must keep the DM’s properties"
+        assert_eq!(
+            (
+                whole.contains(mine),
+                crate::sessions::parts_of(&whole).len()
+            ),
+            (true, 3),
+            "Continue must keep the DM’s properties and start each time on its own line"
         );
         assert!(!sent[2].1.contains("A ford."), "properties stay local");
-        assert_eq!(
-            crate::sessions::parts_of(&whole).len(),
-            3,
-            "each time is a heading"
-        );
         assert!(whole.contains("## 00:00:00\n\nCorrected by the DM.\n\n## 00:10:00\n\nSecond"));
         assert!(whole.contains("## 00:20:00\n\nThird part.") && !whole.contains('\r'));
         assert_eq!(transcript_short_of(&recording, &read(&raw)).unwrap(), None);
