@@ -989,6 +989,8 @@ fn controls<V: Host>(
         &check,
         lead.len()..lead.len() + "bridge".len(),
     );
+    let session =
+        "Session 12 · The old ferry across the river below the ruined walls of North Gate";
     let page = v_flex().gap(L).child(fields).child(choices).child(
         kit::flex_row()
             .gap(L)
@@ -1005,7 +1007,14 @@ fn controls<V: Host>(
                         "The same section in Arrange while the session is in play",
                     ))
                     .child(still)
-                    .child(passage),
+                    .child(passage)
+                    .child(kit::text::suffix_line(
+                        theme::Type::Small,
+                        theme::colors().muted,
+                        session,
+                        "· Day 2",
+                        format!("{session} · Day 2 · Travel"),
+                    )),
             )
             .child(controls.flex_1().min_w_0()),
     );

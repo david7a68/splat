@@ -5131,8 +5131,33 @@ fn a_long_session_leaves_room_for_initiative() {
         assert!(shown.starts_with("South/Session 1 - Wolves"), "{shown}");
         assert!(shown.ends_with(" · Day 2"), "{shown}");
         assert!(message.ends_with("need initiative."), "{message}");
-        shell.hint_at(name.center(), &label);
-        shell.hint_at(ready.center(), &why);
+        // A separate suffix starts at the edge of the name's box, leaving
+        // the unused width of the next letter after the ellipsis.
+        let drawn = shell.drawn_words();
+        shell.screen_reader();
+        for (area, line, end, hint) in [
+            (name, &shown, "· Day 2", &label),
+            (ready, &message, "need initiative.", &why),
+        ] {
+            if shell.size().width <= px(1200.) {
+                assert!(line.ends_with(&format!("… {end}")), "{line}");
+            }
+            shell.accessible("Label", hint);
+            shell.hint_at(area.center(), hint);
+            assert!(
+                shell
+                    .drawn_words()
+                    .iter()
+                    .any(|(words, at)| { !area.contains(&at.center()) && words == hint }),
+                "full hint outside the label: {hint}"
+            );
+            assert!(
+                drawn
+                    .iter()
+                    .any(|(words, at)| area.contains(&at.center()) && words == line),
+                "paint the name and its ending with one word space: {line}"
+            );
+        }
         shell.pointer_batch(vec![crate::gui::harness::pointer::hover(gpui::point(
             px(0.),
             px(0.),

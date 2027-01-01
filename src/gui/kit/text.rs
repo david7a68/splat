@@ -181,6 +181,21 @@ pub fn one_line(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
     text(ty, color, words).truncate()
 }
 
+/// Keep a short ending with the name. GPUI reserves the whole replacement
+/// and draws it in the same line, so the suffix follows one word space.
+pub fn suffix_line(
+    ty: Type,
+    color: Hsla,
+    words: &str,
+    suffix: &str,
+    hint: impl Into<SharedString>,
+) -> Div {
+    let full = format!("{words} {suffix}");
+    let cut = format!("… {suffix}");
+    hinted_line(ty, color, full.into(), CutHint::Together(hint.into()))
+        .text_overflow(gpui::TextOverflow::Truncate(cut.into()))
+}
+
 /// A search result. Keep the label (a day or a kind) with the match in `words`.
 pub fn match_line(
     ty: Type,
