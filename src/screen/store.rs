@@ -1171,7 +1171,12 @@ impl DmScreen {
 
     /// Add a tab or a tile. An Undo shows the tab in `shows` again.
     pub fn add(&mut self, grid: &str, new: New, shows: Option<Selection>) -> Result<(), String> {
-        self.act(shows, Redo::NoWords, |screen| screen.add(grid, new))
+        let tabs: &[Tab] = match &new {
+            New::Tab { tab, .. } => std::slice::from_ref(tab),
+            New::Tile { tile, .. } => &tile.tabs,
+        };
+        let redo = section_words(tabs.iter().map(|tab| &tab.kind));
+        self.act(shows, redo, |screen| screen.add(grid, new))
     }
 
     /// The grid that `add` makes. Nothing is written.
@@ -1284,7 +1289,8 @@ impl DmScreen {
     }
 
     pub fn set_kind(&mut self, key: &TabKey, was: &Kind, mut to: Kind) -> Result<(), String> {
-        self.act(None, Redo::NoWords, |screen| {
+        let redo = section_words([&to]);
+        self.act(None, redo, |screen| {
             let (tile, at) = screen.tab_mut(key)?;
             if tile.tabs[at].kind != *was {
                 return Err(CHANGED.to_owned());
@@ -1301,6 +1307,25 @@ impl DmScreen {
             }
             Ok(told)
         })
+    }
+}
+
+// A section can name a heading or path that does not exist in any note yet.
+fn section_words<'a>(tabs: impl IntoIterator<Item = &'a Kind>) -> Redo {
+    let sections = tabs
+        .into_iter()
+        .filter_map(|kind| match kind {
+            Kind::Section(section) => Some(match &section.target {
+                super::Target::ThisSession => section.heading.clone(),
+                super::Target::Note(path) => format!("{path}\n{}", section.heading),
+            }),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if sections.is_empty() {
+        Redo::NoWords
+    } else {
+        Redo::copy(sections.join("\n"))
     }
 }
 

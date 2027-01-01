@@ -756,6 +756,57 @@ fn a_write_keeps_a_change_from_outside() {
 }
 
 #[test]
+fn a_refused_redo_keeps_a_future_section() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut desk = Desk::new(Some(LAYOUT));
+    let path = "World/Red Steps.md";
+    let heading = "What the ferryman will ask for";
+    let section = Kind::Section(Section {
+        target: Target::Note(path.into()),
+        heading: heading.into(),
+    });
+    desk.screen
+        .add("table", New::tab("party", section.clone()), None)
+        .unwrap();
+    let key = desk.key("party");
+    let added = desk.screen.tile(&key).unwrap().tabs.last().unwrap();
+    assert_eq!(added.kind, section);
+    let tab = key.with(&added.id);
+    let initial = desk.disk();
+    let changed = Kind::Section(Section {
+        target: Target::ThisSession,
+        heading: "Where the river leads".into(),
+    });
+    desk.screen.set_kind(&tab, &section, changed).unwrap();
+    desk.step(false).unwrap();
+    assert_eq!(desk.disk(), initial);
+    let edit = desk.screen.acts.next(true).unwrap().id;
+    desk.step(false).unwrap();
+    assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
+    let add = desk.screen.acts.next(true).unwrap().id;
+    let mode = |mode| std::fs::set_permissions(desk.folder.path(), PermissionsExt::from_mode(mode));
+    mode(0o555).unwrap();
+    let why = acts::undo(&mut desk.screen, |screen| &mut screen.acts, add);
+    mode(0o755).unwrap();
+    assert!(why.unwrap().contains("could not put DM screen.json back"));
+    assert_eq!(desk.screen.acts.next(true).unwrap().id, edit);
+    // The tab that the settings belonged to is still missing.
+    assert!(acts::undo(&mut desk.screen, |screen| &mut screen.acts, edit).is_some());
+    assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
+    desk.screen.acts.take_refusal().unwrap();
+    let copies = desk
+        .screen
+        .acts
+        .copies()
+        .map(|(id, _, text, _)| (id, &**text));
+    let words = format!("{path}\n{heading}");
+    assert_eq!(
+        copies.collect::<Vec<_>>(),
+        [(add, words.as_str()), (edit, "Where the river leads")]
+    );
+}
+
+#[test]
 fn a_write_keeps_what_this_splat_does_not_know() {
     let tab = |id: &str, fields: Value| {
         let mut tab = json!({ "id": id });
