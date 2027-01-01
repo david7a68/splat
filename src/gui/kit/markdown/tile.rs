@@ -1,13 +1,12 @@
 //! Prose in a DM screen tile.
 use super::{Destination, Markdown, Mode, NoteFile};
 use crate::design::tokens::PROSE_LARGE;
-use crate::gui::kit::{self, NoteEditor, NoteLinks};
+use crate::gui::kit;
 use crate::gui::theme::{Type, TypeFace, XS, colors};
 use gpui::{
     AnyElement, App, Div, ElementId, IntoElement, ParentElement, Pixels, ScrollHandle,
     SharedString, Styled, Window, prelude::*,
 };
-use splat_content_ui::note_editor::history::Snapshot;
 use std::ops::Range;
 
 /// The size of a document's words. A tile that is wider than its lines has room for larger ones.
@@ -140,7 +139,7 @@ impl TileProse {
         Self(self.0.hole(part, why, false))
     }
 
-    /// The words as [`Self::section`] shows them, or as [`Self::editor`] does, with no control that
+    /// The words as [`Self::section`] shows them, or as the tile editor does, with no control that
     /// takes the keyboard. The caller puts a layer over them for the pointer.
     pub(crate) fn still(self, body: Range<usize>, edits: bool) -> AnyElement {
         let size = self.0.size;
@@ -153,17 +152,6 @@ impl TileProse {
             .tile_editor()
             .wide_tables()
             .into_any_element()
-    }
-
-    pub(crate) fn editor(
-        id: ElementId,
-        snapshot: Snapshot,
-        links: NoteLinks,
-        size: ProseSize,
-    ) -> NoteEditor {
-        NoteEditor::new(id, snapshot, links)
-            .marked_by_caller()
-            .in_tile(size)
     }
 
     pub(crate) fn heading(title: &str, first: bool, size: ProseSize) -> Div {

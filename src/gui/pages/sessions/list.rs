@@ -19,7 +19,7 @@ fn row_height() -> Pixels {
     Density::Glance.control() + S
 }
 
-impl kit::RowIds for ListModel {
+impl kit::RowIds<SplatRoot> for ListModel {
     fn id(&self, row: usize) -> Option<gpui::SharedString> {
         kit::key_list::visit(1);
         Some(self.rows.id(row)?.to_string().into())

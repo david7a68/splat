@@ -22,7 +22,7 @@ pub fn exact_width(window: &Window, ty: Type, words: &str) -> Pixels {
     shaped(window, ty.font(), ty.size_px(), words)
 }
 
-pub(crate) fn shaped(window: &Window, font: Font, size: Pixels, words: &str) -> Pixels {
+pub fn shaped(window: &Window, font: Font, size: Pixels, words: &str) -> Pixels {
     if words.is_empty() {
         return px(0.0);
     }
@@ -35,12 +35,12 @@ pub(crate) fn shaped(window: &Window, font: Font, size: Pixels, words: &str) -> 
     runs_width(window, size, words, &[run])
 }
 
-pub(crate) fn fit_name(window: &Window, ty: Type, name: &str, room: Pixels) -> String {
+pub fn fit_name(window: &Window, ty: Type, name: &str, room: Pixels) -> String {
     fit_name_at(window, ty, ty.size_px(), name, room)
 }
 
 /// The number or single letter that tells otherwise identical creatures apart.
-pub(crate) fn name_parts(name: &str) -> (&str, &str) {
+pub fn name_parts(name: &str) -> (&str, &str) {
     match name.rsplit_once(' ') {
         Some((head, last))
             if last.chars().all(|c| c.is_ascii_digit()) || last.chars().count() == 1 =>
@@ -91,7 +91,7 @@ pub(super) fn fit_pair(
 }
 
 /// How far the baseline of a line of this type lies under the middle of the line.
-pub(crate) fn baseline(window: &Window, ty: Type) -> Pixels {
+pub fn baseline(window: &Window, ty: Type) -> Pixels {
     let run = TextRun {
         len: 1,
         font: ty.font(),
@@ -103,7 +103,7 @@ pub(crate) fn baseline(window: &Window, ty: Type) -> Pixels {
 }
 
 /// The same for a size of a `RunScale`.
-pub(crate) fn baseline_at(window: &Window, ty: Type, size: Pixels) -> Pixels {
+pub fn baseline_at(window: &Window, ty: Type, size: Pixels) -> Pixels {
     baseline(window, ty) * (size / ty.size_px())
 }
 
@@ -143,7 +143,7 @@ pub(crate) fn runs_width(window: &Window, size: Pixels, words: &str, runs: &[Tex
 
 /// Count the rows of a wrapping row in display order. A control that cannot
 /// fit by itself takes a whole row and cuts its own text.
-pub(crate) fn wrapped_rows(widths: &[Pixels], gap: Pixels, room: Pixels) -> usize {
+pub fn wrapped_rows(widths: &[Pixels], gap: Pixels, room: Pixels) -> usize {
     let mut rows = 0;
     let mut used = px(0.);
     for &width in widths {
@@ -158,7 +158,7 @@ pub(crate) fn wrapped_rows(widths: &[Pixels], gap: Pixels, room: Pixels) -> usiz
 }
 
 /// The number of lines of `words`, wrapped in `room`.
-pub(crate) fn plain_lines(window: &Window, ty: Type, words: &str, room: Pixels) -> usize {
+pub fn plain_lines(window: &Window, ty: Type, words: &str, room: Pixels) -> usize {
     let run = TextRun {
         len: words.len(),
         font: ty.font(),

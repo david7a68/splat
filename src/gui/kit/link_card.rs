@@ -107,7 +107,7 @@ pub(super) fn is_shown(window: &Window, cx: &App) -> bool {
 }
 
 #[cfg(test)]
-pub(crate) fn shown_card(window: &Window, cx: &App) -> Option<Card> {
+pub fn shown_card(window: &Window, cx: &App) -> Option<Card> {
     let active = layer::get(window, cx)?.cards.active.as_ref()?;
     active.shown().and_then(|_| active.card(cx))
 }

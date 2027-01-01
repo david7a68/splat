@@ -85,7 +85,7 @@ pub fn run_in(name: &str, note: &str, words: &str) -> Div {
 
 pub(super) const HAIR_SPACE: char = '\u{200A}';
 
-pub(crate) fn tracked(words: &str) -> String {
+pub fn tracked(words: &str) -> String {
     let mut out = String::with_capacity(words.len() * 2);
     let mut previous: Option<char> = None;
     for letter in words.chars() {

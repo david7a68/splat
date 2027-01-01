@@ -262,7 +262,7 @@ fn creature_stat_block_and_its_dice() {
     let patrol = "Room on the road.\n\n".repeat(300);
     dragon.body = format!("{}\n\n## Patrol\n\n{patrol}", dragon.body).into();
     show(&mut shell, READER, vec![dragon]);
-    let rows = crate::gui::kit::markdown::rows_built(&mut shell);
+    let rows = crate::gui::kit::markdown::rows_built(|| shell.settle());
     assert!(rows.rows >= 300 && rows.built < 100, "{rows:?}");
 }
 

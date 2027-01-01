@@ -111,7 +111,7 @@ pub(super) fn still(from: Point<Pixels>, to: Point<Pixels>) -> bool {
     (to - from).magnitude() <= gpui::DRAG_THRESHOLD
 }
 
-pub(super) fn pressed(
+pub fn pressed(
     act: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) {
     move |event, window, cx| {
@@ -124,7 +124,7 @@ pub(super) fn pressed(
 }
 
 /// The dots under a roll, or under a link to a note that is not there. They take no room.
-pub(in crate::gui::kit) fn dots(words: Bounds<Pixels>, color: Hsla, window: &mut Window) {
+pub fn dots(words: Bounds<Pixels>, color: Hsla, window: &mut Window) {
     // The line of a table is low: the dots would touch the feet of its digits.
     let foot = match words.size.height < MIN_TARGET {
         true => XS / 2.,

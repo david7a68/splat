@@ -43,7 +43,7 @@ pub struct ColumnId {
 }
 
 impl ColumnId {
-    pub(crate) const fn new(key: &'static str, words: &'static str) -> Self {
+    pub const fn new(key: &'static str, words: &'static str) -> Self {
         Self { key, words }
     }
 

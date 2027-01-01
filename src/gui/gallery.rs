@@ -91,7 +91,7 @@ struct Fights;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fight(pub u32);
 
-impl kit::Identity for Fight {}
+impl<V: Host> kit::Identity<V> for Fight {}
 
 fn fight(key: u32) -> (String, Option<kit::picker::Detail>) {
     use kit::picker::Detail;

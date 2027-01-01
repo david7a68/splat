@@ -274,7 +274,7 @@ impl Segmented {
     }
 }
 
-pub(crate) fn segment(
+pub fn segment(
     id: ElementId,
     words: &SharedString,
     chosen: bool,

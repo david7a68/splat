@@ -774,7 +774,7 @@ fn list_head(name: String, total: usize) -> gpui::Div {
         .child(kit::text::group_label(name, total))
 }
 
-impl kit::RowIds for EntryIds {
+impl kit::RowIds<SplatRoot> for EntryIds {
     fn id(&self, row: usize) -> Option<SharedString> {
         kit::key_list::visit(1);
         Some(self.get(row)?.to_string().into())

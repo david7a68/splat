@@ -125,6 +125,17 @@ pub struct NoteEditor {
     above: Option<AnyElement>,
 }
 
+pub(crate) fn tile(
+    id: ElementId,
+    snapshot: Snapshot,
+    links: NoteLinks,
+    size: ProseSize,
+) -> NoteEditor {
+    NoteEditor::new(id, snapshot, links)
+        .marked_by_caller()
+        .in_tile(size)
+}
+
 impl NoteEditor {
     pub fn new(id: impl Into<ElementId>, snapshot: Snapshot, note_links: NoteLinks) -> Self {
         Self {
@@ -583,10 +594,10 @@ impl NoteEditor {
                 }
             })
             .on_action(move |_: &find::Find, window, cx| {
-                search.in_editor(&reading, false, window, cx);
+                search.in_editor(|cx| reading.find_selection(cx), false, window, cx);
             })
             .on_action(move |_: &find::FindReplace, window, cx| {
-                replace.in_editor(&editing, true, window, cx);
+                replace.in_editor(|cx| editing.find_selection(cx), true, window, cx);
             });
         keys::keys(part, state, self.in_tile)
             .children(link_layer::layer(state, &self.id, window, cx))

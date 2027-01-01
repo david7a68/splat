@@ -289,7 +289,7 @@ pub(super) struct PlacedRows {
 
 #[cfg(test)]
 #[derive(Clone)]
-pub(crate) struct PlacedReport {
+pub struct PlacedReport {
     pub bounds: Bounds<Pixels>,
     /// With `CHECK_EVERY_ROW`, the document's height with each row laid out alone.
     pub fresh: Option<Pixels>,

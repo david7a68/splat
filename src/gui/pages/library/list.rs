@@ -762,7 +762,7 @@ pub(super) fn entries_column(
 
 struct EntryIds(Option<Rows>);
 
-impl kit::RowIds for EntryIds {
+impl kit::RowIds<SplatRoot> for EntryIds {
     fn id(&self, row: usize) -> Option<SharedString> {
         self.0.as_ref()?.id(row).map(SharedString::from)
     }

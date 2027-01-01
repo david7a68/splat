@@ -44,7 +44,7 @@ struct Windows(HashMap<gpui::WindowId, Layers>);
 
 impl gpui::Global for Windows {}
 
-pub(super) fn for_root<'a>(cx: &'a gpui::Context<crate::gui::SplatRoot>) -> &'a Layers {
+pub(super) fn for_root<'a, V: 'static>(cx: &'a gpui::Context<V>) -> &'a Layers {
     cx.global::<Windows>()
         .0
         .values()
@@ -163,7 +163,7 @@ pub fn attach(
 }
 
 /// Suggestions belong to a search on the page. Its owner can include a Cancel button.
-pub(crate) struct Suggestions {
+pub struct Suggestions {
     width: Pixels,
 }
 
@@ -177,7 +177,7 @@ pub(crate) fn suggestions(
 }
 
 impl Suggestions {
-    pub(crate) fn attach<E: IntoElement>(
+    pub fn attach<E: IntoElement>(
         self,
         field: Div,
         id: &ElementId,
@@ -273,7 +273,7 @@ enum Origin {
     Line,
 }
 
-pub(super) fn at_line(
+pub fn at_line(
     id: &ElementId,
     line: Option<Bounds<Pixels>>,
     column: gpui::ScrollHandle,
@@ -457,7 +457,7 @@ pub(super) fn raised_mark() -> impl IntoElement {
     super::on_paint(|_, window, cx| of(window, cx).raised = true)
 }
 
-pub(crate) fn open(window: &Window, cx: &mut App) -> bool {
+pub fn open(window: &Window, cx: &mut App) -> bool {
     super::menu::any_open(window, cx)
         || super::dialog::any_open(window, cx)
         || super::find::layer_drawn(window, cx)
@@ -467,7 +467,7 @@ pub fn raised_drawn(window: &Window, cx: &App) -> bool {
     get(window, cx).is_some_and(|layers| layers.raised)
 }
 
-pub(crate) fn forget(id: gpui::WindowId, cx: &mut App) {
+pub fn forget(id: gpui::WindowId, cx: &mut App) {
     if cx.has_global::<Windows>() {
         cx.global_mut::<Windows>().0.remove(&id);
     }

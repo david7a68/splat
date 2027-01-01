@@ -5,7 +5,7 @@ use crate::timeline::page::Session;
 use gpui::{Context, ElementId};
 use uuid::Uuid;
 
-impl kit::Identity for Session {}
+impl kit::Identity<SplatRoot> for Session {}
 
 type Sessions = kit::picker::Indexed<SplatRoot, Session, u64>;
 

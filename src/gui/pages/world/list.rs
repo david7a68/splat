@@ -363,7 +363,7 @@ impl Repairs {
     }
 
     fn len(&self) -> usize {
-        self.first_draft() + self.drafts.len() + usize::from(self.drafts.len() > 0)
+        self.first_draft() + self.drafts.len() + usize::from(!self.drafts.is_empty())
     }
 
     fn get(&self, row: usize) -> Option<Flat> {
@@ -439,7 +439,7 @@ impl Rows {
                     return (!self.repairs.unread.is_empty()).then(|| self.before_repairs());
                 }
                 Repairs::DRAFTS => {
-                    return (self.repairs.drafts.len() > 0)
+                    return (!self.repairs.drafts.is_empty())
                         .then(|| self.before_repairs() + self.repairs.first_draft());
                 }
                 _ => {}
@@ -522,7 +522,7 @@ impl Rows {
     }
 }
 
-impl kit::RowIds for Rows {
+impl kit::RowIds<SplatRoot> for Rows {
     fn id(&self, row: usize) -> Option<SharedString> {
         if let Some(at) = row.checked_sub(self.before_repairs()) {
             return self.repairs.get(at)?.id();

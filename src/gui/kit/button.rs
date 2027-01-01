@@ -12,6 +12,20 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 
+pub fn undo_button(button: Button, press: impl Fn(&mut Window, &mut App) + 'static) -> Button {
+    let mut button = button
+        .icon(crate::gui::icons::UNDO)
+        .on_click(move |_, window, cx| {
+            let in_bar = super::results::pressed_in_bar(window, cx);
+            press(window, cx);
+            if in_bar {
+                super::results::undone(window, cx);
+            }
+        });
+    button.undo = true;
+    button
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     Primary,
@@ -104,7 +118,7 @@ impl Button {
         &self.press.id
     }
 
-    pub(crate) fn mark(mut self, mark: impl IntoElement) -> Self {
+    pub fn mark(mut self, mark: impl IntoElement) -> Self {
         self.mark = Some(mark.into_any_element());
         self
     }
@@ -150,7 +164,7 @@ impl Button {
     }
 
     /// A quiet action that gives each of two names a share of the available width.
-    pub(crate) fn pair(
+    pub fn pair(
         id: impl Into<ElementId>,
         pair: std::rc::Rc<crate::design::acts::NamePair>,
     ) -> Self {
@@ -391,7 +405,7 @@ pub(super) fn with_hint(control: Control, hint: SharedString, focused: bool) -> 
 }
 
 /// For a custom button whose accessible name and description already give the words.
-pub(crate) fn visual_hint(control: Control, hint: SharedString, focused: bool) -> Control {
+pub fn visual_hint(control: Control, hint: SharedString, focused: bool) -> Control {
     HintPosition::Focus(Side::Below).visual(control, hint, focused)
 }
 

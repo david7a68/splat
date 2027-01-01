@@ -4,8 +4,7 @@ use super::super::screen::{Paused, log_in_sight, placement, resume_part};
 use super::plan::action;
 use crate::gui::kit::{list::TreeRow, note_outline::HeadingOrder};
 use crate::gui::{
-    SplatRoot, icons,
-    kit::{self, RowIds as _},
+    SplatRoot, icons, kit,
     theme::{self, Density, L, S, Type, XS, colors},
 };
 use crate::sessions::{

@@ -80,7 +80,7 @@ impl Landing {
             .map(|jump| jump.want.clone())
     }
 
-    pub(crate) fn wants(&self, document: Option<Uuid>, heading: &str) -> bool {
+    pub fn wants(&self, document: Option<Uuid>, heading: &str) -> bool {
         self.wanted(document) == Some(Target::Heading(LinkHeading::heading(heading)))
     }
 
@@ -90,7 +90,7 @@ impl Landing {
         !frame.unsettled && !frame.incomplete
     }
 
-    pub(crate) fn painted(
+    pub fn painted(
         &self,
         document: Option<Uuid>,
         complete: bool,
@@ -190,17 +190,17 @@ impl Landing {
 }
 
 #[derive(Clone)]
-pub(crate) struct Excerpt(Landing);
+pub struct Excerpt(Landing);
 
 impl Excerpt {
-    pub(crate) fn new(document: Uuid, bytes: Range<usize>, column: &ScrollHandle) -> Self {
+    pub fn new(document: Uuid, bytes: Range<usize>, column: &ScrollHandle) -> Self {
         let landing = Landing::default();
         landing.ask(document, Target::Excerpt(bytes), column);
         Self(landing)
     }
 
     /// The mark stays while the text shows. It is of a search that found the words.
-    pub(crate) fn kept(self) -> Self {
+    pub fn kept(self) -> Self {
         if let Some(jump) = &mut self.0.0.borrow_mut().jump {
             jump.kept = true;
         }

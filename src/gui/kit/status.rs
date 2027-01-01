@@ -6,7 +6,7 @@ use gpui::{
     SharedString, Styled, Window, div, prelude::*,
 };
 
-pub(crate) fn page_notice() -> Div {
+pub fn page_notice() -> Div {
     let c = colors();
     super::v_flex()
         .w_full()
@@ -149,7 +149,7 @@ impl StatusLink {
     }
 
     /// The link opens a layer, which its glyph shows.
-    pub(crate) fn opens(mut self, open: bool, glyph: &'static str) -> Self {
+    pub fn opens(mut self, open: bool, glyph: &'static str) -> Self {
         self.opens = Some((open, glyph));
         self.press.role = gpui::Role::Button;
         self

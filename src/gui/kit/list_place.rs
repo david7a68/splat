@@ -159,7 +159,7 @@ impl ListPlaces {
 #[cfg(test)]
 impl ListPlaces {
     /// The number of individual keys kept for a list instead of looking them up.
-    pub(crate) fn measured_keys(&self, list: &str) -> usize {
+    pub fn measured_keys(&self, list: &str) -> usize {
         self.orders.get(list).map_or(0, Vec::len)
     }
 }

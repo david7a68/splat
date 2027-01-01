@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 /// A command takes one press. X11 can send another down without marking it as a repeat.
 /// Remember the key alone, since the DM can release a modifier before releasing the key.
-pub(crate) fn once(event: &KeyDownEvent, window: &Window, cx: &mut App) -> bool {
+pub fn once(event: &KeyDownEvent, window: &Window, cx: &mut App) -> bool {
     if event.is_held || !hold(&event.keystroke.key, window, cx) {
         cx.stop_propagation();
         return false;
@@ -16,32 +16,32 @@ pub(crate) fn once(event: &KeyDownEvent, window: &Window, cx: &mut App) -> bool 
 }
 
 /// A GPUI action can run before the raw key listener. Remember its key until release.
-pub(crate) fn hold(key: &str, window: &Window, cx: &mut App) -> bool {
+pub fn hold(key: &str, window: &Window, cx: &mut App) -> bool {
     super::layer::of(window, cx).pressed.insert(key.to_owned())
 }
 
 /// Stop a repeat before GPUI can send it to a new control, even a text field.
-pub(crate) fn waiting(key: &Keystroke, window: &Window, cx: &App) -> bool {
+pub fn waiting(key: &Keystroke, window: &Window, cx: &App) -> bool {
     super::layer::get(window, cx).is_some_and(|layer| layer.pressed.contains(&key.key))
 }
 
 /// A GPUI binding that submits on Enter runs instead of the raw key handler.
-pub(super) fn submitted(window: &Window, cx: &mut App) {
+pub fn submitted(window: &Window, cx: &mut App) {
     hold("enter", window, cx);
 }
 
-pub(crate) fn release(event: &gpui::KeyUpEvent, window: &mut Window, cx: &mut App) {
+pub fn release(event: &gpui::KeyUpEvent, window: &mut Window, cx: &mut App) {
     super::layer::of(window, cx)
         .pressed
         .remove(&event.keystroke.key);
 }
 
-pub(crate) fn deactivate(window: &Window, cx: &mut App) {
+pub fn deactivate(window: &Window, cx: &mut App) {
     super::layer::of(window, cx).pressed.clear();
 }
 
 /// Editing bindings (including newlines in a document) run before raw key handlers.
-pub(crate) fn capture(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+pub fn capture(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
     match event.keystroke.key.as_str() {
         "enter" => (),
         "delete" | "space" if !super::field::typing(window) => (),
@@ -73,6 +73,17 @@ pub enum Chord {
     CtrlAltArrows,
     Click(Held),
     OneToNine,
+}
+
+// The app's key rows and the controls that take these keys first share the chords.
+pub const ESCAPE: Chord = Chord::Plain("escape");
+pub const UNDO: Chord = Chord::Ctrl("z");
+pub const REDO: Chord = Chord::CtrlShift("z");
+
+/// The same keys apply to the text of a field and to its buttons and links.
+pub fn undo_direction(event: &KeyDownEvent, cx: &App) -> Option<bool> {
+    let redo = REDO.pressed(event, cx);
+    (redo || UNDO.pressed(event, cx)).then_some(redo)
 }
 
 fn key_words(key: &str) -> String {
@@ -133,6 +144,11 @@ impl Chord {
             [] => vec![format!("{prefix}{key}")],
             keys => keys.iter().map(|key| format!("{prefix}{key}")).collect(),
         }
+    }
+
+    pub fn pressed(self, event: &KeyDownEvent, cx: &App) -> bool {
+        let keys = &event.keystroke;
+        self.is(&keys.key, keys.modifiers, keys.modifiers.secondary(cx))
     }
 
     pub fn is(self, key: &str, modifiers: Modifiers, ctrl: bool) -> bool {
@@ -231,12 +247,12 @@ pub struct Section {
 }
 
 impl Section {
-    pub(crate) fn push<A>(&mut self, row: &KeyRow<A>) {
+    pub fn push<A>(&mut self, row: &KeyRow<A>) {
         self.push_words(row, row.words);
     }
 
     /// The row, with what its key does here.
-    pub(crate) fn push_words<A>(&mut self, row: &KeyRow<A>, words: impl Into<SharedString>) {
+    pub fn push_words<A>(&mut self, row: &KeyRow<A>, words: impl Into<SharedString>) {
         self.lines.push((row.chords, words.into()));
     }
 

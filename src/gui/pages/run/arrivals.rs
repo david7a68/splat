@@ -28,7 +28,7 @@ pub(super) fn open(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     }
 }
 
-impl kit::Identity for Arrival {}
+impl kit::Identity<SplatRoot> for Arrival {}
 
 struct Arrivals;
 
