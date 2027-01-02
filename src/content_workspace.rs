@@ -1390,6 +1390,12 @@ impl PackageEntry {
             .ok_or("This package is no longer in Splat.")?
             .check_entry_owner()?;
         let (document, catalogue) = Catalogue::load_with_document(modules, campaign)?;
+        self.check_in(&catalogue, package)?;
+        Ok((document, catalogue))
+    }
+
+    /// Check all entries of one choice against the same fresh catalogue.
+    pub fn check_in(&self, catalogue: &Catalogue, package: Uuid) -> Result<(), String> {
         if !catalogue
             .unique_entry(&Reference::Id(self.id))
             .is_some_and(|found| {
@@ -1404,7 +1410,7 @@ impl PackageEntry {
                 self.path
             ));
         }
-        Ok((document, catalogue))
+        Ok(())
     }
 }
 

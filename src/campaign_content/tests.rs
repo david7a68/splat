@@ -80,6 +80,7 @@ fn folder_recovery_requires_exactly_one_matching_identity() {
 fn loaded_page(active: &Campaign, modules: &[Module]) -> CampaignContent {
     CampaignContent {
         active: Some(active.clone()),
+        modules: modules.to_vec(),
         snapshot: Some(load_snapshot(active, modules, &[]).unwrap()),
         ..Default::default()
     }
@@ -89,6 +90,7 @@ fn loaded_page(active: &Campaign, modules: &[Module]) -> CampaignContent {
 #[cfg(test)]
 fn read_files(content: &mut CampaignContent, active: &Campaign, modules: &[Module]) {
     let (sender, receiver) = mpsc::channel();
+    content.modules = modules.to_vec();
     sender.send(load_snapshot(active, modules, &[])).unwrap();
     content.pending = Some(CatalogueRead::new(receiver));
     content.take_load(&StateContext::new(), &mut Campaigns::default());
@@ -547,6 +549,73 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
         }
         content.acts.refusal().map(str::to_owned)
     };
+    // Sync adds a second claim after the list was drawn. The other package
+    // leaves the first file in the catalogue, so presence alone is not enough.
+    for bulk in [false, true] {
+        let mut page = loaded_page(&active, &modules);
+        page.module = Some(guide.id);
+        page.search = "Ash".into();
+        assert_eq!(page.found().ids.len(), 3);
+        let wolf = note(&mut page, "Ash Wolf");
+        let scout = note(&mut page, "Ash Scout");
+        let choose = |page: &mut CampaignContent| {
+            if bulk {
+                page.choose_found(guide.id, true);
+            } else {
+                page.toggle_entry(guide.id, wolf, true);
+            }
+        };
+        let source = guide.path.join("Ash Wolf.md");
+        let owner = if bulk { &northern } else { &guide };
+        let conflict = owner.path.join("Ash Wolf (conflict).md");
+        let wolf_text = fs::read(&source).unwrap();
+        let before = original.replacen("---\n", "---\n# From the laptop.\n", 1);
+        assert_ne!(before, original);
+        fs::write(&file, &before).unwrap();
+        fs::write(&conflict, &wolf_text).unwrap();
+        choose(&mut page);
+        assert_eq!(read(), before, "a disputed entry was chosen, bulk={bulk}");
+        let why = page.acts.refusal().expect("disputed file");
+        assert!(why.contains("Ash Wolf.md"), "{why}");
+        assert!(page.acts.of(guide.id).is_none());
+        assert_eq!(page.found().chosen, 0);
+        assert_eq!(fs::read(&source).unwrap(), wolf_text);
+        assert_eq!(fs::read(&conflict).unwrap(), wolf_text);
+
+        fs::remove_file(&conflict).unwrap();
+        choose(&mut page);
+        let chosen = read();
+        assert!(chosen.contains(&wolf.to_string()), "{chosen}");
+        assert!(chosen.contains("# From the laptop.\n"));
+        assert_eq!(page.acts.refusal(), None);
+        assert!(page.entry_row(wolf).unwrap().checked);
+        assert_eq!(page.entry_row(scout).unwrap().checked, bulk);
+        assert_eq!(page.found().chosen, if bulk { 3 } else { 1 });
+
+        fs::write(&conflict, &wolf_text).unwrap();
+        if bulk {
+            page.choose_found(guide.id, false);
+            let cleared = read();
+            assert_ne!(cleared, chosen);
+            assert_eq!(page.found().chosen, 0);
+            let id = page.acts.of(guide.id).unwrap().id;
+            let undo = |page: &mut CampaignContent| design::acts::undo(page, |p| &mut p.acts, id);
+            let why = undo(&mut page).expect("Undo would restore the disputed choice");
+            assert!(why.contains("Ash Wolf.md"), "{why}");
+            assert_eq!(read(), cleared);
+            fs::remove_file(&conflict).unwrap();
+            assert_eq!(undo(&mut page), None);
+            assert_eq!(read(), chosen);
+        } else {
+            assert_eq!(press(&mut page, "Undo"), None);
+            assert_eq!(read(), before);
+            let why = press(&mut page, "Redo").expect("Redo would restore the disputed choice");
+            assert!(why.contains("Ash Wolf.md"), "{why}");
+            assert_eq!(read(), before);
+            fs::remove_file(&conflict).unwrap();
+        }
+        fs::write(&file, &original).unwrap();
+    }
     // The package file can have another name, beside a `Package.md` that is a plain note.
     let named = northern.path.join("North.md");
     fs::rename(&manifest, &named).unwrap();
