@@ -16,6 +16,43 @@ pub use names::{Columns, KeyedNames, NameList, Shown};
 #[cfg(any(test, feature = "test-support"))]
 pub use postings::POSTINGS_READ;
 
+/// For sorted labels, mark the first byte that separates each group, then repeat
+/// within each remaining tie. A shorter label can differ at its end. Identical
+/// labels have no further split (for instance two copies of one file).
+pub fn differences<T>(rows: &[T], label: fn(&T) -> &str) -> Vec<Vec<usize>> {
+    let mut marks = vec![Vec::new(); rows.len()];
+    let mut pending = vec![(0..rows.len(), 0)];
+    while let Some((range, from)) = pending.pop() {
+        if range.len() < 2 {
+            continue;
+        }
+        let group = &rows[range.clone()];
+        let first = label(&group[0]).as_bytes();
+        let last = label(&group[group.len() - 1]).as_bytes();
+        let at = from
+            + first[from..]
+                .iter()
+                .zip(&last[from..])
+                .take_while(|(a, b)| a == b)
+                .count();
+        if at == last.len() {
+            continue;
+        }
+        for row in &mut marks[range.clone()] {
+            row.push(at);
+        }
+        let part = |row: &T| label(row).as_bytes().get(at).copied();
+        let mut start = range.start;
+        for tie in group.chunk_by(|a, b| part(a) == part(b)) {
+            if tie.len() > 1 && part(&tie[0]).is_some() {
+                pending.push((start..start + tie.len(), at + 1));
+            }
+            start += tie.len();
+        }
+    }
+    marks
+}
+
 pub fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
@@ -175,6 +212,25 @@ fn within(a: &str, b: &str, limit: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sorted_labels_split_again_only_within_each_tie() {
+        let labels = ["Ash", "Ash", "Ash 2014", "Ash 2024", "Elm", "Elm"];
+        let marks = differences(&labels, |label| label);
+        assert_eq!(
+            marks,
+            [
+                vec![0, 3],
+                vec![0, 3],
+                vec![0, 3, 6],
+                vec![0, 3, 6],
+                vec![0],
+                vec![0],
+            ]
+        );
+        assert_eq!(differences(&["é", "ê"], |label| label), [vec![1], vec![1]]);
+        assert!(differences::<String>(&[], String::as_str).is_empty());
+    }
 
     #[test]
     fn swapped_letters_are_one_change() {

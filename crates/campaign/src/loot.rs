@@ -91,31 +91,6 @@ struct TableChoices {
     differences: Vec<Vec<usize>>,
 }
 
-/// The keys of one name are unique and sorted. Find the first byte that
-/// tells them apart, then repeat for keys still alike up to that byte.
-fn key_differences(tables: &[&Table], differences: &mut [Vec<usize>], from: usize) {
-    if tables.len() < 2 {
-        return;
-    }
-    let first = tables[0].key.as_bytes();
-    let last = tables[tables.len() - 1].key.as_bytes();
-    let at = from
-        + first[from..]
-            .iter()
-            .zip(&last[from..])
-            .take_while(|(a, b)| a == b)
-            .count();
-    for row in differences.iter_mut() {
-        row.push(at);
-    }
-    let part = |table: &Table| table.key.as_bytes().get(at).copied();
-    let mut start = 0;
-    for group in tables.chunk_by(|a, b| part(a) == part(b)) {
-        key_differences(group, &mut differences[start..start + group.len()], at + 1);
-        start += group.len();
-    }
-}
-
 // Looking at the choices cannot change whether two snapshots agree.
 impl PartialEq for Tables {
     fn eq(&self, other: &Self) -> bool {
@@ -227,11 +202,11 @@ impl Tables {
             let mut tables: Vec<_> = self.iter().collect();
             // Keep key order within a name.
             tables.sort_by_key(|table| table.name());
-            let mut differences = vec![Vec::new(); tables.len()];
-            let mut at = 0;
+            let mut differences = Vec::with_capacity(tables.len());
             for group in tables.chunk_by(|a, b| a.name() == b.name()) {
-                key_differences(group, &mut differences[at..at + group.len()], 0);
-                at += group.len();
+                differences.extend(splat_content::matching::differences(group, |table| {
+                    &table.key
+                }));
             }
             let list = ChoiceList::new(tables.into_iter().map(|table| {
                 (
