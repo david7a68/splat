@@ -102,9 +102,9 @@ pub struct DuplicateRepair {
 
 pub struct UnusedCreature {
     pub name: String,
-    pub package: Uuid,
-    pub entry: PackageEntry,
     pub words: String,
+    package: Uuid,
+    entry: PackageEntry,
 }
 
 #[derive(Default)]
@@ -450,41 +450,76 @@ impl Encounters {
                 let Folder::Package(package) = item.folder else {
                     return None;
                 };
-                let name = &item.entry.name;
+                let name = item.name_with_file();
                 let owner = &item.owner;
+                let subject = if item.file_clue.as_deref() == Some(owner.as_str()) {
+                    &item.entry.name
+                } else {
+                    &name
+                };
+                let words = format!("{subject} is in {owner}, which this campaign does not use.");
                 Some(UnusedCreature {
                     package,
-                    name: name.clone(),
-                    entry: PackageEntry::of(&item.entry),
-                    words: format!("{name} is in {owner}, which this campaign does not use."),
+                    name,
+                    entry: PackageEntry::of(&item.entry).requiring_manifest(),
+                    words,
                 })
             })
             .collect()
     }
 
     /// Choose a creature of another package for this campaign.
-    pub fn choose_entry(
+    pub fn choose_entry(&mut self, campaigns: &Campaigns, choice: &UnusedCreature) {
+        if let Err(why) = self.try_choose_entry(campaigns, choice) {
+            self.asks.push(Ask::ReadFiles);
+            self.fail(why);
+        }
+    }
+
+    fn try_choose_entry(
         &mut self,
         campaigns: &Campaigns,
-        package: Uuid,
-        entry: &PackageEntry,
-        name: &str,
-    ) {
-        let Some(active) = &self.active else { return };
-        match campaigns.choose_in_campaign(active.id, package, Some(entry)) {
-            Ok(write) => {
-                let words = format!("{name} is now chosen for this campaign.");
-                let undo = format!("Undo choose {name}");
-                self.acts
-                    .done(format!("choice:{}", entry.id), words, undo, move |world| {
-                        write.undo()?;
-                        world.read_after_write();
-                        Ok(())
-                    });
-                self.read_after_write();
-            }
-            Err(error) => self.fail(error),
+        choice: &UnusedCreature,
+    ) -> Result<(), String> {
+        let active = self.active.clone().ok_or(STILL_READING)?;
+        campaigns.still_open(&Some((active.id, active.path.clone())))?;
+        let package = choice.package;
+        let mut write = campaigns.choose_in_campaign(active.id, package, Some(&choice.entry))?;
+        if write.changed() {
+            let name = &choice.name;
+            let words = format!("{name} is now chosen for this campaign.");
+            let undo = format!("Undo choose {name}");
+            let entry = choice.entry.clone();
+            self.acts.swap(
+                format!("choice:{}", entry.id),
+                words,
+                undo,
+                design::acts::Redo::NoWords,
+                move |page| {
+                    page.asks.push(Ask::ReadFiles);
+                    let now = page.active.as_ref().ok_or(STILL_READING)?;
+                    if active.place() != now.place() {
+                        return Err(
+                            "The campaign folder changed. Check the package choice again.".into(),
+                        );
+                    }
+                    let (document, catalogue) = entry.checked(now, &page.modules, package)?;
+                    if write.file() != now.path.join(&document.path) {
+                        return Err(
+                            "The campaign file moved. Check the package choice again.".into()
+                        );
+                    }
+                    if let Some(why) = page.draft_uses_creature(entry.id) {
+                        return Err(why);
+                    }
+                    write.swap(document, &catalogue.package_names())?;
+                    page.read_after_write();
+                    Ok(())
+                },
+            );
         }
+        self.read_after_write();
+        Ok(())
     }
 
     pub fn duplicate_repairs(&mut self, ctx: &StateContext) -> Arc<Vec<DuplicateRepair>> {
@@ -513,31 +548,48 @@ impl Encounters {
     }
 
     /// Give one file its own ID.
-    pub fn separate_copy(&mut self, copy: &DuplicateCopy) {
+    pub fn separate_copy(&mut self, copy: &DuplicateCopy, modules: &[Module]) {
         let Some(active) = self.active.clone() else {
             return;
         };
-        let (texts, path) = (self.world_texts.clone(), copy.path().to_owned());
-        let made = crate::world::new_identity(&texts, &active, copy);
         self.asks.push(Ask::ReadFiles);
-        let (change, id) = match made {
+        let made = self
+            .check_repair_draft(copy.path())
+            .and_then(|()| crate::world::new_identity(&self.world_texts, &active, copy, modules));
+        let mut repair = match made {
             Ok(made) => made,
             Err(error) => return self.fail(error),
         };
         self.finder.continuing =
             (copy.count() > 2).then(|| (active.id, copy.id(), self.search.trim().to_lowercase()));
-        self.acts.done(
+        let path = copy.path().to_owned();
+        let id = repair.id();
+        self.acts.swap(
             format!("identity:{id}"),
-            change.word.clone(),
+            repair.words().to_owned(),
             format!("Undo separate {path}"),
-            move |world| {
-                change.undo(&texts, &active)?;
-                world.asks.push(Ask::ReadFiles);
-                world.read_after_write();
+            design::acts::Redo::NoWords,
+            move |page| {
+                page.asks.push(Ask::ReadFiles);
+                page.check_repair_draft(&path)?;
+                let campaign = page.read_now()?;
+                if repair.retiring() {
+                    page.protect_rosters();
+                }
+                repair.swap(&page.world_texts, &campaign, &page.modules)?;
+                page.read_after_write();
                 Ok(())
             },
         );
         self.read_after_write();
+    }
+
+    fn check_repair_draft(&self, path: &str) -> Result<(), String> {
+        let mut forms = self.editors().filter_map(|open| open.creature.as_ref());
+        if forms.any(|form| form.path == path && form.dirty()) {
+            return Err(creature::unsaved(path));
+        }
+        Ok(())
     }
 }
 

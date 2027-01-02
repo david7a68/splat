@@ -313,6 +313,15 @@ pub(super) struct HeldRoster {
     redo: Option<design::ResultOrder>,
 }
 
+impl HeldRoster {
+    fn reason(&self) -> String {
+        format!(
+            "“{}” can restore a removed row that uses this creature.",
+            self.action
+        )
+    }
+}
+
 impl Encounters {
     pub(super) fn creature_ids<'a>(&self, rows: impl Iterator<Item = &'a Row>) -> Vec<Uuid> {
         let catalogue = self
@@ -359,66 +368,92 @@ impl Encounters {
         );
     }
 
+    fn restorable_rosters(&self) -> impl Iterator<Item = Rc<HeldRoster>> {
+        // A new edit ends Redo even before the keyboard prunes expired steps.
+        // Gather the live steps once, only if a held roster needs Redo.
+        let pending = std::cell::LazyCell::new(move || {
+            let rows = self
+                .editors_and_history()
+                .flat_map(|open| open.row_acts.pending_redos());
+            self.acts
+                .pending_redos()
+                .chain(rows)
+                .map(|act| act.id)
+                .collect::<HashSet<_>>()
+        });
+        self.held_rosters
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(move |held| held.redo.is_none_or(|step| pending.contains(&step)))
+    }
+
     fn needed_for_undo(&self, id: Uuid) -> Option<String> {
-        let mut rosters = self.held_rosters.iter().filter_map(Weak::upgrade);
-        // A new edit ends Redo even before the keyboard next prunes expired steps.
-        let held = rosters.find(|held| {
-            held.ids.contains(&id)
-                && held.redo.is_none_or(|step| {
-                    self.acts.pending_redo(step)
-                        || self
-                            .editors_and_history()
-                            .any(|open| open.row_acts.pending_redo(step))
-                })
-        })?;
-        Some(format!(
-            "“{}” can restore a removed row that uses this creature.",
-            held.action
-        ))
+        self.restorable_rosters()
+            .find(|held| held.ids.contains(&id))
+            .map(|held| held.reason())
     }
 
-    /// The Library also checks this before undoing a copy into the campaign.
+    /// Refresh the shared World readers' guard before this file action.
+    pub fn protect_rosters(&self) {
+        self.world_texts
+            .set_rosters(self.protected_rosters(&Default::default()));
+    }
+
     pub fn draft_uses_creature(&self, id: Uuid) -> Option<String> {
-        self.draft_uses_except(id, &Default::default())
+        self.draft_uses_except(&[id], &Default::default())
     }
 
-    pub fn draft_uses_except(&self, id: Uuid, restored: &HashSet<&Path>) -> Option<String> {
+    pub fn draft_uses_except(&self, ids: &[Uuid], restored: &HashSet<&Path>) -> Option<String> {
+        let protected = self.protected_rosters(restored);
+        ids.iter()
+            .find_map(|id| protected.get(id).map(ToString::to_string))
+    }
+
+    /// Each ID and the first roster or history step that needs it at this press.
+    /// A file restored in the same step still counts if it has unsaved changes.
+    fn protected_rosters(&self, restored: &HashSet<&Path>) -> HashMap<Uuid, Rc<str>> {
         let restored = |path: &str| {
-            self.active
-                .as_ref()
-                .is_some_and(|campaign| restored.contains(campaign.path.join(path).as_path()))
+            !restored.is_empty()
+                && self
+                    .active
+                    .as_ref()
+                    .is_some_and(|campaign| restored.contains(campaign.path.join(path).as_path()))
         };
-        let uses = |rows: &[Row]| rows.iter().any(|row| row.uses_creature(id));
+        let mut protected = HashMap::new();
         for open in self.editors() {
             let encounter = open
                 .draft
                 .iter()
                 .map(|d| &d.doc)
-                .filter(|doc| uses(&doc.rows) && (!restored(&doc.path) || doc.dirty()))
-                .map(|doc| &doc.name);
+                .filter(|doc| !restored(&doc.path) || doc.dirty())
+                .map(|doc| (&doc.name, &doc.rows));
             let groups = open
                 .groups()
-                .filter(|g| uses(&g.rows) && (!restored(&g.path) || g.dirty()))
-                .map(|g| &g.name);
-            let deleted = open
-                .draft
-                .iter()
-                .flat_map(|d| &d.deleted)
-                .filter(|g| uses(&g.rows))
-                .map(|g| &g.name);
-            if let Some(name) = encounter.chain(groups).chain(deleted).next() {
+                .filter(|g| !restored(&g.path) || g.dirty())
+                .chain(open.draft.iter().flat_map(|d| &d.deleted))
+                .map(|g| (&g.name, &g.rows));
+            for (name, rows) in encounter.chain(groups) {
                 let name = shown_name(name);
                 let place = if open.id() == self.open.id() {
                     "open"
                 } else {
                     "parked"
                 };
-                return Some(format!(
+                let why: Rc<str> = format!(
                     "The {place} roster uses this creature in “{name}”. Undo the addition or remove the creature from the roster first."
-                ));
+                ).into();
+                for id in rows.iter().flat_map(|row| row.roster_ids(None)) {
+                    protected.entry(id).or_insert_with(|| why.clone());
+                }
             }
         }
-        self.needed_for_undo(id)
+        for held in self.restorable_rosters() {
+            let why: Rc<str> = held.reason().into();
+            for &id in &held.ids {
+                protected.entry(id).or_insert_with(|| why.clone());
+            }
+        }
+        protected
     }
 
     pub fn creature_form(&self) -> Option<&CreatureDraft> {

@@ -285,7 +285,9 @@ fn offers(
             let button = kit::Button::secondary(id, "Separate")
                 .name(label.clone())
                 .density(Density::Read)
-                .on_click(page_act(cx, move |page| page.separate_copy(&copy)));
+                .on_click(app_act(cx, move |app| {
+                    app.encounters.separate_copy(&copy, app.campaigns.modules())
+                }));
             files = files.child(kit::button::file_choice(button, path, help.clone()));
         }
         let message = kit::Message::new(kit::Tone::Warning, repair.warning.clone());
@@ -295,18 +297,16 @@ fn offers(
         block = block.child(kit::secondary_text(crate::matching::CLOSE_NAMES));
     }
     for (at, creature) in unused.into_iter().enumerate() {
-        let (package, entry, name) = (creature.package, creature.entry, creature.name);
+        let name = &creature.name;
+        let words = kit::secondary_text(creature.words.clone()).min_w_0();
         let id = name_id(format!("choose-creature:{at}"));
         let button = kit::Button::quiet(id, "Choose for this campaign")
             .of_line(creature.words.clone())
             .density(Density::Read)
             .name(format!("Choose for this campaign: {name}"))
-            .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-                let app = &mut root.app;
-                app.encounters
-                    .choose_entry(&app.campaigns, package, &entry, &name);
+            .on_click(app_act(cx, move |app| {
+                app.encounters.choose_entry(&app.campaigns, &creature);
             }));
-        let words = kit::secondary_text(creature.words).min_w_0();
         let line = kit::wrapping_row().items_baseline().gap(S);
         block = block.child(line.child(words).child(button));
     }

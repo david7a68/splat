@@ -1128,7 +1128,12 @@ impl Encounters {
             .filter(|draft| draft.doc.dirty());
         let groups = self
             .editors()
-            .flat_map(Open::groups)
+            .flat_map(|open| {
+                // Recovery keeps edits to saved groups until deletion is saved.
+                let queued = open.draft.iter().flat_map(|draft| &draft.deleted);
+                open.groups()
+                    .chain(queued.filter(|group| group.baseline.is_some()))
+            })
             .filter(|group| group.dirty());
         let creatures = self.editors().filter_map(|open| open.creature.as_ref());
         let creatures = creatures.filter(|form| form.dirty());

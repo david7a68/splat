@@ -935,7 +935,7 @@ impl<W: ?Sized> Acts<W> {
             .any(|act| act.owner.as_deref() == Some(owner))
     }
 
-    fn pending_redos(&self) -> impl Iterator<Item = &Act<W>> {
+    pub fn pending_redos(&self) -> impl Iterator<Item = &Act<W>> {
         self.here
             .iter()
             .filter(|act| act.on_keys() && !act.applied() && act.live())

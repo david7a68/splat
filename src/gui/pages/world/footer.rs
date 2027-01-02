@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 /// Tells the file store the unsaved words of the whole app: no file act may break a link in them.
 pub(crate) fn protect(root: &mut SplatRoot) {
+    root.app.encounters.protect_rosters();
     let Some((campaign, _)) = world(root) else {
         return;
     };

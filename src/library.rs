@@ -75,10 +75,10 @@ pub type World = dyn Desk;
 pub trait Desk {
     fn library(&mut self) -> (&mut Library, &mut Campaigns);
     fn library_is_open(&self) -> bool;
-    /// Why an encounter, a group or its Undo still needs this creature.
+    /// Why an encounter, a group or its Undo still needs one of these creatures.
     fn draft_uses(
         &self,
-        _creature: Uuid,
+        _creatures: &[Uuid],
         _restored: &std::collections::HashSet<&Path>,
     ) -> Option<String> {
         None
@@ -495,7 +495,7 @@ impl Library {
     ) -> Result<(), String> {
         let restored = changing.iter().map(PathBuf::as_path).collect();
         let ids = retiring.ids();
-        if let Some(why) = ids.iter().find_map(|&id| desk.draft_uses(id, &restored)) {
+        if let Some(why) = desk.draft_uses(ids, &restored) {
             return Err(why);
         }
         if let Some(campaign) = desk.library().1.active_campaign()

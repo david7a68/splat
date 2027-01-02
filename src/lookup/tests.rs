@@ -2469,7 +2469,7 @@ fn a_campaign_package_shares_the_campaign_repair() {
         }
         let change = |path: &str| {
             let copy = copies.iter().find(|copy| copy.path() == path).unwrap();
-            world::new_identity(&world::texts::Texts::default(), &campaign, copy)
+            world::new_identity(&world::texts::Texts::default(), &campaign, copy, &[])
         };
         let changed = words.replace("Watch", "Gate");
         put(dir.path(), middle, &changed);
@@ -2504,7 +2504,12 @@ fn registered_package_copies_count_but_wait_for_library() {
         let group = index.duplicate_copies(item).unwrap();
         assert_eq!(group[0].count(), count);
         assert!(world::reader::separations(item, &index).is_empty());
-        let refused = world::new_identity(&world::texts::Texts::default(), &campaign, &group[0]);
+        let refused = world::new_identity(
+            &world::texts::Texts::default(),
+            &campaign,
+            &group[0],
+            &modules,
+        );
         assert!(refused.is_err_and(|why| why.contains("Library")));
         assert_eq!(
             std::fs::read_to_string(dir.path().join("Watch.md")).unwrap(),

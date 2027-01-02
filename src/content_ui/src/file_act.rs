@@ -77,6 +77,15 @@ impl WriteUndo {
         &self.0.files()[0].path
     }
 
+    /// Receipt for the inverse, taken only after the checked restore succeeds.
+    pub(crate) fn restored(&self) -> Self {
+        Self::completed(
+            self.path().to_owned(),
+            self.written().to_owned(),
+            self.replaced().to_owned(),
+        )
+    }
+
     pub fn restore_session(&self) -> Result<(), String> {
         restore(self, None, self.path()).map_err(|error| error.words(self.path()))
     }

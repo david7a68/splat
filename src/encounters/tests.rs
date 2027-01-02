@@ -2008,6 +2008,16 @@ fn a_deleted_group_goes_with_the_save_and_only_its_own_file() {
         }
         let original = desk.text(RIVALS);
         desk.page.delete_owned(group);
+        if !on_disk && in_draft {
+            let id = owl.creature.as_ref().unwrap().id.unwrap().to_string();
+            assert!(
+                desk.page
+                    .draft_uses()
+                    .iter()
+                    .any(|draft| draft.path == RIVALS && draft.words.contains(&id)),
+                "the queued group can recover its unsaved row"
+            );
+        }
         desk.saves();
         assert!(!desk.holds(RIVALS));
         desk.draft().notes.loaded("Keep the gate shut.");
@@ -5010,6 +5020,48 @@ fn npc_repair_help_follows_the_roster_without_replacing_its_stats() {
             "{help}"
         );
     }
+
+    // The linked NPC and its stats have distinct IDs. Undo of the repair must
+    // keep the NPC while either a row or its Undo still needs that ID.
+    let rows = desk.page.duplicate_repairs(&ctx);
+    let copy = &rows[0].files[0].0;
+    assert_eq!(copy.path(), "Rook.md");
+    desk.page.separate_copy(copy, &[]);
+    let separated = desk.text("Rook.md");
+    let npc = note_id(&separated).unwrap();
+    assert_ne!(npc, id);
+    desk.page.choose_destination(None);
+    desk.page.add_from_reader(npc, 1).unwrap();
+    let added = desk.draft().rows.last().unwrap().clone();
+    assert_eq!(added.npc_id(), Some(npc));
+    assert_eq!(added.creature.as_ref().unwrap().id, Some(desk.scout));
+    let undo = "Undo separate Rook.md";
+    assert!(
+        desk.undo(undo)
+            .expect("the current row needs the NPC")
+            .contains("roster")
+    );
+    assert_eq!(desk.text("Rook.md"), separated);
+    let drafts = desk.page.draft_uses();
+    let arena = drafts.iter().find(|draft| draft.path == ARENA).unwrap();
+    assert!(arena.words.contains(&npc.to_string()));
+
+    desk.page.remove_row(&added.key);
+    assert!(desk.page.row(&added.key).is_none());
+    assert!(!desk.page.open.uses(npc, None));
+    let why = desk
+        .undo(undo)
+        .expect("the removed row can still come back");
+    assert!(why.contains("removed row"), "{why}");
+    assert_eq!(desk.text("Rook.md"), separated);
+    assert_eq!(desk.back(), None);
+    assert_eq!(desk.page.row(&added.key), Some(&added));
+    desk.saves();
+    desk.read();
+    let saved = desk.page.snapshot.as_ref().unwrap();
+    assert!(saved.file_uses(npc));
+    assert!(saved.file_uses(desk.scout));
+    assert_eq!(desk.text("Rule.md"), rule);
 }
 
 #[test]
@@ -7708,7 +7760,7 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         .unwrap();
     let scout = desk.text("Scout.md");
     desk.remove("Scout.md");
-    desk.page.separate_copy(twin);
+    desk.page.separate_copy(twin, &[]);
     assert_eq!(
         desk.text("Twin.md"),
         scout,
@@ -7719,7 +7771,7 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
     let changed = scout.replace("splat_name: Scout", "splat_name: Corin");
     assert_ne!(changed, scout);
     desk.write("Twin.md", &changed);
-    desk.page.separate_copy(twin);
+    desk.page.separate_copy(twin, &[]);
     assert_eq!(desk.text("Twin.md"), changed);
     assert!(desk.page.take_refusal().unwrap().contains("Twin.md"));
 
@@ -7768,11 +7820,50 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
     }
     desk.write(ARENA, &saved);
     let copy = check(&mut desk);
-    desk.page.separate_copy(&copy);
+    desk.page.separate_copy(&copy, &[]);
     assert_ne!(
         Entry::parse("Scout.md", &desk.text("Scout.md")).unwrap().id,
         id
     );
+    let separated = desk.text("Scout.md");
+    let guard_words = desk.text("Guard.md") + "A later patrol.\n";
+    desk.write("Guard.md", &guard_words);
+    assert_eq!(desk.undo("Undo separate Scout.md"), None);
+    assert_eq!(desk.text("Scout.md"), scout);
+    assert_eq!(desk.text("Twin.md"), rule);
+    let redo = desk
+        .page
+        .acts
+        .next(true)
+        .expect("Redo the finder separation");
+    assert_eq!(
+        acts::undo(&mut desk.page, |page| &mut page.acts, redo.id),
+        None
+    );
+    assert_eq!(desk.text("Scout.md"), separated, "Redo reuses the new ID");
+    assert_eq!(desk.text("Guard.md"), guard_words);
+
+    // The old link never held the new ID. A row saved with it blocks Undo.
+    let assigned = note_id(&separated).unwrap();
+    let updated = saved.replace(&path, &format!("[[{assigned}]]"));
+    desk.write(ARENA, &updated);
+    let why = desk.undo("Undo separate Scout.md").unwrap();
+    assert!(why.contains(ARENA), "{why}");
+    assert_eq!(desk.text("Scout.md"), separated);
+    assert_eq!(desk.text(ARENA), updated);
+    desk.write(ARENA, &saved);
+    assert_eq!(desk.undo("Undo separate Scout.md"), None);
+    let redo = desk.page.acts.next(true).unwrap();
+    desk.write("Arrival.md", &separated);
+    let why = acts::undo(&mut desk.page, |page| &mut page.acts, redo.id).unwrap();
+    assert!(why.contains("Arrival.md"), "{why}");
+    assert_eq!(desk.text("Scout.md"), scout);
+    assert_eq!(desk.text("Arrival.md"), separated);
+    desk.remove("Arrival.md");
+    desk.page.separate_copy(&copy, &[]);
+    let separated = desk.text("Scout.md");
+    let fresh = note_id(&separated).unwrap();
+    assert_ne!(fresh, id);
     desk.read();
     desk.open(ARENA);
     let key = desk.draft().rows[0].key.clone();
@@ -7784,6 +7875,129 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         Some(guard)
     );
     assert_eq!(desk.text("Twin.md"), rule);
+
+    // Back parks the row with its editor. Undo cannot retire its new ID.
+    let arena = desk.draft().id;
+    assert_eq!(desk.page.add_creature(Roster::Encounter, fresh, true), None);
+    desk.page.leave();
+    assert!(desk.page.waiting[&arena].uses(fresh, None));
+    assert!(
+        desk.undo("Undo separate Scout.md")
+            .unwrap()
+            .contains("roster")
+    );
+    assert_eq!(desk.text("Scout.md"), separated);
+    assert_eq!(desk.text("Guard.md"), guard_words);
+}
+
+#[test]
+fn a_finder_choice_replays_only_its_package_row() {
+    let mut desk = Desk::new();
+    let settings = tempfile::tempdir().unwrap();
+    let mut campaigns = Campaigns::at(settings.path().join("settings.json"));
+    campaigns.open_for_test(&desk.active);
+    let shelf = tempfile::tempdir().unwrap();
+    let manifest = crate::library::note_text("Marsh", "package", Some("marsh"));
+    fs::write(shelf.path().join("Package.md"), &manifest).unwrap();
+    let ids = ["East", "West"].map(|side| {
+        let folder = shelf.path().join(side);
+        fs::create_dir(&folder).unwrap();
+        creature(&folder, "Fenling")
+    });
+    campaigns
+        .register_module(Module {
+            id: note_id(&manifest).unwrap(),
+            name: "Marsh".into(),
+            path: shelf.path().into(),
+        })
+        .unwrap();
+    desk.page.refresh_now(&desk.active, campaigns.modules());
+    let index = crate::lookup::ContentIndex::load(campaigns.modules(), Some(&desk.active)).unwrap();
+    let ctx = StateContext::new();
+    ctx.set(crate::requests::LINK_INDEX, Arc::new(index));
+    desk.page.new_encounter();
+    desk.page.search = "fenling".into();
+    desk.page.results(Roster::Encounter, &Filter::default());
+    let offered = desk.page.unused_creatures(&ctx);
+    assert_eq!(offered.len(), 2);
+    let choice = &offered[0];
+    let file = "Campaign.md";
+    let before = desk.text(file);
+    let extra = shelf.path().join("Package copy.md");
+    fs::write(&extra, &manifest).unwrap();
+    desk.page.choose_entry(&campaigns, choice);
+    let why = desk.page.take_refusal().expect("two manifests at Choose");
+    assert!(why.contains("one package file"), "{why}");
+    assert_eq!(desk.text(file), before);
+    fs::remove_file(&extra).unwrap();
+    desk.page.choose_entry(&campaigns, choice);
+    let chosen = desk.text(file);
+    assert_ne!(chosen, before);
+    let selected =
+        |desk: &Desk| ids.map(|id| desk.page.snapshot.as_ref().unwrap().creature(id).is_some());
+    let used = selected(&desk);
+    assert_ne!(used[0], used[1]);
+    let outside = |text: &str| text.replacen("---\n", "---\n# A later edit.\n", 1);
+    let later = outside(&chosen);
+    assert_ne!(later, chosen);
+    desk.write(file, &later);
+    desk.page.rename("Still preparing");
+    let undo = format!("Undo choose {}", choice.name);
+    fs::write(&extra, &manifest).unwrap();
+    let why = desk.undo(&undo).expect("two manifests at Undo");
+    assert!(why.contains("one package file"), "{why}");
+    assert_eq!(desk.text(file), later);
+    fs::remove_file(&extra).unwrap();
+    assert_eq!(desk.undo(&undo), None);
+    assert_eq!(desk.text(file), outside(&before));
+    assert_eq!(selected(&desk), [false, false]);
+    let redo = desk
+        .page
+        .acts
+        .next(true)
+        .expect("Redo the finder package choice");
+    assert_eq!(
+        acts::undo(&mut desk.page, |page| &mut page.acts, redo.id),
+        None
+    );
+    assert_eq!(desk.text(file), later);
+    assert_eq!(selected(&desk), used);
+    assert_eq!(desk.draft().name, "Still preparing");
+    let side = if used[0] { "East" } else { "West" };
+    assert_eq!(choice.name, format!("Fenling · {side}/"));
+    assert_ne!(choice.name, offered[1].name);
+
+    assert_eq!(desk.undo(&undo), None);
+    fs::write(&extra, &manifest).unwrap();
+    let why = desk.redo_ledger().expect("two manifests at Redo");
+    assert!(why.contains("one package file"), "{why}");
+    assert_eq!(desk.text(file), outside(&before));
+    fs::remove_file(&extra).unwrap();
+
+    // A sync copy now claims the selected ID. It cannot become the Redo target.
+    desk.page.choose_entry(&campaigns, choice);
+    assert_eq!(selected(&desk), used);
+    assert_eq!(desk.undo(&undo), None);
+    let redo = desk.page.acts.next(true).unwrap();
+    let chosen_file = shelf.path().join(side).join("Fenling.md");
+    fs::copy(chosen_file, shelf.path().join("Arrival.md")).unwrap();
+    let why = acts::undo(&mut desk.page, |page| &mut page.acts, redo.id).unwrap();
+    assert!(why.contains("Fenling.md"), "{why}");
+    assert_eq!(desk.text(file), outside(&before));
+    assert_eq!(desk.draft().name, "Still preparing");
+
+    // A draft that now uses this choice keeps it in the campaign.
+    fs::remove_file(shelf.path().join("Arrival.md")).unwrap();
+    desk.page.choose_entry(&campaigns, choice);
+    assert_eq!(selected(&desk), used);
+    let chosen = desk.text(file);
+    let id = if used[0] { ids[0] } else { ids[1] };
+    assert_eq!(desk.page.add_creature(Roster::Encounter, id, true), None);
+    assert!(desk.page.open.uses(id, None));
+    let why = desk.undo(&undo).expect("the draft needs the choice");
+    assert!(why.contains("roster"), "{why}");
+    assert_eq!(desk.text(file), chosen);
+    assert!(desk.page.open.uses(id, None));
 }
 
 impl Snapshot {
