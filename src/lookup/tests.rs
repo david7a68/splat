@@ -1325,6 +1325,16 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     load::WHILE_READING.set(Some(Box::new(move || std::fs::rename(from, to).unwrap())));
     let late = Arc::new(missing).checked().unwrap();
     assert_eq!(late.timeline_folder.as_deref(), Some(away.path()));
+    // The same while Splat follows a change to one note.
+    std::fs::rename(away.path(), &moved).unwrap();
+    let parted = load(&campaign);
+    put(dir.path(), "Tide.md", "# Tide\n\nIt is high.\n");
+    let Changed::Notes(files) = parted.changed_on_disk(None).0 else {
+        panic!("one note changed");
+    };
+    std::fs::rename(&moved, away.path()).unwrap();
+    let followed = parted.follow_files(&files).unwrap();
+    assert_eq!(followed.timeline_folder.as_deref(), Some(away.path()));
     std::fs::rename(away.path(), &moved).unwrap();
     let missing = load(&campaign);
     std::fs::rename(&moved, away.path()).unwrap();

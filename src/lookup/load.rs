@@ -822,9 +822,10 @@ impl ContentIndex {
     }
 
     pub(super) fn follow_files(&self, files: &BTreeSet<FileId>) -> Result<Self, String> {
+        // The session folder can come while the files are read.
         match self.follow_in_place(files) {
-            Some(next) => Ok(next),
-            None => Self::load_after(&self.modules, self.campaign.as_ref(), Some(self)),
+            Some(next) if !next.session_folder_came() => Ok(next),
+            _ => Self::load_after(&self.modules, self.campaign.as_ref(), Some(self)),
         }
     }
 
@@ -857,9 +858,7 @@ impl ContentIndex {
                 && path == crate::session_notes::TEMPLATES
             {
                 next.template_hints = self.read_templates();
-                if self.session_folder_came()
-                    || self.template_hints.catalogue != next.template_hints.catalogue
-                {
+                if self.template_hints.catalogue != next.template_hints.catalogue {
                     return None;
                 }
                 continue;
