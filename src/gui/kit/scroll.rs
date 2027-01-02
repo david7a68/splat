@@ -211,10 +211,13 @@ pub(super) fn barred<E: ScrollableElement>(
         super::on_paint(move |bounds, window, _| {
             let view = bar.viewport_bounds();
             let mut hides = bar.content_size() - view.size;
-            // The empty space at the end hides nothing.
-            hides.height -= bar.state.empty.get();
             match axis {
-                gpui::Axis::Vertical => hides.width = px(0.),
+                gpui::Axis::Vertical => {
+                    hides.width = px(0.);
+                    if hides.height > px(0.) {
+                        hides.height = bar.hidden_height(hides.height);
+                    }
+                }
                 gpui::Axis::Horizontal => hides.height = px(0.),
             }
             if bounds.intersects(&window.content_mask().bounds) {
@@ -283,20 +286,21 @@ impl<H: ScrollbarHandle> Bar<H> {
         size
     }
 
-    /// The column cannot show all its content at one time.
-    fn has_more(&self) -> bool {
-        let hides = self.whole_size().height - self.viewport_bounds().size.height;
-        hides > self.state.empty.get() + UNSEEN
+    /// Only the part of the empty end still below the view can be left out.
+    /// Once the end scrolls into view, all the hidden rows are above it.
+    fn hidden_height(&self, overflow: Pixels) -> Pixels {
+        let above = -self.offset().y;
+        (overflow - self.state.empty.get()).max(above).max(px(0.))
     }
 
     /// Words are out of sight: below the column, above it, or under a result (`under`).
     fn hides_words(&self, under: bool, window: &Window, cx: &App) -> bool {
         let view = self.viewport_bounds();
-        let hides = self.whole_size().height - view.size.height;
-        let covered = under.then(|| super::results::over(view, window, cx));
-        let covered = covered.unwrap_or_default();
-        -self.offset().y > UNSEEN
-            || hides > UNSEEN && hides + covered > self.state.empty.get() + UNSEEN
+        let mut overflow = self.whole_size().height - view.size.height;
+        if under && overflow > UNSEEN {
+            overflow += super::results::over(view, window, cx);
+        }
+        self.hidden_height(overflow) > UNSEEN
     }
 }
 
@@ -315,12 +319,11 @@ impl<H: ScrollbarHandle> ScrollbarHandle for Bar<H> {
 
     fn content_size(&self) -> gpui::Size<Pixels> {
         let mut size = self.whole_size();
-        let above = -self.offset().y;
         let view = self.viewport_bounds().size.height;
         if self.state.dragged.borrow().get() {
             // A bar that goes away does not see the release, and its list stays in the drag.
             size.height = size.height.max(view + px(1.));
-        } else if above <= UNSEEN && !self.has_more() {
+        } else if self.hidden_height(size.height - view) <= UNSEEN {
             size.height = view;
         }
         size

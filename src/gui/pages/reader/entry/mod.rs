@@ -786,7 +786,11 @@ impl Out<'_> {
         let Some(entry) = &self.text.entry else {
             return;
         };
-        self.push(kit::gap(M));
+        // A World editor can have an Undo below its last control. The rule
+        // already leaves a gap before the folded sections.
+        if self.view.layout != Layout::Editor {
+            self.push(kit::gap(M));
+        }
         if let Some(words) = &self.text.source_text {
             let id = self.next_id("source-text");
             let markdown = self.document_of(kit::Markdown::new(id, words.clone()));

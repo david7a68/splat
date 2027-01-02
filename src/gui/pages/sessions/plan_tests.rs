@@ -3105,7 +3105,35 @@ fn an_edited_repeat_leaves_the_choice_with_the_dm() {
             shell.expect_unclipped(only);
             shell.expect_no_target(start, "only dawn remains");
             shell.expect_contains("Ended · Round 1");
+            shell.expect_text("On the Timeline".into());
             shell.capture_step("plan-edited-repeat__removed");
+            let [minimum, narrow, compact, desktop, tall, full] = [
+                (960., 640.),
+                (960., 1080.),
+                (1200., 800.),
+                (1920., 1080.),
+                (1920., 2160.),
+                (3840., 2160.),
+            ]
+            .map(|(w, h)| {
+                shell.resize(w, h);
+                shell.capture_layout("plan-repeat-warning");
+                let message = shell
+                    .text_bounds(|s| s.contains(warning))
+                    .expect("fight warning");
+                let rest = shell.expect_unclipped("Rest");
+                let event = shell.expect_text("On the Timeline".into());
+                assert!(message.bottom() <= event.top());
+                let beside = message.left() >= rest.right() && message.top() < rest.bottom();
+                let note = shell.expect_unclipped("Note text");
+                let columns = note.left() >= message.right();
+                (beside, note.size.height, columns)
+            });
+            assert!(!minimum.0 && !narrow.0 && compact.0);
+            assert!(!compact.2 && desktop.2 && tall.2 && full.2);
+            assert!(minimum.1 < narrow.1 && compact.1 < desktop.1 && desktop.1 < tall.1);
+            assert!(tall.1 <= full.1);
+            shell.resize(1200., 800.);
         } else if mark.is_empty() {
             shell.expect_contains(warning);
             shell.expect_unclipped("Start fight: 1 · Shrine of Cinders");
@@ -3439,6 +3467,10 @@ fn a_copied_carry_map_does_not_hide_local_fights() {
     let changed = saved(&mut shell);
     assert!(changed.contains(&setup.to_string()));
     shell.expect_contains("carried_parts");
+    let warning = shell
+        .text_bounds(|s| s.contains("carried_parts"))
+        .expect("the property to check");
+    assert!(warning.top() >= shell.expect_unclipped("Rest").bottom());
     shell.capture_step("plan-warning-copy__session");
     shell.expect_unclipped("More actions for Bridge Ambush");
     shell.expect_no_target(
