@@ -17,7 +17,6 @@ pub mod auth {
 mod commands;
 #[cfg(test)]
 mod content_integration_tests;
-#[allow(dead_code, reason = "the page in the next change shows it")]
 mod earlier;
 #[cfg(test)]
 mod fixtures;
@@ -389,15 +388,17 @@ enum SettingsTab {
     #[default]
     Account,
     Recording,
+    Earlier,
 }
 
 impl SettingsTab {
-    const ALL: [Self; 2] = [Self::Account, Self::Recording];
+    const ALL: [Self; 3] = [Self::Account, Self::Recording, Self::Earlier];
 
     fn label(self) -> &'static str {
         match self {
             Self::Account => "Campaigns and account",
             Self::Recording => "Recording and processing",
+            Self::Earlier => "Earlier versions",
         }
     }
 }

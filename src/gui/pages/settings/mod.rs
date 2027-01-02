@@ -1,6 +1,9 @@
 pub(crate) mod account;
 mod archives;
 pub(crate) mod campaign_list;
+pub(crate) mod earlier;
+#[cfg(test)]
+mod earlier_tests;
 mod recording;
 #[cfg(test)]
 mod tests;
@@ -14,6 +17,7 @@ use gpui::{
 #[derive(Default)]
 pub struct State {
     archives: Option<archives::Cleanup>,
+    pub(crate) earlier: earlier::State,
     scan: Option<archives::Scan>,
     account_question: Option<account::Question>,
 
@@ -55,7 +59,7 @@ pub(crate) fn revealed(root: &mut SplatRoot, which: Reveal, element: AnyElement)
 
 pub(crate) fn save_key(root: &mut SplatRoot) {
     match root.app.settings_tab {
-        crate::SettingsTab::Account => {}
+        crate::SettingsTab::Account | crate::SettingsTab::Earlier => {}
         crate::SettingsTab::Recording => recording::save(root),
     }
 }
@@ -74,6 +78,7 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         campaign_list::commit(root);
     }
     archives::poll(root, kit::menu::any_open(window, cx));
+    earlier::poll(root);
 }
 
 pub(crate) fn footer(root: &SplatRoot, list: bool, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {

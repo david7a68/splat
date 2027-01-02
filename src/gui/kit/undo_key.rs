@@ -26,6 +26,7 @@ enum Site {
     CampaignForm,
     InCampaign(CampaignTab),
     DraftReview,
+    Earlier,
     Fight,
     CampaignList,
 }
@@ -199,6 +200,12 @@ impl Site {
             }
             InCampaign(tab) => (Campaign.name(), campaign(tab)),
             DraftReview => ("Discarded drafts", false),
+            Earlier => (
+                "Earlier versions",
+                app.page == Settings
+                    && app.settings_tab == SettingsTab::Earlier
+                    && root.pages.settings.earlier.shows(owner),
+            ),
         }
     }
 }
@@ -314,6 +321,7 @@ stores! { |r, q|
     InCampaign(CampaignTab::Packages) => q.visit(&mut r.app.campaign_content, |s| &mut s.acts),
     On(Settings) => q.visit(&mut r.app.processing, |s| &mut s.acts),
     DraftReview => q.visit(r, |s| &mut s.draft_review.acts),
+    Earlier => q.visit(r, |s| &mut s.pages.settings.earlier.acts),
 }
 
 #[derive(Default)]

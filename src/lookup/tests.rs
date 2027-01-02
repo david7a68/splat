@@ -1287,7 +1287,9 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         "# Tide\n"
     );
     std::fs::rename(&moved, away.path()).unwrap();
+    assert_eq!(missing.timeline_folder, None);
     let back = Arc::new(missing).checked().unwrap();
+    assert_eq!(back.timeline_folder.as_deref(), Some(away.path()));
     assert_eq!(preview(&back).unwrap(), "NPCs/Rowan.md");
     assert!(make().unwrap().text().contains("## The quay"));
     let invalid = splat::content::formats::patch_model(&saved, &[(field, Some(7.into()))]).unwrap();

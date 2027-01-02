@@ -18,6 +18,7 @@ use std::rc::Rc;
 pub struct DraftComparison {
     id: ElementId,
     texts: [SharedString; 2],
+    headings: [&'static str; 2],
     source: bool,
     file_first: bool,
     compare: fn([&str; 2]) -> Aligned,
@@ -32,13 +33,14 @@ impl DraftComparison {
         Self {
             id: id.into(),
             texts: [draft.into(), disk.into()],
+            headings: ["Your draft", "In the file now"],
             source: false,
             file_first: false,
             compare: aligned,
         }
     }
 
-    properties! { source, file_first, compare(fn([&str; 2]) -> Aligned), }
+    properties! { headings([&'static str; 2]), source, file_first, compare(fn([&str; 2]) -> Aligned), }
 }
 
 struct Kept {
@@ -148,7 +150,7 @@ impl RenderOnce for DraftComparison {
         let mut headings = flex_row().gap(S).pr(SCROLL_BAR_WIDTH);
         let order = if self.file_first { [1, 0] } else { [0, 1] };
         for side in order {
-            let heading = ["Your draft", "In the file now"][side];
+            let heading = self.headings[side];
             let words = text(Type::Label, colors().text, heading).truncate();
             let words = words.flex_1().min_w_0();
             let mut column = flex_row().items_center().flex_1().min_w_0().gap(XS);

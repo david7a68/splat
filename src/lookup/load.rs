@@ -795,7 +795,10 @@ impl ContentIndex {
                 && path == crate::session_notes::TEMPLATES
             {
                 next.template_hints = self.read_templates();
-                if self.template_hints.catalogue != next.template_hints.catalogue {
+                // A drive or a sync can bring the session folder after the first reading.
+                let came = self.timeline_folder.is_none()
+                    && self.template_folder.current(campaign).is_ok();
+                if came || self.template_hints.catalogue != next.template_hints.catalogue {
                     return None;
                 }
                 continue;
