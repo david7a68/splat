@@ -2760,6 +2760,71 @@ fn a_linked_copy_names_the_host_and_both_campaign_files() {
 }
 
 #[test]
+fn linked_copies_name_the_package_folder_through_undo() {
+    let mut bench = Bench::new(&[]);
+    let guard = rule("Guard");
+    let id = note_id(&guard).unwrap();
+    outside::create(bench.campaign.path.join("East/Guard.md"), &guard).unwrap();
+    let books = ["north", "south"].map(|side| {
+        let module = create_module(&bench.dir.path().join(side), "Book", side).unwrap();
+        let guide = rule("Guide") + &format!("See [[{id}]].\n");
+        fs::write(module.path.join("Guide.md"), &guide).unwrap();
+        bench.campaigns.register_module(module.clone()).unwrap();
+        (side, module, guide)
+    });
+    bench.frame();
+    let index = ContentIndex::load(&[], Some(&bench.campaign)).unwrap();
+    for (side, module, _) in &books {
+        let owner = OwnerKey::Package(module.id);
+        let at = bench.library.file_at(owner, "Guide.md").unwrap();
+        bench.library.press(at);
+        let links = bench.library.campaign_links(&index);
+        let link = links.iter().find(|link| link.0 == id).expect("Guard");
+        let place = format!("Book · {side}");
+        assert!(
+            link.1.contains(&format!("Copy to {place}/Guard.md")),
+            "{links:?}"
+        );
+        assert_eq!(link.2, format!("Copy East/Guard.md to {place}"));
+        bench.library.copy_linked(id, &bench.campaigns);
+        bench.frame();
+        let action = format!("Copied East/Guard.md to {place}/Guard.md and updated Guide.md.");
+        assert!(
+            bench
+                .library
+                .acts
+                .newest_first()
+                .any(|act| act.words == action)
+        );
+    }
+    let [(_, north, original), (_, south, other)] = books;
+    let south_guide = fs::read_to_string(south.path.join("Guide.md")).unwrap();
+    assert_ne!(south_guide, other);
+    let copy = south.path.join("Guard.md");
+    let saved = fs::read(&copy).unwrap();
+    assert!(north.path.join("Guard.md").exists());
+    assert_eq!(
+        bench.undo("Undo copy East/Guard.md to Book · north/Guard.md"),
+        None
+    );
+    assert!(!north.path.join("Guard.md").exists());
+    assert_eq!(
+        fs::read_to_string(north.path.join("Guide.md")).unwrap(),
+        original
+    );
+    assert_eq!(
+        fs::read_to_string(south.path.join("Guide.md")).unwrap(),
+        south_guide
+    );
+    assert_eq!(fs::read(copy).unwrap(), saved);
+    assert!(
+        bench
+            .undos()
+            .contains(&"Undo copy East/Guard.md to Book · south/Guard.md")
+    );
+}
+
+#[test]
 fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     let mut bench = Bench::new(&[]);
     let guard = rule("Night Watch");
@@ -5570,9 +5635,12 @@ fn a_sorted_list_keeps_what_the_dm_reads_and_puts_a_missing_fact_last() {
         );
         row.line.facts()
     };
-    assert_eq!(shrub(&mut bench), "CR 0 · AC 9 · HP 10 · Plant · Small");
+    assert_eq!(shrub(&mut bench), "CR 0 · AC 9 · Max HP 10 · Plant · Small");
     bench.library.sort_by(Some(Fact::Of(Facet::Habitat)));
-    assert_eq!(shrub(&mut bench), "Forest · CR 0 · AC 9 · HP 10 · Plant");
+    assert_eq!(
+        shrub(&mut bench),
+        "Forest · CR 0 · AC 9 · Max HP 10 · Plant"
+    );
 }
 
 #[test]
@@ -5894,6 +5962,13 @@ fn a_row_names_the_end_of_its_folder_that_no_other_file_has() {
         assert_eq!(bo.full(), source);
         marked(bo, book);
     }
+    // The two books have one title. The folder identifies the edition.
+    let other = loaded.owners[1].clone();
+    loaded.push(Note::read(other, "East/Ada.md", rule("Ada")));
+    let place = (Scope::Uses, Section::Rules);
+    let row = loaded.row_line(0, (place, None), None);
+    assert_eq!(row.folder.as_deref(), Some("Book One/East/"));
+    assert!(!row.needs_source, "a repeated title crowds out the edition");
 }
 
 #[test]

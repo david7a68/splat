@@ -35,7 +35,7 @@ impl Fact {
     pub fn label(self) -> &'static str {
         match self {
             Armor => "AC",
-            Hits => "HP",
+            Hits => "Max HP",
             Of(Facet::Challenge) => "CR",
             Of(facet) => facet.label(),
         }
@@ -121,7 +121,7 @@ pub fn kept(facts: &[Fact], sorted: Option<Fact>) -> impl Iterator<Item = Fact> 
     sorted.into_iter().chain(others)
 }
 
-/// `CR 3 · AC 15 · HP 52 · Monstrosity · Large`, after the kind when `named`, and the facts that the
+/// `CR 3 · AC 15 · Max HP 52 · Monstrosity · Large`, after the kind when `named`, and the facts that the
 /// line has no room for.
 pub(super) fn line(
     entry: &Entry,

@@ -242,11 +242,15 @@ fn gallery_layouts() {
             message.left(),
             "wrapped menu at the text edge"
         );
+        shell.scroll_into_view("Change the players");
         shell.scroll_into_view("Add Lina to the roster");
         shell.expect_unclipped("Add Lina to the roster");
         shell.capture_layout("gallery-roster");
+        // Start above the example so the whole reason scrolls into view.
+        shell.scroll_into_view("Change the players");
         let name = "Copy text · Redo failed · Added text card. Follow the river at dusk.";
         shell.scroll_into_view(name);
+        shell.expect_unclipped("Redo failed · Added text card. Follow the river at dusk.");
         let copy = shell.expect_unclipped(name);
         shell.expect_unclipped("label:Copy text");
         shell.capture_layout("gallery-redo-copy");

@@ -328,7 +328,9 @@ fn dismiss(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
     if kit::menu::any_open(window, cx) || kit::dialog::any_open(window, cx) {
         return cx.propagate();
     }
-    if !library.dismiss_links() {
+    if library.dismiss_links() {
+        kit::pane_step::leave(&root.focus, window, cx);
+    } else {
         match library.form {
             Form::Closed => return cx.propagate(),
             Form::Packages if library.package.naming => library.package.naming = false,
@@ -393,15 +395,15 @@ fn body(
         };
     }
     let list_min = 220.;
-    let reader_min = match root.side_width(window, cx) {
-        Some(_) => READER_MIN + gutter,
-        None => 260.,
-    }
-    .min(rest - list_min);
+    let (reader_min, preferred) = match root.side_width(window, cx) {
+        Some(_) => (READER_MIN + gutter, list_min),
+        None => (260., f32::from(list::preferred_width(compact))),
+    };
+    let reader_min = reader_min.min(rest - list_min);
     let list_limit = rest - gutter - f32::from(super::reader::entry::LibraryWidth::pair());
     let list_limit = list_limit.clamp(420., crate::design::LIST_MEASURE);
     let list_width = (rest * 0.38)
-        .clamp(list_min, list_limit)
+        .clamp(preferred, list_limit)
         .min(rest - reader_min);
     let widest = width - list_width - reader_min;
     let sections_max = match compact {

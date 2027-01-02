@@ -303,16 +303,22 @@ impl Found {
     }
 
     /// The fact that the search found, when the name does not hold the words.
-    pub fn matched_fact(&self, loaded: &Loaded, at: usize) -> Option<(&'static str, String)> {
+    pub fn matched_fact(
+        &self,
+        loaded: &Loaded,
+        at: usize,
+    ) -> Option<(&'static str, String, std::ops::Range<usize>)> {
         let terms = self.answer.as_ref()?.words(number(at));
-        let found = |text: &str| crate::matching::first_found(text, &terms).is_some();
-        if found(loaded.notes[at].name()) {
+        let found = |text: &str| crate::matching::first_found(text, &terms);
+        if found(loaded.notes[at].name()).is_some() {
             return None;
         }
         let facts = loaded.index().facets[at].as_ref()?;
         Facet::ALL.into_iter().find_map(|facet| {
-            let value = facts.values(facet).find(|value| found(value))?;
-            Some((facet.label(), value.to_owned()))
+            facts.values(facet).find_map(|value| {
+                let hit = found(value)?;
+                Some((facet.label(), value.to_owned(), hit))
+            })
         })
     }
 
