@@ -5917,29 +5917,28 @@ fn loot_names_the_row_of_each_creature_with_the_same_name() {
     assert_eq!(held(&mut shell), both);
 }
 
-#[test]
-fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
+// The folder, the file and the words a narrow Library column must keep.
+type LootFile = (&'static str, &'static str, &'static str);
+
+fn loot_file_layouts(cases: &[(&str, &str, &[LootFile])]) {
     use crate::gui::harness::layouts;
     use crate::library::{Scope, Section};
 
     const FIELD: &str = "Add loot to the encounter";
-    const TAIL: &str = "Salvage found during the third watch/Guardhouse";
-    // The folder, the file and the words a narrow Library column must keep.
-    type Entry = (&'static str, &'static str, &'static str);
-    let check = |shell: &mut Shell, capture: &str, tail: &str, files: &[Entry]| {
+    let check = |shell: &mut Shell, capture: &str, tail: &str, files: &[LootFile]| {
         let root = shell.campaign().path;
         let folders = !files[0].0.is_empty();
-        let target = |(folder, file, _): Entry| {
+        let target = |(folder, file, _): LootFile| {
             let folder = if folders { folder } else { "Northern coast" };
             let file = if file.is_empty() { "Glimmer" } else { file };
             format!("Items/{folder}/{tail}/{file}")
         };
-        let hint = |(folder, file, _): Entry| match (folder, file) {
+        let hint = |(folder, file, _): LootFile| match (folder, file) {
             ("", _) => format!("{file}.md"),
             (_, "") => format!("…/{folder}/{tail}/"),
             _ => format!("…/{folder}/{tail}/{file}.md"),
         };
-        let visible = |drawn: String, (folder, file, cue): Entry, library: bool| {
+        let visible = |drawn: String, (folder, file, cue): LootFile, library: bool| {
             if folders {
                 let expected = if library || folder.ends_with(cue) {
                     cue
@@ -5997,6 +5996,16 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
             if shell.size().width >= px(1920.) {
                 assert_eq!(drawn, whole, "the whole detail fits on a desktop");
             }
+            if !folders {
+                let kept = drawn.strip_prefix('…').unwrap_or(&drawn);
+                let omitted = whole
+                    .strip_suffix(kept)
+                    .expect("the facts nearest the file");
+                assert!(
+                    omitted.is_empty() || omitted.ends_with(" · "),
+                    "cut through a fact before the file: {drawn} in {whole}"
+                );
+            }
             visible(drawn, item, false);
             button
         };
@@ -6012,8 +6021,28 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
             let (words, detail) = shell.unique_text(|words, _| words.contains(&path)).unwrap();
             assert!(words.contains("Magic item · Rare · Campaign"));
             shell.hint_at(detail.center(), &words);
-            let hints = shell.texts().into_iter().filter(|(text, _)| *text == words);
-            assert_eq!(hints.count(), 2, "the detail and its full hover hint");
+            let hints: Vec<_> = shell
+                .texts()
+                .into_iter()
+                .filter(|(text, _)| *text == words)
+                .collect();
+            assert_eq!(hints.len(), 2, "the detail and its full hover hint");
+            // The tip is drawn after the label.
+            let tip = hints[1].1;
+            for &item in files {
+                let label = title(item);
+                let open = shell.expect_unclipped(&format!("Open {label} in Lookup"));
+                let add = shell.expect_unclipped(&format!("Add {label} to loot"));
+                let file = hint(item);
+                let (_, line) = shell
+                    .unique_text(|words, at| words.starts_with(&file) && at != tip)
+                    .expect("the detail under this title");
+                let choice = open.union(&add).union(&line);
+                assert!(
+                    !tip.intersects(&choice),
+                    "the file hint {tip:?} covers {label} at {choice:?}"
+                );
+            }
             shell.capture_step(&format!("{capture}__hint"));
         }
         if folders || shell.size().width == px(1200.) {
@@ -6091,13 +6120,32 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
         }
         panel.size
     };
+    for &(capture, tail, files) in cases {
+        let widths = layouts(capture, Seed::Loot, |shell| {
+            check(shell, capture, tail, files)
+        });
+        assert!(widths.compact.width > widths.minimum.width);
+        assert!(
+            widths.desktop.height > widths.compact.height
+                && widths.full_4k.height > widths.desktop.height
+        );
+    }
+}
+
+#[test]
+fn same_named_loot_keeps_whole_facts_before_the_file() {
+    loot_file_layouts(&[(
+        "loot-files",
+        "Salvage found during the third watch/Guardhouse",
+        &[("", "Glimmer at night", ""), ("", "Glimmer", "")],
+    )]);
+}
+
+#[test]
+fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
+    const TAIL: &str = "Salvage found during the third watch/Guardhouse";
     // Equal titles appear in the order of the stable ids above.
-    let cases: &[(&str, &str, &[Entry])] = &[
-        (
-            "loot-files",
-            TAIL,
-            &[("", "Glimmer at night", ""), ("", "Glimmer", "")],
-        ),
+    loot_file_layouts(&[
         (
             "loot-coasts",
             TAIL,
@@ -6132,17 +6180,7 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
                 ),
             ],
         ),
-    ];
-    for &(capture, tail, files) in cases {
-        let widths = layouts(capture, Seed::Loot, |shell| {
-            check(shell, capture, tail, files)
-        });
-        assert!(widths.compact.width > widths.minimum.width);
-        assert!(
-            widths.desktop.height > widths.compact.height
-                && widths.full_4k.height > widths.desktop.height
-        );
-    }
+    ]);
 }
 
 /// The item browser: its quantity, its filter and its link are those of the saved line.

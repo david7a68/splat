@@ -250,6 +250,38 @@ pub fn forget_on_move() -> impl IntoElement {
     })
 }
 
+/// The rows of one list in this frame. A short list can leave room below
+/// its last match. A long list contributes only the part in view.
+#[derive(Default)]
+pub struct ChoiceBounds(Visible);
+
+impl ChoiceBounds {
+    pub fn row(&self, row: gpui::Div) -> gpui::Div {
+        let area = self.0.clone();
+        row.relative()
+            .child(super::on_prepaint(move |bounds, window, _| {
+                let visible = bounds.intersect(&window.content_mask().bounds);
+                if visible.size.height > Pixels::ZERO {
+                    let previous = area.get();
+                    area.set(if previous.size.height > Pixels::ZERO {
+                        previous.union(&visible)
+                    } else {
+                        visible
+                    });
+                }
+            }))
+    }
+
+    pub(super) fn hint(&self, words: SharedString) -> Rc<ChoiceHint> {
+        Rc::new(ChoiceHint {
+            words,
+            row: self.0.clone(),
+            after: Some(Pixels::ZERO),
+            cut: Cell::new(false),
+        })
+    }
+}
+
 /// All labels of one choice report to the same hint during prepaint. The passive
 /// layer runs after the labels, when we know whether any of them lost words.
 pub(super) struct ChoiceHint {

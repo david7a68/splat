@@ -488,7 +488,7 @@ pub(in crate::gui::kit) enum CutHint {
     /// One part of a line that needs the other part to identify it.
     Together(SharedString),
     /// Keep the identifying parts of a path before the other detail.
-    File(usize),
+    File(Range<usize>, Option<Rc<kit::tooltip::ChoiceHint>>),
     /// The button supplies the full hint and accessible name.
     Pair(crate::gui::theme::Type, Rc<crate::design::acts::NamePair>),
     /// Keep a search hit and the label before its excerpt.
@@ -728,8 +728,9 @@ impl Element for Label {
     ) -> Option<AnyElement> {
         let short = match &self.cut_hint {
             CutHint::DraftName(name) if self.cut(window).is_some() => Some(name.to_string()),
-            CutHint::File(end) => kit::text::short_file(
-                &self.words[..*end],
+            CutHint::File(file, _) if self.cut(window).is_some() => kit::text::file_with_facts(
+                &self.words,
+                file.clone(),
                 &self.text.layout().text(),
                 bounds.size.width,
                 window,
@@ -783,7 +784,7 @@ impl Element for Label {
                 _ => cut,
             };
             let choice = match &self.cut_hint {
-                CutHint::Choice(hint) => Some(hint.as_ref()),
+                CutHint::Choice(hint) | CutHint::File(_, Some(hint)) => Some(hint.as_ref()),
                 _ => None,
             };
             let mut hint = kit::tooltip::whole_words(words, bounds, choice);

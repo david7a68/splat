@@ -619,6 +619,7 @@ impl Suggestion {
         list: &List,
         catalogue: Option<&Catalogue>,
         (selected, listens): (bool, bool),
+        bounds: &kit::tooltip::ChoiceBounds,
         blocked: Option<&'static str>,
         cx: &mut Context<SplatRoot>,
     ) -> Div {
@@ -630,7 +631,7 @@ impl Suggestion {
         };
         let file = catalogue.and_then(|source| source.file(source.item(&self.line)?));
         let detail = match file {
-            Some(file) => kit::text::file_hint(colors().muted, file, &self.detail, None),
+            Some(file) => kit::text::file_choice(colors().muted, file, &self.detail, bounds),
             None => kit::secondary_text(self.detail.clone()).truncate(),
         };
         let words = kit::list::two_lines(title, detail);
@@ -646,7 +647,7 @@ impl Suggestion {
             .blocked(blocked)
             .selected(selected)
             .on_click(list.press(cx, move |root, list| submit(root, list, Some(line.clone()))));
-        kit::list::with_actions(words, add)
+        bounds.row(kit::list::with_actions(words, add))
     }
 }
 
@@ -790,6 +791,7 @@ fn items(
                 below = below.child(quantity(root, list, listens && active.is_none(), cx));
             }
             below = below.children(list.state(root).reason.clone().map(kit::secondary_text));
+            let bounds = kit::tooltip::ChoiceBounds::default();
             let mut heading = "";
             for (at, suggestion) in rows.iter().enumerate().filter(|_| open) {
                 let group = if suggestion.id.starts_with("table:") {
@@ -806,6 +808,7 @@ fn items(
                     list,
                     catalogue.map(AsRef::as_ref),
                     (selected, listens),
+                    &bounds,
                     blocked,
                     cx,
                 );
@@ -958,6 +961,7 @@ fn all_items(
     let listens = state.listens || state.items.focused(window);
     let source = catalogue.clone();
     let target = list.clone();
+    let bounds = kit::tooltip::ChoiceBounds::default();
     let draw = move |at, cx: &mut Context<SplatRoot>| {
         let item = rows.get(&source, at)?;
         let suggestion = Suggestion::item(&target, item, &source);
@@ -966,6 +970,7 @@ fn all_items(
                 &target,
                 Some(&source),
                 (selected == Some(at), listens),
+                &bounds,
                 blocked,
                 cx,
             )
