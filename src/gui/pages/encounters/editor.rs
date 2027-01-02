@@ -158,6 +158,10 @@ impl Writing {
             // the note itself, so a tall field could keep the roster scrolling.
             0,
             |spare| {
+                // Give up one line when it lets the last control fit without scrolling.
+                if spare >= 3 && spare + 1 == self.least {
+                    return spare;
+                }
                 let limit = if spare < self.least {
                     // Even the shortest field needs a scrolling roster. Leave a
                     // third of the view for the controls around the passage.

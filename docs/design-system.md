@@ -3955,7 +3955,8 @@ fold is closed. Enemies follow. When a creature on the roster has another side, 
 `Other participants` and counts all of them.
 
 The fields **Read-aloud and notes** and **Group notes** in their own editors grow with the text. Use the height left
-after the other controls in their column, including Fight options. Only when the roster
+after the other controls in their column, including Fight options. Shorten the usual minimum by one line
+when that fits all controls and leaves at least three lines for the note. Only when the roster
 already scrolls with the shortest field, let the field grow to two thirds of the roster view
 so the DM can read a passage by scrolling just the roster. Leave a blank line at the end when it fits. A longer note
 scrolls inside its field.
