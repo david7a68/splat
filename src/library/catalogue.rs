@@ -1,6 +1,8 @@
 //! The shared catalogue of built-in, package, and campaign entries.
 #[path = "class.rs"]
 pub mod class;
+#[path = "clues.rs"]
+mod clues;
 #[path = "creature.rs"]
 pub mod creature;
 #[path = "facts.rs"]
@@ -28,6 +30,7 @@ use crate::{
     persistence::{Campaign, Module},
     world::file_fault::FileFault,
 };
+pub use clues::FileClue;
 pub use files::*;
 use presentation::Section;
 pub(crate) use problems::same_item_except_rarity;
