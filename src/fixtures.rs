@@ -113,7 +113,10 @@ impl World {
     pub fn app(&self) -> Splat {
         Splat {
             campaigns: Campaigns::at(self.settings.clone()),
-            ui_store: crate::ui_state::Store::at(self.settings.with_file_name("ui-state.json")),
+            ui_store: crate::ui_state::Store::under(
+                self.settings.ancestors().nth(2).unwrap().to_owned(),
+                self.settings.with_file_name("ui-state.json"),
+            ),
             ..Default::default()
         }
     }

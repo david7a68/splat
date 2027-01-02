@@ -452,7 +452,7 @@ impl Results<'_> {
         });
         let written = match (shown, text) {
             (Some((print, _)), Some(text)) => {
-                file_batch::replace_seen(&path, print, text.as_bytes())
+                file_batch::overwrite_seen(&path, print, text.as_bytes())
             }
             (Some((print, bin)), None) => {
                 file_batch::discard(&path, Seen::Print(print), bin).map(drop)

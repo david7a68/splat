@@ -35,6 +35,7 @@ losing work.
 `drafts-<campaign id>.json` belongs to one campaign. `drafts.json` holds recording instructions
 and Library work started with no campaign open. These files can contain private notes.
 They do not travel with the campaign. A checked write replaces only the bytes Splat read.
+When a draft goes or loses words, [the history](data-integrity.md#the-history) keeps its last version for 30 days.
 
 An [editor](../crates/content/src/recovery.rs) reads its pending work when it has the right owner.
 An unloaded editor leaves its draft in place. Save and Discard clear the corresponding entry.

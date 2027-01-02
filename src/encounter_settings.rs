@@ -844,13 +844,13 @@ pub(crate) fn move_runs(
     })();
     // Each copy and each source goes only while it holds the bytes this move read
     // (`file_batch::write`, the one conditional write).
-    use crate::file_batch::remove_read;
+    use crate::file_batch::remove_copied;
     let manifest = match result {
         Ok((_, manifest)) => manifest,
         Err(error) => {
-            for (_, destination, bytes) in &copied {
+            for (source, destination, bytes) in &copied {
                 // A copy that changed since this move made it stays, with its words.
-                drop(remove_read(destination, bytes));
+                drop(remove_copied(destination, source, bytes));
             }
             return Err(error);
         }
@@ -879,7 +879,7 @@ pub(crate) fn move_runs(
             ));
             continue;
         }
-        match remove_read(&source, &bytes) {
+        match remove_copied(&source, &destination, &bytes) {
             Ok(_) => {}
             Err(reason) => warnings.push(reason.words(&source)),
         }

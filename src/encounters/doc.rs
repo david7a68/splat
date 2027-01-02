@@ -1003,6 +1003,7 @@ impl<M: Kind> Doc<M> {
             .disk
             .confirmed(files, &mut self.path, self.id, M::WHAT)?;
         if let Some(text) = change.text {
+            splat_campaign::history::keep_first(&files.root.join(&change.path))?;
             self.take_source(&change.path, text, files.links)?;
         } else {
             self.path = change.path;

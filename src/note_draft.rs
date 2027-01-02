@@ -10,7 +10,10 @@ use crate::file_batch::Print;
 pub use crate::file_batch::not_saved_because;
 use crate::note_editor::{floor_boundary, history::BodyRevision, normalise_line_endings};
 pub use body::NoteBody;
-use splat_campaign::campaign::{CampaignFiles, NoteAccessError};
+use splat_campaign::{
+    campaign::{CampaignFiles, NoteAccessError},
+    history,
+};
 use splat_content::file_fault::FileFault;
 use std::{
     fs, io,
@@ -639,6 +642,7 @@ impl<F: NoteFile> FileDraft<F> {
             return Err("Look at the file’s words first.".into());
         };
         self.check_owner()?;
+        history::keep_first(&self.path)?;
         let text = self.encode(disk.head());
         self.write(disk.clone(), text)
             .as_ref()
