@@ -910,7 +910,11 @@ fn import(
         section = section.child(row);
         if importing {
             let form = campaign_form(root, lock, cx);
-            section = section.child(super::revealed(root, super::Reveal::Import, form));
+            section = section.child(super::revealed(
+                &mut root.pages.settings.reveal,
+                super::Reveal::Import,
+                form,
+            ));
         }
     }
     section.into_any_element()

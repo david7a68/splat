@@ -1,25 +1,35 @@
-use crate::gui::SplatRoot;
 use crate::gui::kit::{self, Button, Checkbox, Link, Message, Section, TextField, Tone};
 use crate::gui::theme::{Density, L, READER_MEASURE, S, Type, TypeFace as _, XS};
 use crate::settings::Account::*;
+use crate::{Host, Page, Reveal, revealed};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, RenderOnce, Styled,
-    Window, prelude::*,
+    AnyElement, App, InteractiveElement, IntoElement, KeyContext, ParentElement, RenderOnce,
+    Styled, Window, prelude::*,
 };
 const SIGN_IN_URL: &str = "https://www.dndbeyond.com/sign-in";
 
-pub(super) fn render(
-    root: &mut SplatRoot,
+#[derive(Default)]
+pub struct State {
+    question: Option<Question>,
+    /// The DM folded or opened the steps to the sign-in cookie.
+    cookie_help_open: Option<bool>,
+}
+
+/// `scope` names the form for Ctrl+S.
+pub fn render(
+    page: &mut Page,
+    host: &Host,
+    scope: KeyContext,
     first: bool,
     window: &mut Window,
-    cx: &mut Context<SplatRoot>,
+    cx: &mut App,
 ) -> AnyElement {
-    if root.app.settings.take_focus_cookie() {
-        root.pages.settings.reveal = Some(super::Reveal::Connect);
+    if page.settings.take_focus_cookie() {
+        *page.reveal = Some(Reveal::Connect);
     }
-    let settings = &root.app.settings;
+    let settings = &*page.settings;
     let account = settings.account();
-    let focus_cookie = root.pages.settings.reveal == Some(super::Reveal::Connect);
+    let focus_cookie = *page.reveal == Some(Reveal::Connect);
     let busy = account == Connecting;
     let open = settings.form_open();
     let mut status = kit::wrapping_row()
@@ -30,20 +40,18 @@ pub(super) fn render(
         let cancel = Button::quiet("account-connect-open", "Cancel")
             .name("Cancel sign-in")
             .density(Density::Read)
-            .on_click(kit::clicked(cx, close_sign_in));
+            .on_click(host.clicked(close_sign_in));
         status = status.child(cancel);
     } else if account == NotConnected && !open {
         let connect = Button::quiet("account-connect-open", "Connect…")
             .density(Density::Read)
-            .on_click(kit::clicked(cx, |r| r.app.settings.focus_sign_in()));
+            .on_click(host.clicked(|page| page.settings.focus_sign_in()));
         status = status.child(connect);
     }
     if settings.can_forget() && account != RemovalFailed {
         let disconnect = Button::quiet("account-disconnect", "Disconnect")
             .density(Density::Read)
-            .on_click(kit::clicked(cx, |r| {
-                r.pages.settings.account_question = Some(Question::Disconnect)
-            }));
+            .on_click(host.clicked(|page| page.account.question = Some(Question::Disconnect)));
         status = status.child(disconnect);
     }
     let help = match account {
@@ -58,7 +66,7 @@ pub(super) fn render(
     };
     let retry = || {
         let retry = Button::secondary("account-retry", "Try again");
-        retry.on_click(kit::clicked(cx, |r| r.app.settings.retry(&r.ctx)))
+        retry.on_click(host.clicked(|page| page.settings.retry(page.ctx)))
     };
     let problem = settings.problem().map(|words| words.to_owned());
     let problem = match (account, problem) {
@@ -76,9 +84,8 @@ pub(super) fn render(
         ),
         (_, words) => words.map(|words| Message::new(Tone::Error, words).into_any_element()),
     };
-    let scope = super::super::save::scope(super::super::save::Single::Account);
     let mut column = if open {
-        kit::pane_step::form(scope, kit::on_act(cx, close_sign_in))
+        kit::pane_step::form(scope, host.on_act(close_sign_in))
     } else {
         kit::v_flex().key_context(scope)
     }
@@ -95,15 +102,15 @@ pub(super) fn render(
                 .on_click(|_, _, cx| cx.open_url(SIGN_IN_URL)),
         );
         // A DM with no saved sign-in needs the steps before the field.
-        let help_open = root.pages.settings.cookie_help_open;
+        let help_open = page.account.cookie_help_open;
         let help_open = help_open.unwrap_or(!settings.can_forget());
         let mut help = Section::new(
             "account-cookie-help",
             "How to get your sign-in cookie",
             help_open,
         )
-        .on_toggle(kit::on_edit(cx, |root, open: &bool| {
-            root.pages.settings.cookie_help_open = Some(*open);
+        .on_toggle(host.on_edit(|page, open: &bool| {
+            page.account.cookie_help_open = Some(*open);
         }));
         if help_open {
             help = help
@@ -131,9 +138,9 @@ pub(super) fn render(
             .masked("sign-in cookie")
             .disabled(busy)
             .focus(focus_cookie && !busy)
-            .on_enter(kit::on_act(cx, connect))
-            .on_change(kit::on_edit(cx, |root, words: &str| {
-                root.app.settings.set_cookie(words);
+            .on_enter(host.on_act(connect))
+            .on_change(host.on_edit(|page, words: &str| {
+                page.settings.set_cookie(words);
             }))
             .render(window, cx);
         column = column.child(kit::field("Sign-in cookie", None, None, field).pb_0());
@@ -144,23 +151,21 @@ pub(super) fn render(
                 settings.remember,
             )
             .blocked(busy.then_some("Wait for sign-in to finish."))
-            .on_click(kit::clicked(cx, |r| {
-                r.app.settings.remember = !r.app.settings.remember
-            })),
+            .on_click(host.clicked(|page| page.settings.remember = !page.settings.remember)),
         );
         let reason = settings.connect_reason().filter(|_| !busy);
         let actions = if busy {
             kit::button::line([Button::secondary("account-cancel", "Cancel")
                 .name("Cancel sign-in")
-                .on_click(kit::clicked(cx, close_sign_in))])
+                .on_click(host.clicked(close_sign_in))])
         } else {
             let cancel = Button::quiet("account-connect-open", "Cancel")
                 .name("Cancel sign-in")
-                .on_click(kit::clicked(cx, close_sign_in));
+                .on_click(host.clicked(close_sign_in));
             let connect =
                 Button::primary_when(settings.connect_ready(), "account-connect", "Connect")
                     .blocked(reason)
-                    .on_click(kit::clicked(cx, connect));
+                    .on_click(host.clicked(connect));
             // The column has no gutter for a button that stands out at the left.
             kit::button::inline_form_actions(cancel.flush(), connect)
         };
@@ -170,16 +175,16 @@ pub(super) fn render(
             .children(reason.map(kit::secondary_text));
         column = column.child(reason).child(actions);
     }
-    super::revealed(root, super::Reveal::Connect, column.into_any_element())
+    revealed(page.reveal, Reveal::Connect, column)
 }
 
-fn close_sign_in(root: &mut SplatRoot) {
-    root.app.settings.cancel_sign_in();
-    root.pages.settings.cookie_help_open = None;
+fn close_sign_in(page: &mut Page) {
+    page.settings.cancel_sign_in();
+    page.account.cookie_help_open = None;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Question {
+enum Question {
     Disconnect,
     /// Connect replaces the saved sign-in, or removes it.
     Connect {
@@ -187,26 +192,22 @@ pub(super) enum Question {
     },
 }
 
-fn question(root: &SplatRoot) -> Option<Question> {
-    let change = root.app.settings.saved_change();
+fn question(page: &Page) -> Option<Question> {
+    let change = page.settings.saved_change();
     change.map(|replace| Question::Connect { replace })
 }
 
-fn connect(root: &mut SplatRoot) {
-    if root.app.settings.connect_ready() {
-        root.pages.settings.account_question = question(root);
-        if root.pages.settings.account_question.is_none() {
-            root.app.settings.connect(&root.ctx);
+fn connect(page: &mut Page) {
+    if page.settings.connect_ready() {
+        page.account.question = question(page);
+        if page.account.question.is_none() {
+            page.settings.connect(page.ctx);
         }
     }
 }
 
-pub(super) fn dialog(
-    root: &SplatRoot,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
-    let asked = root.pages.settings.account_question?;
+pub fn dialog(page: &Page, host: &Host, window: &Window, cx: &mut App) -> Option<AnyElement> {
+    let asked = page.account.question?;
     let (title, help, keep, action) = match asked {
         Question::Disconnect => (
             "Disconnect from D&D Beyond?",
@@ -227,26 +228,26 @@ pub(super) fn dialog(
             "Remove and connect",
         ),
     };
-    let cancel = |r: &mut SplatRoot| r.pages.settings.account_question = None;
+    let cancel = |page: &mut Page| page.account.question = None;
     let yes =
-        Button::destructive("disconnect-confirm", action).on_click(kit::clicked(cx, move |r| {
-            if r.pages.settings.account_question.take() != Some(asked) {
+        Button::destructive("disconnect-confirm", action).on_click(host.clicked(move |page| {
+            if page.account.question.take() != Some(asked) {
                 return;
             }
             if asked == Question::Disconnect {
-                r.pages.settings.cookie_help_open = None;
-                r.app.settings.disconnect(&r.ctx);
-            } else if question(r) == Some(asked) {
-                r.app.settings.connect(&r.ctx);
+                page.account.cookie_help_open = None;
+                page.settings.disconnect(page.ctx);
+            } else if question(page) == Some(asked) {
+                page.settings.connect(page.ctx);
             }
         }));
-    let no = Button::secondary("disconnect-cancel", keep).on_click(kit::clicked(cx, cancel));
+    let no = Button::secondary("disconnect-cancel", keep).on_click(host.clicked(cancel));
     Some(
         kit::Dialog::new("disconnect-account", title)
             .child(kit::body_text(help))
             .action(no)
             .action(yes)
-            .on_escape(kit::on_act(cx, cancel))
+            .on_escape(host.on_act(cancel))
             .present(window, cx),
     )
 }

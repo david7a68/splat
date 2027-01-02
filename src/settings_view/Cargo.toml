@@ -1,0 +1,14 @@
+[package]
+name = "splat-settings-view"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+gpui = "0.3.0"
+splat-design = { path = "../design" }
+splat-gui-kit = { path = "../gui_kit" }
+splat-services = { path = "../services" }

@@ -35,6 +35,7 @@ default-members = [
     "src/note_editor",
     "src/screen",
     "src/services",
+    "src/settings_view",
     "src/session_records",
     "src/party_support",
     "src/party_page",
@@ -62,6 +63,7 @@ splat-library-page = { path = "src/library_page" }
 splat-campaign-packages = { path = "src/campaign_packages" }
 splat-world-page = { path = "src/world_page" }
 splat-services = { path = "src/services" }
+splat-settings-view = { path = "src/settings_view" }
 splat-sessions-ui = { path = "src/sessions_ui" }
 splat-encounters-ui = { path = "src/encounters_ui" }
 splat-content-ui = { path = "src/content_ui" }
@@ -137,6 +139,9 @@ opt-level = "s"
 [profile.release.package.splat-entry-view]
 opt-level = "s"
 
+[profile.release.package.splat-settings-view]
+opt-level = "s"
+
 [profile.release.package.splat-screen]
 opt-level = "s"
 
@@ -172,6 +177,9 @@ codegen-units = 256
 [profile.dev.package.splat-entry-view]
 codegen-units = 256
 
+[profile.dev.package.splat-settings-view]
+codegen-units = 256
+
 # Level 1 saves time compiling the test binaries. The GUI suite draws
 # thousands of frames and loads content and characters on many pages.
 # Keep that work at level 2. Tests keep incremental data for every workspace
@@ -189,6 +197,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.test.package.splat-entry-view]
+opt-level = 2
+
+[profile.test.package.splat-settings-view]
 opt-level = 2
 
 [profile.test.package.splat-content]

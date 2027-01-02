@@ -1,7 +1,5 @@
-pub(crate) mod account;
 mod archives;
 pub(crate) mod campaign_list;
-mod recording;
 #[cfg(test)]
 mod tests;
 use crate::gui::SplatRoot;
@@ -11,14 +9,13 @@ use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
     prelude::FluentBuilder,
 };
+pub(crate) use splat_settings_view::Reveal;
+use splat_settings_view::{Host, Page, account, recording, revealed};
 #[derive(Default)]
 pub struct State {
     archives: Option<archives::Cleanup>,
     scan: Option<archives::Scan>,
-    account_question: Option<account::Question>,
-
-    /// The DM folded or opened the steps to the sign-in cookie.
-    pub(crate) cookie_help_open: Option<bool>,
+    account: account::State,
     reload: Option<Reload>,
 
     rename: Option<campaign_list::Rename>,
@@ -36,34 +33,29 @@ struct Reload {
     list_held: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Reveal {
-    Import,
-    Connect,
-    CampaignResults,
-    Instructions,
-    SavedKeys,
-}
-
-pub(crate) fn revealed(root: &mut SplatRoot, which: Reveal, element: AnyElement) -> AnyElement {
-    if root.pages.settings.reveal != Some(which) {
-        return element;
+fn page(root: &mut SplatRoot) -> Page<'_> {
+    let state = &mut root.pages.settings;
+    Page {
+        account: &mut state.account,
+        recording: &mut state.recording,
+        reveal: &mut state.reveal,
+        settings: &mut root.app.settings,
+        processing: &mut root.app.processing,
+        ctx: &root.ctx,
     }
-    root.pages.settings.reveal = None;
-    kit::reveal::revealed(element, Some(kit::reveal::Align::Least))
 }
 
 pub(crate) fn save_key(root: &mut SplatRoot) {
     match root.app.settings_tab {
         crate::SettingsTab::Account => {}
-        crate::SettingsTab::Recording => recording::save(root),
+        crate::SettingsTab::Recording => recording::save(&mut page(root)),
     }
 }
 
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let tab = (root.app.page == crate::Page::Settings).then_some(root.app.settings_tab);
     if tab != Some(crate::SettingsTab::Recording) {
-        root.pages.settings.recording.shown = false;
+        root.pages.settings.recording.hide();
         root.app.processing.clear_focus();
     }
     let open = root.app.campaigns.active_id();
@@ -138,20 +130,22 @@ pub(crate) fn render_account(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let (_, session) = root.app.settings.campaign_session();
-    let dialog = archives::dialog(root, window, cx).or_else(|| account::dialog(root, window, cx));
+    let host = Host::new(cx, page);
+    let dialog = archives::dialog(root, window, cx)
+        .or_else(|| account::dialog(&page(root), &host, window, cx));
     let width = root.page_width(window, cx);
     let split = width >= (READER_MEASURE + SCROLL_BAR_WIDTH) * 2. + XL;
     let list = campaign_list::list(root, session, window, cx);
-    let account = account::render(root, split, window, cx);
+    let scope = super::save::scope(super::save::Single::Account);
+    let account = account::render(&mut page(root), &host, scope, split, window, cx);
     let results = footer(root, true, cx);
     let results = revealed(
-        root,
+        &mut root.pages.settings.reveal,
         Reveal::CampaignResults,
         kit::v_flex()
             .w_full()
             .when(!results.is_empty(), |line| line.pt(S))
-            .children(results)
-            .into_any_element(),
+            .children(results),
     );
     let campaigns = kit::v_flex().child(list).child(results);
     let account = kit::v_flex()
@@ -285,7 +279,32 @@ fn about(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         )
         .into_any_element()
 }
-pub(crate) use recording::render as render_recording;
+
+pub(crate) fn render_recording(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let state = root.app.processing.save_state();
+    let id = crate::SettingsForm::Recording.id();
+    let save = kit::SaveBar::new(id, "Save settings", &state)
+        .key(root.pages.save.on_page())
+        .on_save(kit::clicked(cx, |root| recording::save(&mut page(root))))
+        .on_discard(kit::clicked(cx, |root| recording::discard(&mut page(root))));
+    let results = kit::acts(
+        "recording-acts",
+        root.app.processing.acts.newest_first(),
+        cx,
+        |root| &mut root.app.processing,
+        |processing| &mut processing.acts,
+    );
+    let shell = recording::Shell {
+        save: save.into_any_element(),
+        results,
+        width: root.page_width(window, cx),
+    };
+    recording::render(&mut page(root), &Host::new(cx, page), shell, window, cx)
+}
 
 pub(crate) fn render_add_campaign_form(
     root: &mut SplatRoot,
