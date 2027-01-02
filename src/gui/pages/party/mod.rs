@@ -28,7 +28,9 @@ use gpui::{
 use splat_combat::encounter_run::FightRow;
 use splat_party::party::{Member as PartyMember, sheet_conditions};
 use splat_party::party_bar::{Glance, Measured, Source, Sources};
+use splat_party::party_sync::{Choice, Conflict};
 use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -386,6 +388,38 @@ fn condition_lines(
     fight.into_iter().chain(sheet).collect()
 }
 
+fn conflict_words(name: &str, conflict: &Conflict) -> String {
+    let (files, have, version) = match conflict.files.len() {
+        1 => ("1 file".to_owned(), "has", "your version"),
+        many => (format!("{many} files"), "have", "your version of each file"),
+    };
+    let stopped = match conflict.choice {
+        Choice::AskAgain => format!(
+            "{name}’s files changed after you chose Replace, so nothing was replaced. {files} {have} your own edits."
+        ),
+        Choice::Ask | Choice::Replace => {
+            format!("{name}’s sheet has {files} with your own edits, so Splat stopped updating it.")
+        }
+    };
+    format!("{stopped} Replacing keeps {version} as a copy.")
+}
+
+/// Each file has its path and its own link. One file shares the line of the choices. Several stand
+/// under the words.
+fn with_files(message: Message, part: &str, campaign: Option<&Path>, paths: &[&Path]) -> Message {
+    let file = |at: usize, path: &Path| {
+        let shown = campaign.and_then(|root| path.strip_prefix(root).ok());
+        let shown = shown.unwrap_or(path).display().to_string();
+        let id = ElementId::Name(format!("party-{part}-{at}").into());
+        kit::OpenFile::Show(path.to_owned()).named_link(id, shown)
+    };
+    if let [path] = paths {
+        return message.action(file(0, path));
+    }
+    let rows = paths.iter().enumerate().map(|(at, path)| file(at, path));
+    message.detail(kit::v_flex().children(rows))
+}
+
 fn footer(
     root: &SplatRoot,
     connected: bool,
@@ -394,10 +428,7 @@ fn footer(
 ) -> Vec<AnyElement> {
     let party = &root.app.party;
     let reader = &party.reader;
-    let show = |part: &str, id: &str, path: &std::path::Path| {
-        let id = ElementId::Name(format!("party-{part}-{id}").into());
-        kit::OpenFile::Show(path.to_owned()).link(id)
-    };
+    let campaign = reader.campaign_path();
     let mut lines = Vec::new();
     let error = reader.error.as_ref().filter(|_| show_roster_error);
     lines.extend(error.map(|error| Message::new(Tone::Error, error.clone())));
@@ -408,31 +439,30 @@ fn footer(
         }
     }
     for (id, conflict) in &reader.conflicts {
-        let name = reader.member_name(id);
-        let words = format!(
-            "{name}’s sheet file has your own edits, so Splat stopped updating it. Replacing keeps your version as a copy."
-        );
         let waits = if connected {
-            conflict.replacing.then_some("Waiting for D&D Beyond.")
+            (conflict.choice == Choice::Replace).then_some("Waiting for D&D Beyond.")
         } else {
             Some("Connect to D&D Beyond in Settings first.")
         };
-        let (key, shown) = (id.clone(), conflict.path.clone());
+        let (key, shown) = (id.clone(), conflict.files.clone());
         let replace = ElementId::Name(format!("party-replace-{id}").into());
         let replace = Button::destructive(replace, "Replace with D&D Beyond sheet")
             .blocked(waits)
             .on_click(kit::clicked(cx, move |root| {
                 root.app.party.reader.replace_conflict(&key, &shown);
             }));
+        let words = conflict_words(reader.member_name(id), conflict);
         let message = Message::new(Tone::Warning, words);
-        let message = message.action(show("conflict-show", id, &conflict.path));
-        lines.push(message.action(replace));
+        let files: Vec<_> = conflict.files.iter().map(|file| &*file.path).collect();
+        let part = format!("conflict-show-{id}");
+        lines.push(with_files(message, &part, campaign, &files).action(replace));
     }
-    for (id, path) in &reader.archived {
-        let words = format!(
-            "{}’s sheet now matches D&D Beyond. Your edited version is kept.",
-            reader.member_name(id)
-        );
+    for (id, kept) in &reader.archived {
+        let name = reader.member_name(id);
+        let words = match kept.len() {
+            1 => format!("{name}’s sheet now matches D&D Beyond. Your edited version is kept."),
+            _ => format!("{name}’s files now match D&D Beyond. Your edited versions are kept."),
+        };
         let key = id.clone();
         let button = ElementId::Name(format!("party-kept-dismiss-{id}").into());
         let dismiss = kit::IconButton::new(button, icons::CLOSE, "Dismiss this message").on_click(
@@ -441,7 +471,9 @@ fn footer(
             }),
         );
         let message = Message::new(Tone::Success, words);
-        lines.push(message.action(show("kept-show", id, path)).dismiss(dismiss));
+        let kept: Vec<_> = kept.iter().map(|path| &**path).collect();
+        let part = format!("kept-show-{id}");
+        lines.push(with_files(message, &part, campaign, &kept).dismiss(dismiss));
     }
     let warnings: std::collections::BTreeSet<_> = reader.warnings.values().collect();
     let warnings = warnings

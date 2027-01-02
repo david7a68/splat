@@ -10,7 +10,7 @@ pub mod profile;
 mod rules;
 use crate::content::Entry;
 pub use cache::Cache;
-pub use campaign::CampaignCopyError;
+pub use campaign::{CampaignCopyError, Edited};
 pub use content::{ContentNote, character_filename, spell_casting, spell_description};
 pub use presentation::description_text;
 use serde::{Deserialize, Serialize};

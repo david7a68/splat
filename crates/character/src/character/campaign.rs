@@ -1,8 +1,9 @@
 use super::EntitySnapshot;
 use super::campaign_package::{self, Destinations};
-use super::disk::{Saving, saving};
+use super::disk::{Saving, Undone, saving};
 pub(super) use crate::content::generated::{PERSONAL_NOTES, parts, stamped};
 use crate::content::{Entry, file_id};
+use splat_campaign::file_batch::Print;
 use std::collections::BTreeSet;
 use std::{
     fmt, fs,
@@ -10,19 +11,41 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// A file with the DM's own edits, at the version that Splat read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edited {
+    pub path: PathBuf,
+    pub print: Print,
+}
+impl Edited {
+    /// A Replace goes on only while the edited files are the ones that the DM saw, each at that
+    /// version. One that changed back or went away is another question too.
+    pub fn all_shown(files: &[Self], shown: &[Self]) -> bool {
+        files == shown
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CampaignCopyError {
-    Conflict(PathBuf),
+    /// Every edited file of the sheet. Nothing was written.
+    Conflict(Vec<Edited>),
     Failed(String),
 }
 impl fmt::Display for CampaignCopyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Conflict(path) => write!(
-                f,
-                "Campaign character copy has local edits; kept unchanged: {}. Move it aside to resume generated updates.",
-                path.display()
-            ),
+            Self::Conflict(files) => {
+                let paths = files.iter().map(|file| file.path.display().to_string());
+                let paths = paths.collect::<Vec<_>>().join(", ");
+                let (have, them) = match files.len() {
+                    1 => ("copy has", "it"),
+                    _ => ("copies have", "them"),
+                };
+                write!(
+                    f,
+                    "Campaign character {have} local edits; kept unchanged: {paths}. Move {them} aside to resume generated updates."
+                )
+            }
             Self::Failed(message) => f.write_str(message),
         }
     }
@@ -91,7 +114,7 @@ impl EntitySnapshot {
         campaign: &Path,
         destinations: &Destinations,
     ) -> Result<PathBuf, CampaignCopyError> {
-        self.publish(&mut saving(), campaign, destinations, false, None)
+        self.publish(&mut saving(), campaign, destinations, &[], None)
             .map(|(path, _)| path)
     }
 
@@ -176,31 +199,51 @@ impl EntitySnapshot {
             sheet: self.definition.splat_id,
         }
     }
+    /// The DM sees each edited file, then replaces them all.
+    #[cfg(test)]
     pub fn overwrite_campaign_copy(
         &self,
         campaign: &Path,
     ) -> Result<Vec<PathBuf>, CampaignCopyError> {
-        self.overwrite_campaign_copy_to(campaign, &Destinations::default())
+        let places = Destinations::default();
+        let shown = match self.save_campaign_copy_to(campaign, &places) {
+            Err(CampaignCopyError::Conflict(files)) => files,
+            saved => return saved.map(|_| Vec::new()),
+        };
+        self.overwrite_campaign_copy_to(campaign, &places, &shown)
     }
+    /// Replaces the edited files in `shown`, at the versions there. When the edited files are
+    /// others, it writes nothing. When none is edited now, it is an ordinary refresh. A copy of
+    /// each replaced file stays beside it.
     pub fn overwrite_campaign_copy_to(
         &self,
         campaign: &Path,
         destinations: &Destinations,
+        shown: &[Edited],
     ) -> Result<Vec<PathBuf>, CampaignCopyError> {
-        self.publish(&mut saving(), campaign, destinations, true, None)
-            .map(|(_, archived)| archived)
+        let mut saving = saving();
+        let published = self.publish(&mut saving, campaign, destinations, shown, None);
+        let Err(CampaignCopyError::Failed(mut why)) = published else {
+            return published.map(|(_, archived)| archived);
+        };
+        // A file refused its write. The first ones go back, so no kept copy is left unnamed.
+        let back = saving.writes.undo(|_| None);
+        if !matches!(back, Undone::Done { faults, .. } if faults.is_empty()) {
+            why += " Splat could not put the first files back. Your versions are beside them, in files that end in .splat-archive.";
+        }
+        Err(CampaignCopyError::Failed(why))
     }
     pub(super) fn publish(
         &self,
         saving: &mut Saving,
         campaign: &Path,
         destinations: &Destinations,
-        overwrite: bool,
+        shown: &[Edited],
         shared: Option<&BTreeSet<PathBuf>>,
     ) -> Result<(PathBuf, Vec<PathBuf>), CampaignCopyError> {
         let mut archived = vec![];
         let manifest = campaign_package::Manifest::read(saving, campaign)?;
-        let plan = self.plan(campaign, destinations, overwrite, manifest, shared)?;
+        let plan = self.plan(campaign, destinations, shown, manifest, shared)?;
         let character_path = plan.last().unwrap().path.clone();
         Note::check_packages(plan.iter())?;
         for n in plan {
@@ -225,11 +268,12 @@ impl EntitySnapshot {
             .map_err(|e| e.to_string())?;
         Ok((character_path, archived))
     }
+    /// The DM agreed to replace the edited files in `shown`, at the versions there.
     pub(super) fn plan(
         &self,
         campaign: &Path,
         destinations: &Destinations,
-        overwrite: bool,
+        shown: &[Edited],
         manifest: campaign_package::Manifest,
         shared: Option<&BTreeSet<PathBuf>>,
     ) -> Result<Vec<Note>, CampaignCopyError> {
@@ -246,6 +290,7 @@ impl EntitySnapshot {
         )?;
         let character_path = self.current_campaign_path(campaign, &folder, &routed.notes)?;
         let mut staged = routed.updates;
+        let mut edits = Vec::new();
         for (path, markdown) in &routed.notes {
             let mut path = path.clone();
             if path == self.campaign_path(campaign) {
@@ -268,11 +313,19 @@ impl EntitySnapshot {
                     occupant.is_some() || Entry::parse("note.md", text).is_err()
                 });
             let edited = foreign || copy.as_ref().is_some_and(|copy| !copy.intact);
-            if edited && !overwrite {
-                return Err(CampaignCopyError::Conflict(path));
+            if edited && let Some(previous) = &previous {
+                let file = Edited {
+                    path: path.clone(),
+                    print: Print::of(previous.as_bytes()),
+                };
+                let agreed = shown.contains(&file);
+                edits.push(file);
+                if !agreed {
+                    continue;
+                }
             }
-            let notes = copy.map_or(PERSONAL_NOTES, |copy| copy.notes);
-            let text = stamped(markdown, notes);
+            let notes = copy.as_ref().and_then(|copy| copy.notes());
+            let text = stamped(markdown, notes.unwrap_or(PERSONAL_NOTES));
             Entry::parse(&relative.to_string_lossy(), &text)?;
             staged.push(Note {
                 path,
@@ -281,6 +334,10 @@ impl EntitySnapshot {
                 mode: Mode::Generated(edited),
             });
         }
+        // The next question names every edited file, also the ones that the DM agreed to.
+        if !edits.is_empty() && !Edited::all_shown(&edits, shown) {
+            return Err(CampaignCopyError::Conflict(edits));
+        }
         Ok(staged)
     }
 }
@@ -288,7 +345,7 @@ fn same_but_read_time(previous: &str, next: &str) -> bool {
     let facts = |text: &'_ str| {
         let copy = parts(text);
         let lines: Vec<String> = copy
-            .generated
+            .generated()
             .lines()
             .filter(|line| {
                 let line = line.trim_start().trim_start_matches('>').trim_start();
@@ -296,7 +353,7 @@ fn same_but_read_time(previous: &str, next: &str) -> bool {
             })
             .map(str::to_owned)
             .collect();
-        (copy.intact, lines, copy.notes.to_owned())
+        (copy.intact, lines, copy.notes().map(str::to_owned))
     };
     previous == next || facts(previous) == facts(next)
 }
@@ -343,6 +400,16 @@ mod tests {
         .unwrap()
         .notes
     }
+    /// The files that Splat asks about before it replaces them.
+    fn asked<T: fmt::Debug>(result: Result<T, CampaignCopyError>) -> Vec<Edited> {
+        match result {
+            Err(CampaignCopyError::Conflict(files)) => files,
+            other => panic!("a question about the edited files: {other:?}"),
+        }
+    }
+    fn paths(files: &[Edited]) -> Vec<&Path> {
+        files.iter().map(|file| file.path.as_path()).collect()
+    }
     fn dependency_path(record: &EntitySnapshot, campaign: &Path) -> PathBuf {
         routed_notes(record, campaign).remove(0).0
     }
@@ -357,8 +424,8 @@ mod tests {
         fs::write(&creature, "An unmanaged local note").unwrap();
         record.definition.splat_name = "New name".into();
         assert_eq!(
-            record.save_campaign_copy(root.path()),
-            Err(CampaignCopyError::Conflict(creature.clone()))
+            paths(&asked(record.save_campaign_copy(root.path()))),
+            [&creature]
         );
         let archive = creature.with_extension("md.splat-archive");
         assert_eq!(
@@ -382,6 +449,195 @@ mod tests {
             "A note without edits has nothing to archive"
         );
         record.save_campaign_copy(root.path()).unwrap();
+    }
+    type Change<'a> = (&'a str, &'a dyn Fn(&str) -> String);
+    fn crlf(text: &str) -> String {
+        text.replace('\n', "\r\n")
+    }
+    /// A piece of another generated note, with its checksum line.
+    fn pasted() -> String {
+        stamped(
+            "\nThe wand hums.\n",
+            &format!("{PERSONAL_NOTES}Still mine.\n"),
+        )
+    }
+    /// A saved sheet with the DM's words in its Personal notes, and the section as it is.
+    fn sheet_with_notes(campaign: &Path, pasted: &str) -> (EntitySnapshot, PathBuf, String) {
+        let record = super::super::tests::sample();
+        let sheet = record.save_campaign_copy(campaign).unwrap();
+        let mine = format!(
+            "{PERSONAL_NOTES}The smith owes her.\n\n<!-- secret -->\n\nKeep this.\n{pasted}"
+        );
+        let written = fs::read_to_string(&sheet).unwrap();
+        fs::write(&sheet, written.replace(PERSONAL_NOTES, &mine)).unwrap();
+        (record, sheet, mine)
+    }
+    #[test]
+    fn a_sheet_with_other_line_endings_refreshes_with_its_personal_notes() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut record, sheet, mine) = sheet_with_notes(root.path(), &pasted());
+        let changes: [Change; 4] = [
+            ("CRLF", &crlf),
+            ("a byte order mark", &|text| format!("\u{feff}{text}")),
+            ("both", &|text| format!("\u{feff}{}", crlf(text))),
+            ("a space after the checksum", &|text| {
+                text.replacen(" -->\n\n## Personal", " --> \n\n## Personal", 1)
+            }),
+        ];
+        for (why, change) in changes {
+            let before = fs::read_to_string(&sheet).unwrap();
+            let saved = change(&before);
+            assert_ne!(saved, before, "{why}");
+            fs::write(&sheet, &saved).unwrap();
+            let unchanged = record.save_campaign_copy(root.path());
+            assert_eq!(unchanged.as_ref(), Ok(&sheet), "{why} asks no question");
+            assert_eq!(fs::read(&sheet).unwrap(), saved.as_bytes(), "{why}");
+            record.initial.hp -= 1;
+            record.save_campaign_copy(root.path()).unwrap();
+            let refreshed = fs::read_to_string(&sheet).unwrap();
+            assert!(refreshed.ends_with(&format!(" -->\n{mine}")), "{why}");
+            assert!(!refreshed.contains('\r'), "{why}");
+            assert!(!sheet.with_extension("md.splat-archive").exists(), "{why}");
+        }
+    }
+    #[test]
+    fn replace_keeps_the_personal_notes_of_an_edited_sheet() {
+        let line = |text: &str| {
+            let (_, tail) = text.split_once(MARKER).unwrap();
+            format!("{MARKER}{}", tail.split_once('\n').unwrap().0)
+        };
+        let edits: [Change; 6] = [
+            ("an edit with CRLF", &|text| {
+                crlf(&text.replacen("Level 1", "Level 2", 1))
+            }),
+            ("another checksum", &|text| {
+                text.replace(&line(text), &format!("{MARKER}0 -->"))
+            }),
+            ("a comment without its end", &|text| {
+                text.replace(&line(text), line(text).trim_end_matches(" -->"))
+            }),
+            ("a comment without its start", &|text| {
+                text.replace(&line(text), &line(text).replace("<!--", "<!-"))
+            }),
+            ("no checksum line", &|text| text.replace(&line(text), "")),
+            ("nothing above the heading", &|text| {
+                text[text.find("## Personal notes").unwrap()..].to_owned()
+            }),
+        ];
+        let pasted = pasted();
+        let notes = [("", ""), (" and a pasted checksum line", &*pasted)];
+        let mut lost = Vec::new();
+        for ((why, change), (more, pasted)) in
+            edits.iter().flat_map(|edit| notes.map(|it| (edit, it)))
+        {
+            let why = format!("{why}{more}");
+            let root = tempfile::tempdir().unwrap();
+            let (record, sheet, mine) = sheet_with_notes(root.path(), pasted);
+            let edited = change(&fs::read_to_string(&sheet).unwrap());
+            fs::write(&sheet, &edited).unwrap();
+            let error = record.save_campaign_copy(root.path()).unwrap_err();
+            assert!(error.to_string().contains("local edits"), "{why}: {error}");
+            let kept = record.overwrite_campaign_copy(root.path()).unwrap();
+            assert_eq!(fs::read(&kept[0]).unwrap(), edited.as_bytes(), "{why}");
+            let replaced = fs::read_to_string(&sheet).unwrap();
+            let first = edited.starts_with("## ");
+            let mine = if first { mine.trim_start() } else { &mine };
+            if !replaced.ends_with(&format!(" -->\n{mine}")) {
+                lost.push(why);
+            }
+        }
+        assert!(lost.is_empty(), "Replace loses Personal notes: {lost:?}");
+    }
+    fn edit(path: &Path, words: &str) {
+        let text = fs::read_to_string(path).unwrap();
+        let edited = text.replacen("\n# ", &format!("\n{words}\n\n# "), 1);
+        assert_ne!(edited, text);
+        fs::write(path, edited).unwrap();
+    }
+    #[test]
+    fn the_question_names_every_edited_file() {
+        let root = tempfile::tempdir().unwrap();
+        let record = super::super::tests::sample();
+        let creature = record.save_campaign_copy(root.path()).unwrap();
+        let item = dependency_path(&record, root.path());
+        edit(&item, "The wand hums.");
+        edit(&creature, "She owes the smith.");
+        let words = record.save_campaign_copy(root.path()).unwrap_err();
+        let words = words.to_string();
+        for path in [item, creature] {
+            let path = path.display().to_string();
+            assert!(words.contains(&path), "the question names {path}: {words}");
+        }
+    }
+    #[test]
+    fn replace_takes_only_the_files_and_versions_that_the_dm_saw() {
+        use super::super::campaign_package::tests::tree;
+        let root = tempfile::tempdir().unwrap();
+        let mut record = super::super::tests::sample();
+        let creature = record.save_campaign_copy(root.path()).unwrap();
+        let item = dependency_path(&record, root.path());
+        record.initial.hp -= 1;
+        let places = Destinations::default();
+        let unedited = fs::read(&item).unwrap();
+        edit(&item, "The wand hums.");
+        edit(&creature, "She owes the smith.");
+        let shown = asked(record.save_campaign_copy(root.path()));
+        // A later edit, or an edited file that the question left out, stops the whole Replace.
+        edit(&creature, "And the baker.");
+        let before = tree(root.path());
+        let replace =
+            |shown: &[Edited]| record.overwrite_campaign_copy_to(root.path(), &places, shown);
+        let now = asked(replace(&shown));
+        assert_eq!(paths(&now), [&item, &creature]);
+        assert_eq!(asked(replace(&now[..1])), now);
+        assert_eq!(asked(replace(&now[1..])), now);
+        assert_eq!(tree(root.path()), before);
+        // So does an edited file that changes back or goes away.
+        let edited = fs::read(&item).unwrap();
+        for (why, text) in [("changed back", Some(&unedited)), ("went away", None)] {
+            fs::remove_file(&item).unwrap();
+            if let Some(text) = text {
+                fs::write(&item, text).unwrap();
+            }
+            let before = tree(root.path());
+            let again = replace(&now);
+            assert_eq!(tree(root.path()), before, "the item {why}");
+            assert_eq!(asked(again), now[1..], "the item {why}");
+            fs::write(&item, &edited).unwrap();
+        }
+        // One file of the plan that Splat cannot read or write leaves the others as they were.
+        let words = fs::read(&creature).unwrap();
+        fs::write(&creature, b"\xff").unwrap();
+        let before = tree(root.path());
+        let error = replace(&now).unwrap_err().to_string();
+        assert!(error.contains(&*creature.to_string_lossy()), "{error}");
+        assert_eq!(tree(root.path()), before);
+        fs::write(&creature, &words).unwrap();
+        let before = tree(root.path());
+        let read_only = |on| {
+            let mut access = fs::metadata(&creature).unwrap().permissions();
+            access.set_readonly(on);
+            fs::set_permissions(&creature, access).unwrap();
+        };
+        read_only(true);
+        let error = replace(&now).unwrap_err().to_string();
+        assert!(error.contains("Example.md"), "{error}");
+        assert_eq!(tree(root.path()), before, "the first file goes back");
+        read_only(false);
+        // Other line endings are the same version.
+        let item_words = fs::read_to_string(&item).unwrap().replace('\n', "\r\n");
+        fs::write(&item, &item_words).unwrap();
+        let kept = replace(&now).unwrap();
+        let bytes: Vec<_> = kept.iter().map(|path| fs::read(path).unwrap()).collect();
+        assert_eq!(bytes, [item_words.into_bytes(), words]);
+        for (path, words) in [(&item, "hums"), (&creature, "owes")] {
+            assert!(!fs::read_to_string(path).unwrap().contains(words));
+        }
+        // With no edited file left, there is nothing to ask about.
+        record.initial.hp = 9;
+        let late = record.overwrite_campaign_copy_to(root.path(), &places, &now);
+        assert_eq!(late, Ok(vec![]));
+        assert!(fs::read_to_string(&creature).unwrap().contains(" HP: 9;"));
     }
     fn unreadable_copy(id: uuid::Uuid, intact: bool, notes: &str) -> String {
         let generated = format!(
@@ -429,16 +685,16 @@ mod tests {
         let foreign = unreadable_copy(uuid::Uuid::new_v4(), true, "");
         fs::write(&rule, &foreign).unwrap();
         assert_eq!(
-            record.save_campaign_copy(root.path()),
-            Err(CampaignCopyError::Conflict(rule.clone()))
+            paths(&asked(record.save_campaign_copy(root.path()))),
+            [&rule]
         );
         assert_eq!(fs::read_to_string(&rule).unwrap(), foreign);
         fs::remove_file(&rule).unwrap();
         let changed = unreadable_copy(id, false, "Kept note.\n");
         fs::write(&creature, &changed).unwrap();
         assert_eq!(
-            record.save_campaign_copy(root.path()),
-            Err(CampaignCopyError::Conflict(creature.clone()))
+            paths(&asked(record.save_campaign_copy(root.path()))),
+            [&creature]
         );
         assert_eq!(fs::read_to_string(&creature).unwrap(), changed);
         let archive = creature.with_extension("md.splat-archive");
@@ -505,6 +761,9 @@ mod tests {
         let dependency = dependency_path(&record, root.path());
         fs::remove_file(&dependency).unwrap();
         fs::write(&creature, "My edited creature").unwrap();
+        record.definition.splat_name = "New name".into();
+        let shown = asked(record.save_campaign_copy(root.path()));
+        assert_eq!(paths(&shown), [&creature]);
         let manifest = root
             .path()
             .join(campaign_package::FOLDER)
@@ -513,9 +772,8 @@ mod tests {
         let unsupported = current.replacen("splat_import_form: 3", "splat_import_form: 2", 1);
         assert_ne!(current, unsupported);
         fs::write(&manifest, &unsupported).unwrap();
-        record.definition.splat_name = "New name".into();
         let error = record
-            .overwrite_campaign_copy(root.path())
+            .overwrite_campaign_copy_to(root.path(), &Destinations::default(), &shown)
             .unwrap_err()
             .to_string();
         assert!(error.contains("Package.md") && error.contains("splat_import_form"));

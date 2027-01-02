@@ -475,16 +475,11 @@ impl Entry {
         let (inventory, inventory_containers) =
             markdown::read(source_body, &mut fields).map_err(Failed::unknown)?;
         let mut flags = formats::read(&text, &mut fields);
-        if kind == "spell" && flags.is_empty() {
-            let source = body
-                .split_once(generated::MARKER)
-                .map_or(body, |(source, _)| source);
-            if spell::description_section(source).is_none() {
-                flags.push(layout::Flag::new(
-                    1,
-                    "Add a Description heading after the Spell table.".into(),
-                ));
-            }
+        if kind == "spell" && flags.is_empty() && spell::description_section(body).is_none() {
+            flags.push(layout::Flag::new(
+                1,
+                "Add a Description heading after the Spell table.".into(),
+            ));
         }
         let copy = fields.contains_key("splat_external") && generated::parts(&text).intact;
         let entry = Self::from(EntryData {

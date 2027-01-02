@@ -3749,17 +3749,10 @@ pub fn fresh_copy(source_text: &str, entry: &Entry, name: &str) -> Result<(Uuid,
 // Leave named links alone until all the files of a shared copy are known.
 fn copy_identity(source_text: &str, entry: &Entry, name: &str) -> Result<(Uuid, String), String> {
     let new_id = crate::hermetic::new_uuid();
-    let normalized = splat_content::normalise_line_endings(source_text);
-    let normalized = if let Some((generated, tail)) =
-        normalized.rsplit_once("\n<!-- splat-generated-sha256:")
-        && let Some((_, notes)) = tail.split_once(" -->\n")
-    {
-        format!("{generated}{notes}").into()
-    } else {
-        normalized
-    };
+    let copied = content::generated::parts(source_text);
+    let normalized = [copied.generated(), copied.notes().unwrap_or_default()].concat();
     let source_text = if entry.kind == "world" {
-        normalized.into_owned()
+        normalized
     } else {
         own_references_to(&normalized, entry, new_id)
     };
@@ -4840,6 +4833,12 @@ mod tests {
             assert!(parsed.body.contains("# Watch captain\n"));
             assert!(parsed.body.contains("# Rook\n"));
         }
+        // The DM's words below a checksum line stay, also when that line got a space at its end.
+        let sum = "<!-- splat-generated-sha256:0 --> ";
+        let generated = format!("{before}\n{sum}\n\nMine.\n\n<!-- secret -->\n");
+        let (_, copy) = fresh_copy(&generated, &original, "Dusk").unwrap();
+        assert!(copy.ends_with("\nMine.\n\n<!-- secret -->\n"), "{copy}");
+        assert!(!copy.contains(sum.trim_end()), "{copy}");
     }
 
     #[test]

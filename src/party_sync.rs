@@ -11,7 +11,9 @@ use crate::state_context::StateContext;
 use reqwest::blocking::{Client, Response};
 use serde::Deserialize;
 use serde_json::Value;
-use splat::character::{CampaignCopyError, EntitySnapshot, campaign_package::Destinations, now};
+use splat::character::{
+    CampaignCopyError, Edited, EntitySnapshot, campaign_package::Destinations, now,
+};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -227,12 +229,13 @@ enum Event {
     Saved,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 enum SheetRead {
     Cached,
     Automatic,
     Refresh,
-    Replace,
+    /// The DM agreed to replace these files at these versions.
+    Replace(Vec<Edited>),
 }
 
 enum Job {
@@ -240,11 +243,50 @@ enum Job {
     Roster(Vec<String>),
 }
 
-/// The DM's own edits hold a sheet's file.
+/// The DM's own edits hold files of a sheet.
 pub struct Conflict {
-    pub path: PathBuf,
-    /// The DM chose the D&D Beyond sheet, and its next read replaces the file.
-    pub replacing: bool,
+    /// Every edited file, at the version that the message shows.
+    pub files: Vec<Edited>,
+    pub choice: Choice,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Ask,
+    /// The next read of the sheet replaces these versions of the files.
+    Replace,
+    /// An edit came after the DM chose Replace, so nothing was replaced.
+    AskAgain,
+}
+
+impl Conflict {
+    /// A save found these edits. What the DM chose holds only for the versions in that message.
+    fn found(files: Vec<Edited>, before: Option<Self>) -> Self {
+        let choice = before.map_or(Choice::Ask, |before| match before.choice {
+            Choice::Replace if !Edited::all_shown(&files, &before.files) => Choice::AskAgain,
+            choice => choice,
+        });
+        Self { files, choice }
+    }
+
+    fn replace(&mut self, shown: &[Edited]) -> bool {
+        let same = self.files == shown;
+        if same {
+            self.choice = Choice::Replace;
+        }
+        same
+    }
+
+    /// The read or the save failed, so the DM has to choose again.
+    fn failed(&mut self) {
+        if self.choice == Choice::Replace {
+            self.choice = Choice::Ask;
+        }
+    }
+
+    fn agreed(&self) -> Option<&[Edited]> {
+        (self.choice == Choice::Replace).then_some(&*self.files)
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -285,12 +327,12 @@ impl Scope {
             let modules = modules.unwrap_or_default();
             crate::content_workspace::destinations(&self.path, self.local, &modules)
         });
-        let saved = match routes {
-            Err(why) => Err(CampaignCopyError::Failed(why.clone())),
-            Ok(routes) if read == SheetRead::Replace => {
-                record.overwrite_campaign_copy_to(&self.path, routes)
+        let saved = match (routes, read) {
+            (Err(why), _) => Err(CampaignCopyError::Failed(why.clone())),
+            (Ok(routes), SheetRead::Replace(shown)) => {
+                record.overwrite_campaign_copy_to(&self.path, routes, &shown)
             }
-            Ok(routes) => {
+            (Ok(routes), _) => {
                 let saved = record.save_campaign_copy_to(&self.path, routes);
                 saved.map(|_| Vec::new())
             }
@@ -361,7 +403,8 @@ pub struct Reader {
     pub error: Option<String>,
     pub warnings: BTreeMap<Stored, String>,
     pub conflicts: BTreeMap<String, Conflict>,
-    pub archived: BTreeMap<String, PathBuf>,
+    /// The copies of the files that a Replace took, until the DM puts the message away.
+    pub archived: BTreeMap<String, Vec<PathBuf>>,
     /// The notes of the sheets that the campaign has a copy of, until the index was asked for them.
     pub copied: BTreeSet<Uuid>,
     /// The sheets that came from combat sync or a rest since the pending read of the party
@@ -598,15 +641,17 @@ impl Reader {
         let changed = self.take_changed();
         self.last_check = Some(Instant::now());
         if cfg!(any(test, feature = "test-support")) {
-            for id in self.replacing().cloned().collect::<Vec<_>>() {
-                if let Some(record) = self.sheets.get(&id).cloned() {
-                    self.save(Job::Sheet(record, SheetRead::Replace));
-                }
+            let agreed = self.replacing().filter_map(|(id, files)| {
+                let record = self.sheets.get(id)?.clone();
+                Some(Job::Sheet(record, SheetRead::Replace(files.to_owned())))
+            });
+            for job in agreed.collect::<Vec<_>>() {
+                self.save(job);
             }
             return;
         }
         self.newer.clear();
-        let mut ids: BTreeSet<_> = self.replacing().cloned().collect();
+        let mut ids: BTreeSet<_> = self.replacing().map(|(id, _)| id.clone()).collect();
         ids.extend(changed);
         ids.extend(self.fresh.clone());
         let full = full || self.fresh.is_none();
@@ -731,9 +776,8 @@ impl Reader {
             }
             Event::Sheet(id, result) => {
                 let conflict = self.conflicts.get_mut(&id);
-                let replacing = conflict.is_some_and(|c| std::mem::take(&mut c.replacing));
-                let read = match (replacing, self.by_hand) {
-                    (true, _) => SheetRead::Replace,
+                let read = match (conflict.as_ref().and_then(|c| c.agreed()), self.by_hand) {
+                    (Some(files), _) => SheetRead::Replace(files.to_owned()),
                     (_, true) => SheetRead::Refresh,
                     _ => SheetRead::Automatic,
                 };
@@ -743,6 +787,7 @@ impl Reader {
                         self.backoff = 0;
                     }
                     Err(error) => {
+                        conflict.into_iter().for_each(Conflict::failed);
                         self.retry_after(error.retry_after);
                         self.errors.insert(id, error.message);
                     }
@@ -774,17 +819,23 @@ impl Reader {
                         self.conflicts.remove(&id);
                         let sheet = self.sheets.get(&id);
                         self.copied.extend(sheet.map(|it| it.definition.splat_id));
-                        let archived = archived.into_iter().map(|path| (id.clone(), path));
-                        self.archived.extend(archived);
+                        if !archived.is_empty() {
+                            let kept = self.archived.entry(id).or_default();
+                            kept.retain(|path| !archived.contains(path));
+                            kept.extend(archived);
+                        }
                         Ok(())
                     }
-                    Err(CampaignCopyError::Conflict(path)) => {
-                        let asked = self.conflicts.get(&id);
-                        let replacing = asked.is_some_and(|conflict| conflict.replacing);
-                        self.conflicts.insert(id, Conflict { path, replacing });
+                    Err(CampaignCopyError::Conflict(files)) => {
+                        let conflict = Conflict::found(files, self.conflicts.remove(&id));
+                        self.conflicts.insert(id, conflict);
                         Ok(())
                     }
-                    Err(CampaignCopyError::Failed(message)) => Err(message),
+                    Err(CampaignCopyError::Failed(message)) => {
+                        let conflict = self.conflicts.get_mut(&id);
+                        conflict.into_iter().for_each(Conflict::failed);
+                        Err(message)
+                    }
                 };
                 self.stored(what, failed);
             }
@@ -821,17 +872,17 @@ impl Reader {
         });
         if let Some(now) = older.cloned() {
             // The DM asked for the file, which gets the newer sheet.
-            if let Some(read @ (SheetRead::Refresh | SheetRead::Replace)) = read {
+            if let Some(read @ (SheetRead::Refresh | SheetRead::Replace(_))) = read {
                 self.save(Job::Sheet(now, read));
             }
             return;
         }
         // A save reads the campaign's folder, so an equal sheet needs none.
         let changed = now.is_none_or(|now| !now.same_sheet(&record));
-        let save = read.or(changed.then_some(SheetRead::Automatic));
         if read.is_none() {
             self.newer.insert(id.clone());
         }
+        let save = read.or(changed.then_some(SheetRead::Automatic));
         self.errors.remove(&id);
         if let Some(row) = self.members.iter_mut().find(|m| m.id == id) {
             *row = Member::from(&*record);
@@ -851,17 +902,16 @@ impl Reader {
         }
     }
 
-    pub fn replace_conflict(&mut self, id: &str, shown: &Path) {
+    pub fn replace_conflict(&mut self, id: &str, shown: &[Edited]) {
         let conflict = self.conflicts.get_mut(id);
-        if let Some(conflict) = conflict.filter(|conflict| conflict.path == shown) {
-            conflict.replacing = true;
+        if conflict.is_some_and(|conflict| conflict.replace(shown)) {
             self.due.push(Instant::now());
         }
     }
 
-    fn replacing(&self) -> impl Iterator<Item = &String> {
+    fn replacing(&self) -> impl Iterator<Item = (&String, &[Edited])> {
         let conflicts = self.conflicts.iter();
-        conflicts.filter_map(|(id, conflict)| conflict.replacing.then_some(id))
+        conflicts.filter_map(|(id, conflict)| Some((id, conflict.agreed()?)))
     }
 
     /// The roster includes members whose sheets have yet to arrive.

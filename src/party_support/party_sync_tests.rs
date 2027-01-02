@@ -331,20 +331,35 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
     assert_eq!(saved(campaign.path()), 1);
     assert_eq!(reader.writer_elsewhere, None);
-    // Replace takes the file that the message named, and keeps the edited one as a copy.
+    // Replace takes the version that the message named, and keeps it as a copy.
     let sheet = |record: &Arc<EntitySnapshot>| {
         Event::Sheet(id.clone(), Box::new(Ok(EntitySnapshot::clone(record))))
     };
-    reader.replace_conflict(&id, Path::new("/another.md"));
+    let later = format!("more of my own text\n{edited}");
+    let press = |reader: &mut Reader, edit: Option<&str>| {
+        let shown = reader.conflicts[&id].files.clone();
+        let before = std::fs::read(&path).unwrap();
+        reader.replace_conflict(&id, &shown);
+        if let Some(edit) = edit {
+            splat_campaign::file_batch::write(&path, Some(&before), edit.as_bytes()).unwrap();
+        }
+        reader.take(sheet(&record));
+        reader.wait_for_load();
+    };
+    reader.replace_conflict(&id, &[]);
     reader.take(sheet(&record));
     reader.wait_for_load();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
-    reader.replace_conflict(&id, &path);
-    reader.take(sheet(&record));
-    reader.wait_for_load();
+    press(&mut reader, Some(&later));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), later);
+    assert_eq!(reader.conflicts[&id].choice, Choice::AskAgain);
+    assert!(reader.archived.is_empty());
+    press(&mut reader, None);
     assert!(reader.conflicts.is_empty());
-    let kept = std::fs::read_to_string(&reader.archived[&id]).unwrap();
-    assert_eq!(kept, edited);
+    let [kept] = &*reader.archived[&id] else {
+        panic!("one copy: {:?}", reader.archived);
+    };
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), later);
     let replaced = std::fs::read_to_string(&path).unwrap();
     assert!(!replaced.contains("my own text"), "{replaced}");
     // A campaign that closed gets no save that still waits.
@@ -422,11 +437,13 @@ fn a_warning_stays_until_the_same_thing_saves_and_a_replacement_reads_at_once() 
     let mut reader = Reader::default();
     reader.connection = live_rolls::Connection::Live;
     reader.last_check = Some(Instant::now());
-    let path = PathBuf::from("/campaign/note.md");
-    reader.take(Event::Copy(
-        "12".into(),
-        Err(CampaignCopyError::Conflict(path.clone())),
-    ));
+    let edited = |name: &str, words: &str| Edited {
+        path: Path::new("/campaign").join(name),
+        print: splat_campaign::file_batch::Print::of(words.as_bytes()),
+    };
+    let files = [edited("Sheet.md", "Mine."), edited("Wand.md", "Mine.")];
+    let conflict = |files: &[Edited]| Err(CampaignCopyError::Conflict(files.to_owned()));
+    reader.take(Event::Copy("12".into(), conflict(&files)));
     reader.take(Event::Copy(
         "13".into(),
         Err(CampaignCopyError::Failed("Disk full".into())),
@@ -436,25 +453,47 @@ fn a_warning_stays_until_the_same_thing_saves_and_a_replacement_reads_at_once() 
     assert_eq!(reader.warnings.len(), 2);
 
     assert!(!reader.wants_refresh(Instant::now()));
-    reader.replace_conflict("12", &path);
+    reader.replace_conflict("12", &files[..1]);
+    assert!(!reader.wants_refresh(Instant::now()), "another question");
+    reader.replace_conflict("12", &files);
     assert!(reader.wants_refresh(Instant::now()));
     reader.take(Event::Sheet("13".into(), Box::new(Err("Not read.".into()))));
-    // A save that was already on its way finds the same edits.
-    let conflict = || Err(CampaignCopyError::Conflict(path.clone()));
-    reader.take(Event::Copy("12".into(), conflict()));
-    assert_eq!(reader.replacing().collect::<Vec<_>>(), ["12"]);
+    let replacing = |reader: &Reader| {
+        let ids = reader.replacing().map(|(id, _)| id.clone());
+        ids.collect::<Vec<_>>()
+    };
+    // A save that was already on its way finds the same edits. With one gone, Splat asks again.
+    reader.take(Event::Copy("12".into(), conflict(&files)));
+    assert_eq!(replacing(&reader), ["12"]);
+    reader.take(Event::Copy("12".into(), conflict(&files[1..])));
+    assert_eq!(reader.conflicts["12"].choice, Choice::AskAgain);
+    reader.take(Event::Copy("12".into(), conflict(&files)));
+    reader.replace_conflict("12", &files);
 
     // Another conflict asks for itself, and its question ends with its character.
-    reader.take(Event::Copy("14".into(), conflict()));
-    assert!(!reader.conflicts["14"].replacing);
-    reader.replace_conflict("14", &path);
+    reader.take(Event::Copy("14".into(), conflict(&files)));
+    assert_eq!(reader.conflicts["14"].choice, Choice::Ask);
+    reader.replace_conflict("14", &files);
     reader.take(Event::Roster(Ok(vec![member("12"), member("13")])));
-    assert_eq!(reader.replacing().collect::<Vec<_>>(), ["12"]);
+    assert_eq!(replacing(&reader), ["12"]);
 
-    reader.take(Event::Copy("12".into(), Ok(vec![path.clone()])));
+    // A later edit or a failed save ends what the DM chose.
+    let later = [edited("Sheet.md", "Mine."), edited("Wand.md", "Mine too.")];
+    reader.take(Event::Copy("12".into(), conflict(&later)));
+    assert_eq!(reader.conflicts["12"].choice, Choice::AskAgain);
+    reader.replace_conflict("12", &later);
+    let failed = CampaignCopyError::Failed("Disk full".into());
+    reader.take(Event::Copy("12".into(), Err(failed)));
+    assert_eq!(reader.conflicts["12"].choice, Choice::Ask);
+
+    let kept = ["Sheet.md", "Wand.md"].map(|name| Path::new("/kept").join(name));
+    for copies in [&kept[..1], &kept[..]] {
+        reader.take(Event::Copy("12".into(), Ok(copies.to_owned())));
+    }
     reader.take(Event::Copy("13".into(), Ok(Vec::new())));
     assert!(reader.conflicts.is_empty());
-    assert_eq!(reader.archived.get("12"), Some(&path));
+    assert_eq!(reader.archived["12"], kept);
+    assert_eq!(reader.archived.len(), 1);
     assert_eq!(
         reader.warnings.keys().collect::<Vec<_>>(),
         [&Stored::Roster]

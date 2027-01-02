@@ -1,5 +1,6 @@
-use super::Link;
-use gpui::{ElementId, SharedString};
+use super::{Link, message::MessageAction};
+use crate::gui::theme::S;
+use gpui::{ElementId, SharedString, prelude::*};
 use std::path::{Path, PathBuf};
 
 pub const EDIT_IN_OBSIDIAN: &str = "Edit in Obsidian";
@@ -48,6 +49,12 @@ impl OpenFile {
     pub fn footer_link(self, id: impl Into<ElementId>, shown: &str) -> Link {
         let name = format!("{}: {shown}", self.label());
         self.link(id).small().name(name)
+    }
+
+    /// The words that name the file, then its link. A message can have it beside its actions.
+    pub fn named_link(self, id: impl Into<ElementId>, shown: String) -> NamedLink {
+        let link = self.footer_link(id, &shown);
+        NamedLink { shown, link }
     }
 
     pub fn link(self, id: impl Into<ElementId>) -> Link {
@@ -102,6 +109,21 @@ impl OpenFile {
             }
             Err(error) => Err(splat_content::file_fault::on_read(path)(error)),
         }
+    }
+}
+
+#[derive(IntoElement)]
+pub struct NamedLink {
+    shown: String,
+    link: Link,
+}
+
+impl MessageAction for NamedLink {}
+
+impl RenderOnce for NamedLink {
+    fn render(self, _: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
+        let name = super::secondary_text(self.shown).min_w_0();
+        super::wrapping_row().gap_x(S).child(name).child(self.link)
     }
 }
 

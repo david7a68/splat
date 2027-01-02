@@ -997,7 +997,7 @@ impl Proposal {
             let relative = route.path().ok_or("Missing campaign path")?;
             let generated = fs::read_to_string(package_path(campaign, relative)?)
                 .ok()
-                .and_then(|s| Entry::parse(relative, super::campaign::parts(&s).generated).ok());
+                .and_then(|s| Entry::parse(relative, super::campaign::parts(&s).generated()).ok());
             let file = live.checked(writes.get(&live.path))?;
             if let Some(text) = package_patch(&file, generated.as_ref(), &to.sources)? {
                 let write = file.into_write(text)?;
@@ -1619,7 +1619,7 @@ fn kept_note(campaign: &Path, note: &Entry) -> Option<String> {
 fn kept(copy: &crate::content::generated::Parts) -> Option<String> {
     if !copy.intact {
         Some("It has local edits.".into())
-    } else if copy.notes != super::campaign::PERSONAL_NOTES {
+    } else if copy.notes() != Some(super::campaign::PERSONAL_NOTES) {
         Some("It has personal notes.".into())
     } else {
         None
@@ -1892,7 +1892,7 @@ fn apply_lines(
             if !moves.values().any(|ids| ids.contains(&id)) {
                 continue;
             }
-            match r.plan(campaign, d, false, planned.clone(), Some(&targets)) {
+            match r.plan(campaign, d, &[], planned.clone(), Some(&targets)) {
                 Ok(files) => {
                     for note in files {
                         if matches!(note.mode, super::campaign::Mode::Generated(_))
@@ -1966,7 +1966,7 @@ fn apply_lines(
     for record in records {
         let id = record.definition.splat_id;
         if moves.values().any(|ids| ids.contains(&id))
-            && let Err(error) = record.publish(lock, campaign, d, false, Some(&shared))
+            && let Err(error) = record.publish(lock, campaign, d, &[], Some(&shared))
         {
             failed.insert(id,format!("The routes are in place. Splat could not finish saving {}. {error} Review the package again.",record.definition.splat_name));
         }
@@ -2009,7 +2009,7 @@ fn apply_lines(
                 if let Some(e) = kept(&copy) {
                     return Err(Outcome::not_done(e));
                 }
-                if Entry::parse(path, copy.generated).map(|e| e.id) != Ok(*id) {
+                if Entry::parse(path, copy.generated()).map(|e| e.id) != Ok(*id) {
                     return Err(Outcome::not_done("Another note is at its path."));
                 }
                 let archive = super::campaign::archive_copy(lock, &target, &text)
@@ -2069,7 +2069,7 @@ fn replaced(path: &Path, outcome: splat_campaign::file_batch::Written) -> Result
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     #![allow(
         clippy::disallowed_methods,
         reason = "a test writes its fixtures and outside changes in a temporary folder"
@@ -2338,7 +2338,7 @@ mod tests {
             .unwrap()
             .contains(&Reference::Id(id))
     }
-    pub(super) fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
+    pub(in crate::character) fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
         fn walk(root: &Path, folder: &Path, found: &mut BTreeMap<String, Vec<u8>>) {
             for item in fs::read_dir(folder).unwrap().flatten() {
                 let path = item.path();
@@ -2606,7 +2606,7 @@ mod tests {
                 let saved = [false, true].map(|replace| {
                     ash.initial.hp -= 1;
                     let result = if replace {
-                        ash.overwrite_campaign_copy_to(root, &both).map(drop)
+                        ash.overwrite_campaign_copy_to(root, &both, &[]).map(drop)
                     } else {
                         ash.save_campaign_copy_to(root, &both).map(drop)
                     };
@@ -2642,7 +2642,7 @@ mod tests {
                 let before = (tree(root), tree(shared.path()));
                 for replace in [false, true] {
                     let result = if replace {
-                        record.overwrite_campaign_copy_to(root, d).map(drop)
+                        record.overwrite_campaign_copy_to(root, d, &[]).map(drop)
                     } else {
                         record.save_campaign_copy_to(root, d).map(drop)
                     };
@@ -2705,7 +2705,7 @@ mod tests {
             for error in [
                 record.save_campaign_copy_to(root, &places).unwrap_err(),
                 record
-                    .overwrite_campaign_copy_to(root, &places)
+                    .overwrite_campaign_copy_to(root, &places, &[])
                     .unwrap_err(),
             ] {
                 let why = error.to_string();
@@ -2724,6 +2724,9 @@ mod tests {
         let first = with_words();
         save_sheet(campaign.path(), &destinations, &first);
         let note = campaign_notes(campaign.path(), "item").remove(0);
+        // Other line endings are no edit, and the archive and the Undo keep them.
+        let saved = fs::read_to_string(&note).unwrap();
+        fs::write(&note, saved.replace('\n', "\r\n")).unwrap();
         let mut record = first.clone();
         record.inventory.clear();
         save_sheet(campaign.path(), &destinations, &record);
@@ -2757,7 +2760,7 @@ mod tests {
         );
         assert!(!note.exists());
         let archive = note.with_extension("md.splat-archive");
-        assert!(archive.exists());
+        assert_eq!(fs::read(&archive).unwrap(), words);
         let moved = campaign.path().with_extension("moved");
         fs::rename(campaign.path(), &moved).unwrap();
         let undone = applied.undo();
@@ -3050,7 +3053,7 @@ mod tests {
                 for replace in [false, true] {
                     ash.initial.hp -= 1;
                     let result = if replace {
-                        ash.overwrite_campaign_copy_to(root, d).map(drop)
+                        ash.overwrite_campaign_copy_to(root, d, &[]).map(drop)
                     } else {
                         ash.save_campaign_copy_to(root, d).map(drop)
                     };
@@ -3119,7 +3122,9 @@ mod tests {
                 if routed {
                     for replace in [false, true] {
                         let result = if replace {
-                            records[0].overwrite_campaign_copy_to(root, d).map(drop)
+                            records[0]
+                                .overwrite_campaign_copy_to(root, d, &[])
+                                .map(drop)
                         } else {
                             records[0].save_campaign_copy_to(root, d).map(drop)
                         };
