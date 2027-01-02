@@ -49,7 +49,9 @@ use splat_encounters_ui::{
 use splat_library_page::library;
 use splat_party::party;
 use splat_screen::screen;
-use splat_services::{credentials, processing, settings};
+#[cfg(test)]
+use splat_services::credentials;
+use splat_services::{processing, settings};
 use splat_sessions_ui::{sessions, sessions::NewName, sessions::page::PlanAct, timeline};
 use unsaved::SettingsForm;
 #[cfg(test)]

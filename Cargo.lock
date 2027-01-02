@@ -6706,6 +6706,7 @@ dependencies = [
  "splat-screen",
  "splat-services",
  "splat-sessions-ui",
+ "splat-settings-view",
  "splat-trackers",
  "splat-world-page",
  "tempfile",
@@ -7084,6 +7085,16 @@ dependencies = [
  "splat-session-records",
  "tempfile",
  "uuid",
+]
+
+[[package]]
+name = "splat-settings-view"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "splat-design",
+ "splat-gui-kit",
+ "splat-services",
 ]
 
 [[package]]
