@@ -90,8 +90,19 @@ impl Selection {
         }
     }
 
+    fn cards(&self) -> splat_canvas_layout::Selection<'_> {
+        let others = match &self.mode {
+            Selected::Cards(others) => Some(others),
+            _ => None,
+        };
+        splat_canvas_layout::Selection {
+            primary: &self.id,
+            others,
+        }
+    }
+
     fn contains(&self, id: &str) -> bool {
-        self.id == id || matches!(&self.mode, Selected::Cards(ids) if ids.contains(id))
+        self.cards().contains(id)
     }
 
     fn single(&self) -> bool {
@@ -107,16 +118,8 @@ impl Selection {
         self.id == id && self.single()
     }
 
-    fn ids(&self) -> impl Iterator<Item = &String> {
-        let others = match &self.mode {
-            Selected::Cards(others) => Some(others),
-            _ => None,
-        };
-        others.into_iter().flatten().chain([&self.id])
-    }
-
     fn members(&self) -> HashSet<String> {
-        self.ids().cloned().collect()
+        self.cards().ids().cloned().collect()
     }
 }
 

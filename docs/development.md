@@ -219,6 +219,7 @@ default target directory. Test both checks with
 | `src/note_editor` | Interactive Markdown editing, keyboard commands and tables (`splat-note-editor`) |
 | `src/screen` | DM screen layouts, file changes and Undo (`splat-screen`) |
 | `src/canvas` | Board, card, arrow and text editing (`splat-canvas`) |
+| `src/canvas_layout` | Card placement, alignment and snapping (`splat-canvas-layout`) |
 | `src/library_page` | Library browsing and authoring state (`splat-library-page`) |
 | `src/world_page` | World page state (`splat-world-page`) |
 | `src/campaign_packages` | Campaign Packages state (`splat-campaign-packages`) |
@@ -255,8 +256,10 @@ shared Markdown parser, the mapping between displayed text and source, and draft
 The desktop draws the DM screen. Test its model without GPUI with
 `devenv shell -- cargo test --locked -p splat-screen --lib`.
 The desktop and Sessions use Services. Editing Sessions leaves Services built.
-Only the desktop depends on the Canvas editor. Edits to board actions rebuild Canvas and
-the desktop. Content UI owns the shared document format and the checks World needs to
+The desktop and Canvas layout use the Canvas editor. The desktop owns selection,
+input and Undo. Check card placement without the desktop with
+`devenv shell -- cargo check --locked -p splat-canvas-layout`.
+Content UI owns the shared document format and the checks World needs to
 rename or remove a note. It supplies the note for a conversion so Canvas can write both
 files together and undo them in one step.
 Combat changes rebuild the shared Party code, the Party page, Session Records,
@@ -278,7 +281,7 @@ to save disk space.
 
 Development builds leave Splat's code unoptimized. Tests use optimization
 level 2 for the desktop, kit, entry view, content, character, content UI, note editor,
-DM screen and Canvas crates, and level 1 for the other libraries. The asset bundle and command-line tools
+DM screen, Canvas and Canvas layout crates, and level 1 for the other libraries. The asset bundle and command-line tools
 stay unoptimized. External dependencies use level 2 in both profiles.
 Tests set `lto = "off"`. With Cargo's default, an edit of one page optimizes most of
 the desktop crate again.

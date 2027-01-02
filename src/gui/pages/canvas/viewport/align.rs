@@ -1,18 +1,18 @@
 //! Where cards line up: the snap of a drag, and the commands for several cards.
-use super::{ARROW_GAP, GAP};
-use crate::canvas::{Card, Frame};
+use super::{ARROW_GAP, Axes, GAP, Slide, resized};
+use splat_canvas::{Board, Card, Frame};
 use std::collections::BTreeMap;
 
 /// A line of a frame on one axis. A middle snaps to a middle only.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) struct Line {
-    pub at: i32,
-    pub middle: bool,
+struct Line {
+    at: i32,
+    middle: bool,
 }
 
 /// The frames that a card can line up with, in file units at the zoom of the view.
 #[derive(Default)]
-pub(super) struct Neighbours {
+pub struct Neighbours {
     pub frames: Vec<Frame>,
     /// How near is near.
     pub reach: i32,
@@ -23,10 +23,10 @@ pub(super) struct Neighbours {
 
 /// The frame around the cards that move.
 #[derive(Clone, Copy)]
-pub(super) struct Held {
-    pub frame: Frame,
+struct Held {
+    frame: Frame,
     /// Whether the right and the bottom edge are where the DM sees them.
-    pub whole: (bool, bool),
+    whole: (bool, bool),
 }
 
 impl Held {
@@ -57,8 +57,87 @@ impl Held {
 }
 
 impl Neighbours {
+    /// Snap the frame of all moving cards, except along a locked axis.
+    pub fn landing(
+        &self,
+        board: &Board,
+        slide: Slide,
+        to: (i32, i32),
+        free: [bool; 2],
+    ) -> ((i32, i32), Vec<Frame>) {
+        let card = slide.lead;
+        let around = slide.around(board, |frame| frame);
+        let drawn = slide.around(board, |frame| self.drawn(frame));
+        let around = self.held(around, drawn);
+        let frame = |to: (i32, i32)| Held {
+            frame: Frame {
+                x: around.frame.x.saturating_add(to.0.saturating_sub(card.x)),
+                y: around.frame.y.saturating_add(to.1.saturating_sub(card.y)),
+                ..around.frame
+            },
+            ..around
+        };
+        let held = to;
+        let across = |y| match free[0] {
+            true => held
+                .0
+                .saturating_add(self.snap_all(frame((held.0, y)), false)),
+            false => held.0,
+        };
+        let down = |x| match free[1] {
+            true => held
+                .1
+                .saturating_add(self.snap_all(frame((x, held.1)), true)),
+            false => held.1,
+        };
+        // A snap on one axis can take the card out of the row that gave the snap on the other one.
+        let mut x = across(held.1);
+        let mut settled = None;
+        for _ in 0..4 {
+            let y = down(x);
+            let again = across(y);
+            if again == x {
+                settled = Some((x, y));
+                break;
+            }
+            x = again;
+        }
+        let to = settled.unwrap_or_else(|| (across(held.1), held.1));
+        let axes = [false, true]
+            .into_iter()
+            .zip(free)
+            .filter(|(_, free)| *free);
+        let guides = axes.flat_map(|(down, _)| self.guides(frame(to), down));
+        (to, guides.collect())
+    }
+
+    /// Snap the edges that move and show their guides at the final size.
+    pub fn resize(&self, card: &Card, axes: Axes, by: (i32, i32)) -> ((i32, i32), Vec<Frame>) {
+        let mut guides = Vec::new();
+        let axis = |down| if down { axes.1 } else { axes.0 };
+        let frame = |by: (i32, i32)| resized(card, axes, by.0, by.1);
+        let edge = |by, down| self.edge(frame(by), down, axis(down));
+        // A snap must not make the card so small that its edge is no longer where it is drawn.
+        let snapped = |by: (i32, i32), down| {
+            let more = self.snap(edge(by, down), down);
+            let to = match down {
+                true => (by.0, by.1.saturating_add(more)),
+                false => (by.0.saturating_add(more), by.1),
+            };
+            edge(to, down).map_or(by, |_| to)
+        };
+        let by = snapped(snapped(by, false), true);
+        let frame = frame(by);
+        for down in [false, true] {
+            let edge = self.edge(frame, down, axis(down));
+            guides.extend(edge.and_then(|edge| self.guide(frame, down, edge)));
+        }
+
+        (by, guides)
+    }
+
     /// The frame that the DM sees.
-    pub(super) fn drawn(&self, frame: Frame) -> Frame {
+    fn drawn(&self, frame: Frame) -> Frame {
         Frame {
             width: frame.width.max(self.least),
             height: frame.height.max(self.least),
@@ -66,7 +145,7 @@ impl Neighbours {
         }
     }
 
-    pub(super) fn held(&self, frame: Frame, drawn: Frame) -> Held {
+    fn held(&self, frame: Frame, drawn: Frame) -> Held {
         let whole = (drawn.width == frame.width, drawn.height == frame.height);
         Held { frame, whole }
     }
@@ -76,7 +155,7 @@ impl Neighbours {
     }
 
     /// The edge that a resize moves.
-    pub(super) fn edge(&self, frame: Frame, down: bool, axis: i32) -> Option<Line> {
+    fn edge(&self, frame: Frame, down: bool, axis: i32) -> Option<Line> {
         let mut lines = self.lines(frame, down);
         match axis {
             0 => None,
@@ -86,7 +165,7 @@ impl Neighbours {
     }
 
     /// The least move that puts one of these lines on a line of another frame.
-    pub(super) fn snap(&self, own: impl IntoIterator<Item = Line>, down: bool) -> i32 {
+    fn snap(&self, own: impl IntoIterator<Item = Line>, down: bool) -> i32 {
         self.least_move(own, down).unwrap_or(0)
     }
 
@@ -104,7 +183,7 @@ impl Neighbours {
     }
 
     /// The least move of a whole frame, to a line or to a gap. A gap counts only if it shows there.
-    pub(super) fn snap_all(&self, held: Held, down: bool) -> i32 {
+    fn snap_all(&self, held: Held, down: bool) -> i32 {
         let line = self.least_move(held.lines(down), down);
         let mut gaps = self.beside(held, down).moves();
         gaps.retain(|by| {
@@ -133,7 +212,7 @@ impl Neighbours {
     }
 
     /// A line without a width through this frame and each other one that has a line there.
-    pub(super) fn guide(&self, frame: Frame, down: bool, line: Line) -> Option<Frame> {
+    fn guide(&self, frame: Frame, down: bool, line: Line) -> Option<Frame> {
         let on = |other: &&Frame| self.lines(**other, down).any(|other| other == line);
         let with = Frame::around(self.frames.iter().filter(on).copied())?;
         let around = Frame::around([frame, with])?;
@@ -152,7 +231,7 @@ impl Neighbours {
     }
 
     /// The guides of a frame that moves. The middles show only if no edges line up.
-    pub(super) fn guides(&self, held: Held, down: bool) -> Vec<Frame> {
+    fn guides(&self, held: Held, down: bool) -> Vec<Frame> {
         let of = |middle| {
             let lines = held.lines(down);
             let lines = lines.filter(move |line| line.middle == middle);
@@ -368,7 +447,7 @@ impl Beside<'_> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Align {
+pub enum Align {
     Left,
     Centre,
     Right,
@@ -380,7 +459,7 @@ pub(super) enum Align {
 }
 
 impl Align {
-    pub(super) const ALL: [(Self, &str); 8] = [
+    pub const ALL: [(Self, &str); 8] = [
         (Self::Left, "Left edges"),
         (Self::Centre, "Centres"),
         (Self::Right, "Right edges"),
@@ -391,13 +470,13 @@ impl Align {
         (Self::Down, "Space evenly down"),
     ];
 
-    pub(super) fn spaces(self) -> bool {
+    pub fn spaces(self) -> bool {
         matches!(self, Self::Across | Self::Down)
     }
 
     /// The new place of each card. The space around all of them stays the same, except where
     /// cards that overlap need more room to stand apart.
-    pub(super) fn places(self, mut cards: Vec<&Card>) -> BTreeMap<String, (i32, i32)> {
+    pub fn places(self, mut cards: Vec<&Card>) -> BTreeMap<String, (i32, i32)> {
         let Some(all) = Frame::around(cards.iter().map(|card| card.frame())) else {
             return BTreeMap::new();
         };
