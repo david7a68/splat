@@ -1,7 +1,14 @@
 //! Paths in zoomed board coordinates. A pan moves the view, never the paths.
-use super::*;
-use gpui::size;
+use super::{ARROW_GAP, Selection, Slide, geometry};
+use gpui::{Bounds, Pixels, Point, Window, point, px, size};
+use splat_canvas::{Board, Card, Edge, Side};
+use splat_gui_kit::gui::{
+    kit,
+    theme::{self, Density, S, Type, TypeFace, XS, colors},
+};
 use std::collections::HashMap;
+use std::rc::Rc;
+
 type Rect = Bounds<Pixels>;
 type P = Point<Pixels>;
 
@@ -10,13 +17,13 @@ pub const DOT: Pixels = px(12.);
 
 #[derive(Clone)]
 pub struct Route {
-    pub(super) edge: usize,
-    pub(super) lane: P,
-    pub(super) width: Pixels,
+    edge: usize,
+    lane: P,
+    width: Pixels,
     pub controls: [P; 2],
     pub points: [P; 17],
-    pub(super) fits: bool,
-    pub(super) bounds: Rect,
+    fits: bool,
+    bounds: Rect,
 }
 
 pub fn end(rect: Rect, side: Option<Side>, other: Rect) -> (P, P) {
@@ -53,7 +60,20 @@ pub fn curve(from: (Rect, Option<Side>), to: (Rect, Option<Side>), lane: P) -> [
 }
 
 impl Route {
-    pub(super) fn shape(&mut self, board: &Board, layout: &geometry::Layout, slide: Option<Slide>) {
+    #[cfg(feature = "test-support")]
+    pub fn for_test(curve: [P; 4]) -> Self {
+        Self {
+            edge: 0,
+            lane: P::default(),
+            width: px(0.),
+            controls: [curve[1], curve[2]],
+            points: std::array::from_fn(|i| on_curve(curve, i as f32 / 16.)),
+            fits: false,
+            bounds: Rect::default(),
+        }
+    }
+
+    fn shape(&mut self, board: &Board, layout: &geometry::Layout, slide: Option<Slide>) {
         let edge = &board.edges()[self.edge];
         let card = |id: &str| {
             let card = board.card(id).unwrap();
@@ -149,7 +169,7 @@ impl Route {
         })
     }
 
-    pub(super) fn distance(&self, at: P) -> f64 {
+    fn distance(&self, at: P) -> f64 {
         self.points
             .windows(2)
             .map(|p| {
@@ -222,7 +242,7 @@ impl Tree {
         self.root.bounds
     }
 
-    pub(super) fn visit(&self, view: Rect, see: &mut impl FnMut(&Route)) {
+    fn visit(&self, view: Rect, see: &mut impl FnMut(&Route)) {
         self.root.visit(view, &mut |index| see(&self.routes[index]));
     }
 
@@ -300,7 +320,7 @@ pub struct Line {
 /// Hover and presses use the same revealed label in this frame.
 pub struct Visible {
     pub lines: Vec<Line>,
-    pub(super) revealed: Option<usize>,
+    revealed: Option<usize>,
     /// The line that the pointer lights up.
     pub hot: Option<usize>,
 }
@@ -325,7 +345,7 @@ impl Line {
         &board.edges()[self.route.edge]
     }
     /// The curve stays clickable when hovering reveals a label away from it.
-    pub(super) fn curve_target(&self) -> Rect {
+    fn curve_target(&self) -> Rect {
         Rect::centered_at(
             self.route.points[8],
             size(theme::MIN_TARGET, theme::MIN_TARGET),
@@ -356,7 +376,7 @@ impl Line {
         self.words_at(self.label)
     }
 
-    pub(super) fn words_at(&self, label: Rect) -> Rect {
+    fn words_at(&self, label: Rect) -> Rect {
         let width = (self.route.width - (S - XS) * 2.).min(label.size.width);
         Rect::centered_at(label.center(), size(width, Type::Small.line_px()))
     }
@@ -366,6 +386,240 @@ pub fn title_box(layout: &geometry::Layout, card: &Card) -> Rect {
     let mut title = layout.rect(card);
     title.size.height = title.size.height.min(Density::Read.control() + XS * 2.);
     title
+}
+
+/// Index visible rectangles so a dense canvas never compares every arrow to every card.
+fn place_labels(
+    lines: &mut [Line],
+    board: &Board,
+    layout: &geometry::Layout,
+    cards: &[Card],
+    view: Rect,
+) {
+    if lines.iter().all(|line| line.edge(board).label.is_empty()) {
+        return;
+    }
+    let cells = |rect: Rect| {
+        let cell = |p: Pixels| (p / theme::MIN_TARGET).floor() as i32;
+        let xs = cell(rect.left())..=cell(rect.right());
+        (cell(rect.top())..=cell(rect.bottom())).flat_map(move |y| xs.clone().map(move |x| (x, y)))
+    };
+    let mut taken = HashMap::new();
+    let mut bodies = HashMap::new();
+    let reserve = |taken: &mut HashMap<_, Rect>, rect: Rect| {
+        let rect = rect.intersect(&view);
+        if !rect.is_empty() {
+            for cell in cells(rect) {
+                taken
+                    .entry(cell)
+                    .and_modify(|r| *r = r.union(&rect))
+                    .or_insert(rect);
+            }
+        }
+    };
+    let clear = |taken: &HashMap<_, Rect>, r: Rect| {
+        !cells(r).any(|cell| taken.get(&cell).is_some_and(|used| used.intersects(&r)))
+    };
+    for card in cards {
+        reserve(&mut taken, title_box(layout, card));
+        if !card.is_group() {
+            reserve(&mut bodies, layout.rect(card));
+        }
+    }
+    let free = |taken: &HashMap<_, Rect>, r| clear(taken, r) && clear(&bodies, r);
+    // A label can fit between two cards but leave no room for a handle, even at
+    // the very end of the curve. Keep other parallel labels in place.
+    let (to_move, fixed): (Vec<_>, Vec<_>) = lines
+        .iter_mut()
+        .filter(|line| !line.edge(board).label.is_empty() && line.label.intersects(&view))
+        .partition(|line| {
+            let margin = line.words().dilate(theme::MIN_TARGET / 2.);
+            !free(&taken, line.label)
+                || margin.contains(&line.route.points[0])
+                || margin.contains(&line.route.points[16])
+        });
+    if to_move.is_empty() {
+        return;
+    }
+    for line in fixed {
+        reserve(&mut taken, line.label);
+    }
+    let room = view.inset(theme::FOCUS_WIDTH);
+    for line in to_move {
+        let size = line.label.size;
+        let last = (room.bottom_right() - size.into()).max(&room.origin);
+        // Place the words and their target together, before a hover reveals either handle.
+        let handles = end_targets(&line.route, &ON_DOT, view, |_| false, None);
+        // Without a ring the painted head is the only indication of direction.
+        let heads = [0, 1].map(|i| {
+            (line.heads[i] && handles[i].is_none()).then(|| {
+                let tip = line.route.points[i * 16];
+                let [a, b] = wings(tip, line.route.controls[i]);
+                Rect::from_corners(tip.min(&a).min(&b), tip.max(&a).max(&b))
+                    .dilate(theme::FOCUS_WIDTH)
+            })
+        });
+        let clear_heads = |r: &Rect| {
+            !heads
+                .iter()
+                .flatten()
+                .any(|head| head.intersects(&line.words_at(*r)))
+        };
+        let clear_ends = |r: &Rect| !handles.iter().flatten().any(|hit| hit.intersects(r));
+        // A gap can be near either end of the curve. If no gap can hold the words,
+        // keep them near the middle and clear of titles and other labels.
+        let near = [8, 7, 9, 6, 10, 5, 11, 4, 12].map(|i| line.route.points[i]);
+        let ends = [3, 13, 2, 14, 1, 15].map(|i| line.route.points[i]);
+        let by = [-1., 1., -2., 2.].map(|n| near[0] + point(px(0.), (size.height + XS) * n));
+        // Keep a long label centred instead of sending its far end across the next card.
+        let beside = [-1., 1.]
+            .into_iter()
+            .filter(|_| size.width <= px(ARROW_GAP as f32))
+            .map(|n| near[0] + point(((size.width + theme::MIN_TARGET) / 2. + XS) * n, px(0.)));
+        let place = |point| {
+            let at = Rect::centered_at(point, size).origin;
+            Rect::new(at.clamp(&room.origin, &last), size)
+        };
+        let on_curve = || near.into_iter().chain(ends).map(place).filter(clear_heads);
+        let nearby = || near.into_iter().chain(by).map(place).filter(clear_heads);
+        if let Some(at) = on_curve()
+            .chain(
+                by.into_iter()
+                    .take(2)
+                    .chain(beside)
+                    .map(place)
+                    .filter(clear_heads),
+            )
+            .filter(clear_ends)
+            .find(|r| free(&taken, *r))
+            .or_else(|| {
+                // Keep the words in a gap if both rings can still show. Use the same
+                // test as the drag targets, including their transparent margins.
+                let gap = on_curve().find(|r| free(&taken, *r));
+                if let Some(at) = gap {
+                    let words = line.words_at(at);
+                    let with_words =
+                        end_targets(&line.route, &ON_DOT, view, |_| false, Some(words));
+                    if handles
+                        .iter()
+                        .zip(with_words)
+                        .all(|(before, after)| before.is_none() || after.is_some())
+                    {
+                        return gap;
+                    }
+                }
+                nearby()
+                    .filter(clear_ends)
+                    .find(|r| clear(&taken, *r))
+                    .or(gap)
+            })
+            // Keep titles clear even if a handle has to give way.
+            .or_else(|| nearby().find(|r| clear(&taken, *r)))
+        {
+            line.label = at;
+            reserve(&mut taken, at);
+        }
+    }
+}
+
+/// What the desktop has selected, and where the pointer is in this frame.
+pub struct Highlights<'a> {
+    pub arrow: Option<&'a str>,
+    pub cards: Option<Selection<'a>>,
+    pub mouse: P,
+}
+
+pub fn visible(
+    board: &Board,
+    layout: &geometry::Layout,
+    view: Rect,
+    slide: Option<Slide>,
+    cards: &[Card],
+    highlights: Highlights,
+    window: &Window,
+) -> Rc<Visible> {
+    let mouse = highlights.mouse;
+    let chosen = |id: &str| highlights.cards.is_some_and(|cards| cards.contains(id));
+    let tree = layout
+        .routes
+        .get_or_init(|| Tree::new(board, layout, window));
+    let mut lines = Vec::new();
+    let room = view - layout.shift;
+    let query = slide.map_or(room, |s| {
+        room.union(&(room - point(px(s.dx as f32), px(s.dy as f32)) * layout.scale))
+    });
+    #[cfg(any(test, feature = "test-support"))]
+    layout.arrow_checks.set(0);
+    tree.visit(query, &mut |cached| {
+        #[cfg(any(test, feature = "test-support"))]
+        layout.arrow_checks.set(layout.arrow_checks.get() + 1);
+        if !cached.bounds.intersects(&query) {
+            return;
+        }
+        let mut route = cached.clone();
+        let edge = &board.edges()[route.edge];
+        if let Some(s) = slide
+            && [&edge.from, &edge.to]
+                .iter()
+                .any(|id| s.position(board.card(id).unwrap()).is_some())
+        {
+            route.shape(board, layout, slide);
+        }
+        if !route.bounds.intersects(&room) {
+            return;
+        }
+        for p in route.points.iter_mut().chain(&mut route.controls) {
+            *p += layout.shift;
+        }
+        let active = highlights.arrow == Some(&edge.id);
+        let lit = active || chosen(&edge.from) || chosen(&edge.to);
+        let show = !edge.label.is_empty() && (active || route.fits);
+        let width = route
+            .width
+            .min(view.size.width - S * 2.)
+            .max(theme::MIN_TARGET);
+        let label = Rect::centered_at(route.points[8], size(width, theme::MIN_TARGET));
+        let line = Line {
+            route,
+            label,
+            show,
+            color: edge.color().map(theme::color),
+            lit,
+            heads: edge.heads(),
+        };
+        lines.push(line);
+    });
+    lines.sort_unstable_by_key(|l| l.route.edge);
+    place_labels(&mut lines, board, layout, cards, view);
+    let revealed = layout
+        .hovered_arrow
+        .take()
+        .and_then(|edge| lines.binary_search_by_key(&edge, |l| l.route.edge).ok());
+    let mut arrows = Visible {
+        lines,
+        revealed,
+        hot: None,
+    };
+    let hover = view.contains(&mouse).then(|| arrows.hover(mouse)).flatten();
+    arrows.revealed = None;
+    if let Some(i) = hover {
+        let line = &mut arrows.lines[i];
+        if revealed == Some(i)
+            || (line.show && line.label.contains(&mouse))
+            || !cards
+                .iter()
+                .any(|c| !c.is_group() && layout.rect(c).contains(&mouse))
+        {
+            arrows.hot = Some(i);
+            line.lit = true;
+            line.show = !line.edge(board).label.is_empty();
+            if line.show && !line.route.fits {
+                layout.hovered_arrow.set(Some(line.route.edge));
+                arrows.revealed = Some(i);
+            }
+        }
+    }
+    Rc::new(arrows)
 }
 
 pub fn wings(tip: P, from: P) -> [P; 2] {
@@ -451,6 +705,90 @@ pub fn end_targets(
         .map_or([None; 2], |(a, b)| [Some(a.1), Some(b.1)])
 }
 
+impl Visible {
+    /// Trace one relationship even when another line shares its port.
+    pub fn endpoint(&self, board: &Board, arrow: Option<&str>, id: &str) -> bool {
+        self.hot
+            .map(|index| self.lines[index].edge(board))
+            .or_else(|| board.edge(arrow?))
+            .is_some_and(|edge| edge.from == id || edge.to == id)
+    }
+
+    /// Painted words win in draw order. Between two transparent margins,
+    /// keep the label the pointer revealed on its way to the words.
+    pub fn label_at(&self, at: P) -> Option<usize> {
+        let mut margin = None;
+        for (i, line) in self.lines.iter().enumerate().rev() {
+            let revealed = self.revealed == Some(i);
+            if (line.show || revealed) && line.label.contains(&at) {
+                if line.words().contains(&at) {
+                    return Some(i);
+                }
+                if revealed || margin.is_none() {
+                    margin = Some(i);
+                }
+            }
+        }
+        margin
+    }
+
+    fn hit(&self, at: P) -> Option<usize> {
+        if let Some(i) = self.label_at(at) {
+            return Some(i);
+        }
+        self.lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, line)| {
+                let distance = line.route.distance(at);
+                (distance <= 6. || line.curve_target().contains(&at)).then_some((i, distance))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+
+    pub fn pressed(&self, at: P) -> Option<&Line> {
+        self.hit(at).map(|i| &self.lines[i])
+    }
+
+    /// Only hover carries a revealed label across the gap. A real target there wins.
+    pub fn hover(&self, at: P) -> Option<usize> {
+        self.hit(at).or_else(|| {
+            self.revealed.filter(|&i| {
+                let line = &self.lines[i];
+                let middle = Rect::new(line.route.points[8], Default::default());
+                line.label.union(&middle).contains(&at)
+            })
+        })
+    }
+}
+
+/// From the fixed card to the moving end.
+pub fn preview_curve(
+    from: (Rect, Option<Side>),
+    landing: Option<(Rect, Side)>,
+    moved: bool,
+    mouse: P,
+) -> [P; 4] {
+    if let Some((rect, side)) = landing {
+        return curve(from, (rect, Some(side)), P::default());
+    }
+    let (start, dir) = end(from.0, from.1, Rect::new(mouse, Default::default()));
+    let mut stop = mouse;
+    if moved {
+        // The dot is under the pointer, and the arrowhead points at it.
+        let by = mouse - start;
+        let length = by.magnitude() as f32;
+        stop = start + by * (1. - f32::from(DOT) / 2. / length.max(f32::from(DOT)));
+    }
+    [
+        start,
+        start + dir * f32::from(theme::MIN_TARGET),
+        start,
+        stop,
+    ]
+}
+
 /// The place of the words while an end moves: near the middle of the curve or else above or below
 /// it, inside the board and clear of the dot.
 pub fn label_place(curve: [P; 4], size: gpui::Size<Pixels>, dot: Rect, view: Rect) -> Rect {
@@ -480,7 +818,7 @@ pub fn unit(d: P) -> P {
     d * (1. / (d.magnitude() as f32).max(0.01))
 }
 
-pub(super) fn on_curve([a, p, q, b]: [P; 4], t: f32) -> P {
+fn on_curve([a, p, q, b]: [P; 4], t: f32) -> P {
     let u = 1. - t;
     a * (u * u * u) + p * (3. * u * u * t) + q * (3. * u * t * t) + b * (t * t * t)
 }

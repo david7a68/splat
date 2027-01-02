@@ -103,6 +103,7 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 tikv-jemallocator = "0.7.0"
 
 [dev-dependencies]
+splat-canvas-layout = { path = "src/canvas_layout", features = ["test-support"] }
 splat-screen = { path = "src/screen", features = ["test-support"] }
 splat-entry-view = { path = "src/entry_view", features = ["test-support"] }
 # Match the design lint's target features. Otherwise switching between gui-test

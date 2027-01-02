@@ -219,7 +219,7 @@ default target directory. Test both checks with
 | `src/note_editor` | Interactive Markdown editing, keyboard commands and tables (`splat-note-editor`) |
 | `src/screen` | DM screen layouts, file changes and Undo (`splat-screen`) |
 | `src/canvas` | Board, card, arrow and text editing (`splat-canvas`) |
-| `src/canvas_layout` | Card placement, alignment and snapping (`splat-canvas-layout`) |
+| `src/canvas_layout` | Card placement, snapping, zoom, spatial indexes and arrow routes (`splat-canvas-layout`) |
 | `src/library_page` | Library browsing and authoring state (`splat-library-page`) |
 | `src/world_page` | World page state (`splat-world-page`) |
 | `src/campaign_packages` | Campaign Packages state (`splat-campaign-packages`) |
@@ -256,8 +256,9 @@ shared Markdown parser, the mapping between displayed text and source, and draft
 The desktop draws the DM screen. Test its model without GPUI with
 `devenv shell -- cargo test --locked -p splat-screen --lib`.
 The desktop and Sessions use Services. Editing Sessions leaves Services built.
-The desktop and Canvas layout use the Canvas editor. The desktop owns selection,
-input and Undo. Check card placement without the desktop with
+The desktop and Canvas layout use the Canvas editor. Canvas layout uses the kit to measure
+arrow labels. The desktop owns selection, input, painting and Undo. Check geometry
+without the desktop with
 `devenv shell -- cargo check --locked -p splat-canvas-layout`.
 Content UI owns the shared document format and the checks World needs to
 rename or remove a note. It supplies the note for a conversion so Canvas can write both

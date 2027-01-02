@@ -4,6 +4,19 @@ use std::collections::HashSet;
 
 #[path = "../gui/pages/canvas/viewport/align.rs"]
 pub mod align;
+#[path = "../gui/pages/canvas/viewport/geometry.rs"]
+pub mod geometry;
+#[path = "../gui/pages/canvas/viewport/routes.rs"]
+pub mod routes;
+
+#[derive(Clone, Copy)]
+pub enum Zoom {
+    Fit,
+    /// This part of the board, in the middle of the view.
+    Part(geometry::Part),
+    Actual,
+    By(f32),
+}
 
 pub const CARD_WIDTH: i32 = 276;
 pub const CARD_HEIGHT: i32 = 280;
