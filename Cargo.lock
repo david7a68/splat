@@ -6703,6 +6703,7 @@ dependencies = [
  "splat-note-editor",
  "splat-party",
  "splat-party-page",
+ "splat-roster-view",
  "splat-screen",
  "splat-services",
  "splat-sessions-ui",
@@ -7008,6 +7009,19 @@ dependencies = [
  "splat-character",
  "splat-content",
  "splat-content-ui",
+ "splat-party",
+]
+
+[[package]]
+name = "splat-roster-view"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "splat-content",
+ "splat-content-ui",
+ "splat-design",
+ "splat-encounters-ui",
+ "splat-gui-kit",
  "splat-party",
 ]
 

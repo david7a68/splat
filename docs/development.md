@@ -232,6 +232,7 @@ default target directory. Test both checks with
 | `src/gui_kit` | Shared GPUI controls, Markdown rendering, theme and icons (`splat-gui-kit`) |
 | `src/entry_view` | Catalogue entries and combat cards (`splat-entry-view`) |
 | `src/settings_view` | The Account and Recording views of Settings (`splat-settings-view`) |
+| `src/roster_view` | The rows of a fight, their menus and the fight’s keys (`splat-roster-view`) |
 | `src/gui` | GPUI source files, including the desktop window, page controllers and test harness in `splat` |
 | `src` | Desktop app and public content, character and execution APIs |
 
@@ -245,10 +246,12 @@ The desktop composes the pages under `src/gui/pages/<area>/`. The entry view bui
 `src/gui/kit/mod.rs`. The desktop adds the controls that need page state in
 `src/gui/kit/shell.rs`. The Settings view draws Account and Recording from a borrowed `Page`, and
 its controls reach that page again through a `Host`. The desktop keeps the save bar, Undo and the
-results. None of these libraries depends on the desktop.
+results. The roster view draws the rows of a `Run` and reaches it the same way. The desktop keeps the
+rest of the run page and sends the keys. None of these libraries depends on the desktop.
 
-For a quick check of a widget, the reader or a Settings view, use `devenv shell -- cargo check
---locked -p` with `splat-gui-kit`, `splat-entry-view` or `splat-settings-view`.
+For a quick check of a widget, the reader, a Settings view or the roster, use `devenv shell -- cargo
+check --locked -p` with `splat-gui-kit`, `splat-entry-view`, `splat-settings-view` or
+`splat-roster-view`.
 Kit unit tests run in the kit. Tests that open a window run in the desktop.
 `gui-test` selects both packages and keeps the same test names.
 A World page, Campaign Packages, Library page, or Trackers edit rebuilds that feature and the desktop.

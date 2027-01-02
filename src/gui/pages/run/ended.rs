@@ -53,8 +53,9 @@ pub(super) fn render(
     let height = f32::from(size.height);
     let order = run.state().listed();
     let plan = roster::Plan::new(run, &order, line, height - 160.0, window);
+    let host = super::roster_host(&root.ctx, cx);
     let handle = root.pages.run.final_scroll.clone();
-    let rows = plan.rows(root, run, &order, &handle, height, false, window, cx);
+    let rows = plan.rows(&host, run, &order, &handle, height, false, window, cx);
     let holders = run.holders();
     let pending = run.unrolled(&holders);
     let ready = pending.ready.len();

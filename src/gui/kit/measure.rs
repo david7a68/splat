@@ -18,8 +18,15 @@ pub fn digit_width(window: &Window, ty: Type) -> Pixels {
         .fold(px(0.0), Pixels::max)
 }
 
+/// A name, a note or a reminder keeps this much of its first words.
+pub const FEW_LETTERS: Pixels = px(64.0);
+
 pub fn exact_width(window: &Window, ty: Type, words: &str) -> Pixels {
     shaped(window, ty.font(), ty.size_px(), words)
+}
+
+pub fn width_at(window: &Window, ty: Type, size: Pixels, words: &str) -> Pixels {
+    shaped(window, ty.font(), size, words)
 }
 
 pub fn shaped(window: &Window, font: Font, size: Pixels, words: &str) -> Pixels {

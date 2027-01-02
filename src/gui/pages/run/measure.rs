@@ -1,18 +1,14 @@
 //! Names cut to their room.
-pub(super) use crate::gui::kit::measure::{baseline_at, exact_width as width};
+use crate::gui::kit::measure::name_parts;
+pub(super) use crate::gui::kit::measure::{
+    FEW_LETTERS, baseline_at, exact_width as width, width_at,
+};
 pub(crate) use crate::gui::kit::measure::{fit_name, fit_name_at};
-use crate::gui::kit::measure::{name_parts, shaped};
-use crate::gui::theme::{Type, TypeFace};
+use crate::gui::theme::Type;
 use gpui::{Pixels, Window, px};
 
-/// A name, a note or a reminder keeps this much of its first words.
-pub(super) const FEW_LETTERS: Pixels = px(64.0);
 /// The act of a step comes before its name, so beside a long act the name keeps only its start.
 const NAME_START: Pixels = px(28.0);
-
-pub(super) fn width_at(window: &Window, ty: Type, size: Pixels, words: &str) -> Pixels {
-    shaped(window, ty.font(), size, words)
-}
 
 /// Let the Undo icon stand for the word before cutting the act or the start of a name.
 /// Never cut inside a number.
