@@ -3076,10 +3076,19 @@ Give **Done** the primary fill. Keep its background opaque so card text cannot s
 Beside **Done**, show the card’s own `Edited` until the idle save or Ctrl+S writes the words.
 Show `Saved` after the write. Leave **Done** in place. An empty new card has no saved mark.
 Ctrl+Z edits the words there. On the board it reverses one visit, including all automatic saves.
+Name the canvas and the final saved words in the result and Undo. When a card, group or arrow
+is out of view, Undo and Redo first name the change. Panning away or dismissing the result
+keeps that check. The named Undo button acts directly.
 An empty new card leaves no file change. Keep a local draft for unsaved words. Compare it with the file
 before replacing outside changes. After a restart, let the DM choose what to keep.
 If the draft has a place for a new card and the canvas has no such card, explain that saving
 adds it to the current canvas. Offer **Discard draft** and **Add card** for those words.
+Keep that place through **Keep draft** and Undo of **Discard draft**, even after an idle save.
+When the canvas cannot be read, show the read error and the draft alone. Compare them only
+after the file can be read again.
+Name the canvas and the first words of the draft in the discard result and its Undo.
+A **Review text** button shows one draft. Redo of another discard names the other
+draft on the first press and discards it on the second.
 Use the same size and text inset while editing, with room for at least one whole line.
 Below 100% zoom, the editor stays at full size and **Done** shows the smaller card again.
 Show the saved card. When a press on the board ends the visit, move the board only for a card that is

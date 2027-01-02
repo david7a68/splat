@@ -159,10 +159,7 @@ impl Site {
                 crate::trackers::history::owner(owner)
                     .is_some_and(|note| world() == Some(note) || lookup() == Some(note)),
             ),
-            Board => (
-                "Canvas",
-                pages::canvas::shown(root) && root.pages.canvas.shown_owners()(owner),
-            ),
+            Board => ("Canvas", pages::canvas::shows_step(root, id, owner)),
             Property => (
                 "Canvas",
                 pages::canvas::shown(root) && pages::canvas::shows_property(root, owner),
@@ -660,7 +657,11 @@ impl SplatRoot {
         let asks = !here || start || !fight && acts::past_refused(id, redo);
         if asks && prior != Some((id, redo)) {
             self.undo.armed = Some((id, redo));
-            return Some(format!("{where_} · {} Press again to {verb}.", step.label));
+            let label = match site {
+                Board => pages::canvas::step_label(self, &step),
+                _ => step.label,
+            };
+            return Some(format!("{where_} · {label} Press again to {verb}."));
         }
         if !fight {
             self.pages.canvas.finish_text();

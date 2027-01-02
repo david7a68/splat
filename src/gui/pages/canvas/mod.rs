@@ -4,6 +4,8 @@ mod actions;
 mod controls;
 mod note;
 mod properties;
+mod steps;
+pub(crate) use steps::{shows_step, step_label};
 #[cfg(test)]
 pub(crate) mod tests;
 mod text;
@@ -57,6 +59,7 @@ pub(crate) struct State {
     name_choices: Revised<ChoiceList<String>>,
     follow: crate::screen::Follow,
     history: Option<(Revision, Option<u64>, bool)>,
+    subjects: HashMap<ResultOrder, steps::Subjects>,
     // The open picker borrows its list from the snapshot that supplied its rows.
     cards: Rc<controls::Cards>,
     copied: Option<kit::Copied<Subject>>,
@@ -973,6 +976,7 @@ impl State {
             return;
         };
         tab.acted = Some(tab.board.revision());
+        let name = tab.board.name().to_owned();
         let (key, beside, opened) = (tab.key(), tab.beside(), tab.opened);
         let alive = Rc::downgrade(&tab.alive);
         let note = wrote.created_note();
@@ -1035,6 +1039,7 @@ impl State {
                 notes.reverse();
                 Ok(())
             });
+        self.remember(order, name, wrote.affected);
         if let Some(why) = renamed {
             kept_links(&mut self.active.acts, beside, why);
         }

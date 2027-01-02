@@ -404,13 +404,20 @@ impl State {
             unreachable!()
         };
         self.error.take_if(|why| why == CHOOSE_FIRST);
-        if let Some(wrote) = v.card.wrote.take() {
-            v.card.at = None;
+        if let Some(mut wrote) = v.card.wrote.take() {
+            // The step owns the saved version. Keep the proposed position with
+            // the draft in case the saved card is gone when the DM returns.
             if let Some(tab) = self
                 .tab_mut()
                 .filter(|tab| tab.board.name() == v.card.board)
             {
                 let current = v.card.current(&tab.board);
+                if let Some(words) = wrote.text.as_deref() {
+                    let title = crate::design::short_name(words, "Empty card");
+                    let target = format!("{} · {title}", v.card.board);
+                    wrote.words = format!("{target} · {}", wrote.words);
+                    wrote.undo = format!("{} · {target}", wrote.undo);
+                }
                 tab.board.wrote = Some(wrote);
                 self.wrote(None);
                 if !current {
@@ -484,11 +491,12 @@ impl State {
         let words = Print::of(draft.words.as_bytes());
         let tab = self.tab().filter(|tab| tab.board.name() == board);
         let opened = tab.map(|tab| tab.opened);
-        let key = format!("text/{board}/{id}");
+        let key = discard_key(draft);
+        let title = crate::design::short_name(&draft.words, "Empty card");
         self.active.acts.swap(
             &key,
-            format!("Discarded the text card draft from {board}."),
-            "Undo discard text",
+            format!("Discarded the text card draft “{title}” from {board}."),
+            format!("Undo discard text · {board} · {title}"),
             crate::design::acts::Redo::NoWords,
             move |root| {
                 let state = &mut root.pages.canvas;
@@ -555,6 +563,21 @@ pub(super) fn editor(
     Some((at, field.into_any_element()))
 }
 
+impl State {
+    /// Keep the last good layout for navigation, but never offer it as the disk version.
+    pub(super) fn draft_read_error(&self) -> Option<&str> {
+        match &self.mode {
+            Mode::Text(v)
+                if matches!(v.save, Save::Review(_))
+                    && self.active.current.as_ref() == Some(&v.card.board) =>
+            {
+                self.read_error.as_deref()
+            }
+            _ => None,
+        }
+    }
+}
+
 pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyElement> {
     let state = &root.pages.canvas;
     let Mode::Text(v) = &state.mode else {
@@ -563,17 +586,20 @@ pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyEle
     let Save::Review(reason) = &v.save else {
         return None;
     };
+    let error = state.draft_read_error();
     let board = state
         .tab()
         .map(|tab| &tab.board)
-        .filter(|b| b.name() == v.card.board && state.read_error.is_none());
+        .filter(|b| b.name() == v.card.board && error.is_none());
     let current = board.and_then(|b| b.card(&v.card.id));
     let saved = current.and_then(|c| match &c.content {
         Content::Text(words) => Some(words),
         _ => None,
     });
     let new_card = v.card.at.is_some() && current.is_none();
-    let reason = if saved.is_none() && v.card.at.is_none() {
+    let reason = if let Some(why) = error {
+        why.to_owned()
+    } else if saved.is_none() && v.card.at.is_none() {
         format!(
             "The text card is missing from {}.canvas. You can copy the draft.",
             v.card.board
@@ -581,9 +607,20 @@ pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyEle
     } else {
         reason.clone()
     };
-    let words = saved.cloned().unwrap_or_default();
-    let comparison =
-        kit::DraftComparison::new("canvas-text-compare", v.card.words.clone(), words).source();
+    let comparison = if error.is_some() {
+        let text = kit::text(Type::Mono, theme::colors().text, v.card.words.clone());
+        let draft = kit::v_flex()
+            .flex_1()
+            .min_h_0()
+            .child(kit::group_heading("Your draft", 0, true))
+            .child(kit::scroll_column("canvas-draft-only", text).reading());
+        kit::target(draft, "Text card draft").into_any_element()
+    } else {
+        let words = saved.cloned().unwrap_or_default();
+        kit::DraftComparison::new("canvas-text-compare", v.card.words.clone(), words)
+            .source()
+            .into_any_element()
+    };
     let keep = kit::Button::quiet("canvas-text-back", "Keep draft")
         .on_click(kit::clicked(cx, super::cancel));
     let message = kit::Message::new(kit::Tone::Warning, reason)
@@ -604,7 +641,9 @@ pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyEle
             ("canvas-text-discard", discard),
             kit::message::DraftRisk::Undo,
             cx.listener(move |root, choice: &DraftChoice, window, cx| {
-                if super::at_revision(root, revision) {
+                if super::at_revision(root, revision)
+                    && root.pages.canvas.draft_read_error().is_none()
+                {
                     let state = &mut root.pages.canvas;
                     match choice {
                         DraftChoice::Keep => state.use_text(window),
@@ -633,11 +672,40 @@ pub(super) fn review(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<AnyEle
     )
 }
 
-pub(super) fn resume(state: &State, cx: &Context<SplatRoot>) -> Option<AnyElement> {
+const DISCARD: &str = "text/";
+
+fn discard_key(card: &TextCard) -> String {
+    format!("{DISCARD}{}/{}", card.board, card.id)
+}
+
+/// The same draft that the Review text button opens.
+fn resumable(state: &State) -> Option<&TextCard> {
     if !matches!(state.mode, Mode::Browse) {
         return None;
     }
-    let draft = state.active.text.held.values().next_back()?;
+    state.active.text.held.values().next_back()
+}
+
+pub(super) fn shows_discard(
+    root: &SplatRoot,
+    id: crate::design::ResultOrder,
+    owner: &str,
+) -> Option<bool> {
+    if !owner.starts_with(DISCARD) {
+        return None;
+    }
+    let state = &root.pages.canvas;
+    Some(match state.active.acts.applied(id) {
+        Some(true) => super::controls::compact(root)
+            .is_some_and(|(shown, label)| shown == id && label.is_some()),
+        Some(false) => resumable(state).is_some_and(|draft| discard_key(draft) == owner),
+        None => false,
+    })
+}
+
+pub(super) fn resume(state: &State, cx: &Context<SplatRoot>) -> Option<AnyElement> {
+    let draft = resumable(state)?;
+    let title = crate::design::short_name(&draft.words, "Empty card");
     let (board, id) = (draft.board.clone(), draft.id.clone());
     let button = kit::Button::quiet("canvas-resume-text", "Review text").on_click(kit::clicked(
         cx,
@@ -648,7 +716,7 @@ pub(super) fn resume(state: &State, cx: &Context<SplatRoot>) -> Option<AnyElemen
     Some(
         kit::Message::new(
             kit::Tone::Warning,
-            format!("Text draft kept for {}.canvas.", draft.board),
+            format!("Text draft kept for {}.canvas. “{title}”", draft.board),
         )
         .action(button)
         .into_any_element(),

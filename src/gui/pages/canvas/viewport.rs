@@ -420,6 +420,16 @@ impl State {
         self.cancel_nudge();
     }
 
+    pub(super) fn frame_visible(&self, frame: Frame) -> bool {
+        self.layout.as_ref().is_some_and(|layout| {
+            let view = Bounds::new(
+                Point::default() - self.scroll.offset(),
+                self.scroll.bounds().size,
+            );
+            layout.frame(frame).intersects(&view)
+        })
+    }
+
     pub(super) fn title_visible(&self, card: &Card) -> bool {
         let Some(layout) = &self.layout else {
             return false;
@@ -513,6 +523,10 @@ impl State {
 
     fn arrow_shift(&self, index: usize) -> Option<Point<Pixels>> {
         self.layout.as_ref()?.arrow_shift(index, &self.scroll)
+    }
+
+    pub(super) fn arrow_visible(&self, index: usize) -> bool {
+        self.arrow_shift(index) == Some(Point::default())
     }
 
     /// Move the board as little as needed to see a part of this arrow.

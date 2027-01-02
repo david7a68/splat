@@ -1000,7 +1000,7 @@ pub(super) fn card_picker(
 
 /// Only the current step of this canvas can move out of the footer.
 /// An edited note loses its creation result, leaving the placement Undo.
-fn compact(root: &SplatRoot) -> Option<(crate::design::ResultOrder, Option<String>)> {
+pub(super) fn compact(root: &SplatRoot) -> Option<(crate::design::ResultOrder, Option<String>)> {
     let state = &root.pages.canvas;
     let tab = state.tab()?;
     let &(id, ref display) = tab.compact.as_ref()?;
@@ -1116,7 +1116,7 @@ pub(super) fn card_actions(
         .map(|_| {
             let shown = id.clone();
             let hint = format!("Show selected card · {name}");
-            kit::IconButton::new("canvas-reveal-source", icons::OPEN_OUT, hint.clone())
+            kit::IconButton::new("canvas-reveal-source", icons::ARMED, hint.clone())
                 .hint(hint)
                 .on_click(kit::clicked(cx, move |root| {
                     root.pages.canvas.viewport().return_to(&shown);
@@ -1362,7 +1362,16 @@ pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<A
             .map(|error| error.message().to_owned())
     });
     let label = state.label_fault();
-    let faults = [&state.read_error, &label, &state.error, &template];
+    let read = state
+        .read_error
+        .as_ref()
+        .filter(|_| state.draft_read_error().is_none());
+    let faults = [
+        read,
+        label.as_ref(),
+        state.error.as_ref(),
+        template.as_ref(),
+    ];
     let faults = faults.into_iter().flatten();
     let faults = faults.map(|why| (kit::Tone::Error, why.clone()));
     let warning = state.tab().and_then(|tab| tab.board.warning());
