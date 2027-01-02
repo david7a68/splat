@@ -130,12 +130,13 @@ pub(super) fn render(
     let guess = f32::from(window.viewport_size().height - wrap) - 172.0;
     let line = f32::from(width - theme::SCROLL_BAR_WIDTH);
     let plan = roster::Plan::new(run, &order, line, guess, window);
+    let host = super::roster_host(&root.ctx, cx);
     let drawn = f32::from(handle.bounds().size.height);
     let shown = if drawn > 1.0 { drawn } else { guess };
     root.pages
         .run
         .place_roster(run, &order, plan.height, shown, reveal);
-    let rows = plan.rows(root, run, &order, &handle, shown, true, window, cx);
+    let rows = plan.rows(&host, run, &order, &handle, shown, true, window, cx);
     let mut messages = footer::roster_notes(run, width, cx);
     messages.extend(header::alerts(run, width, window, cx));
     let list = arrivals::drop_zone(

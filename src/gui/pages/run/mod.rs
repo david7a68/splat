@@ -14,7 +14,11 @@ mod live;
 mod log;
 mod measure;
 mod panel;
-mod roster;
+mod roster {
+    pub(crate) use splat_roster_view::roster::*;
+    #[cfg(test)]
+    mod tests;
+}
 mod setup;
 mod stat_block;
 mod strip;
@@ -23,13 +27,13 @@ pub(crate) mod tests;
 #[cfg(test)]
 pub(crate) mod tests_open;
 
-use crate::encounter_run::{Command, NotesBeside, Panel, Phase, Run};
+use crate::encounter_run::{Command, NotesBeside, Panel, Run};
 use crate::encounters::Reveal;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::{Page, design};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Styled, Window, div, prelude::*, px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
+    Window, div, prelude::*, px,
 };
 
 pub(crate) use header::turn_reminder;
@@ -37,6 +41,8 @@ pub(crate) use keys::{KeySource, key_listener, note_keyboard, sections as key_se
 pub(crate) use live::{beside, beside_has_keyboard};
 pub(crate) use measure::fit_name;
 pub(crate) use roster::{hp_mark, turn_mark};
+pub(crate) use splat_roster_view::is_running;
+use splat_roster_view::{Ask, Host, OnClick, OnPlain, named, run_field};
 pub(crate) use strip::{back_label, render_strip, strip_height};
 
 fn review(root: &mut SplatRoot, find: impl FnOnce(&mut Run) -> Option<usize>) {
@@ -206,10 +212,6 @@ pub(crate) fn page_keys(
         .on_key_down(key_listener(cx, KeySource::Page))
 }
 
-pub(crate) fn is_running(run: &Run) -> bool {
-    run.state().phase == Phase::Running
-}
-
 pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -341,29 +343,42 @@ fn with_panel(
         .into_any_element()
 }
 
-fn named(words: impl Into<gpui::SharedString>) -> gpui::ElementId {
-    gpui::ElementId::Name(words.into())
-}
-
-/// A press on a row acts on that participant, wherever it stands by then.
-fn on_row(
-    cx: &Context<SplatRoot>,
-    p: &crate::encounter_run::Participant,
-    act: impl Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>) + 'static,
-) -> OnClick {
-    let key = p.key.clone();
-    Box::new(cx.listener(move |root: &mut SplatRoot, _, window, cx| {
-        cx.notify();
-        if let Some(index) = root.app.encounters.run().and_then(|run| run.row_of(&key)) {
-            act(root, index, window, cx);
-        }
-    }))
-}
-
-fn in_row(
-    act: impl Fn(&mut Run, usize) + 'static,
-) -> impl Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>) {
-    move |root, index, _, _| in_run(|run| act(run, index))(root)
+fn roster_host(ctx: &crate::state_context::StateContext, cx: &Context<SplatRoot>) -> Host {
+    let view = cx.weak_entity();
+    let asked = view.clone();
+    let run = move |change: &dyn Fn(&mut Run, &mut Window, &mut App),
+                    window: &mut Window,
+                    cx: &mut App| {
+        view.update(cx, |root, cx| {
+            cx.notify();
+            if let Some(run) = root.app.encounters.run_mut() {
+                change(run, window, cx);
+            }
+        })
+        .ok();
+    };
+    let ask = move |key: &str, ask: &Ask, window: &mut Window, cx: &mut App| {
+        asked
+            .update(cx, |root, cx| {
+                cx.notify();
+                let run = root.app.encounters.run();
+                if run.and_then(|run| run.row_of(key)).is_none() {
+                    return;
+                }
+                match ask {
+                    Ask::Conflict => review_conflict(root, Some(key)),
+                    Ask::SyncError => review(root, |run| run.review_error(Some(key))),
+                    Ask::Rule(rule) => {
+                        let _ = root.app.open_entry_file(rule);
+                        if let Some(handle) = super::lookup::shown_focus(root) {
+                            window.focus(&handle, cx);
+                        }
+                    }
+                }
+            })
+            .ok();
+    };
+    Host::new(ctx.clone(), run, ask)
 }
 
 fn in_run(act: impl Fn(&mut Run)) -> impl Fn(&mut SplatRoot) {
@@ -373,9 +388,6 @@ fn in_run(act: impl Fn(&mut Run)) -> impl Fn(&mut SplatRoot) {
         }
     }
 }
-
-type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-type OnPlain = Box<dyn Fn(&mut Window, &mut App)>;
 
 fn on_run(cx: &Context<SplatRoot>, act: impl Fn(&mut Run) + 'static) -> OnClick {
     Box::new(kit::clicked(cx, in_run(act)))
@@ -398,10 +410,6 @@ fn on_value<E: ?Sized + 'static>(
             act(run, value);
         }
     })
-}
-
-fn run_field(field: impl IntoElement) -> gpui::Div {
-    div().key_context("RunField").min_w_0().child(field)
 }
 
 fn cut(

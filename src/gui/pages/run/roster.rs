@@ -1,6 +1,4 @@
 //! The roster's rows and their menus. A live row selects on click and adds a target on Ctrl+click.
-use super::keys::RunKey;
-use super::{in_row, in_run, measure, named, on_row, on_run_plain, on_value};
 use crate::content::dice_text::RollLink;
 use crate::design::{HpState, hp_state, hp_word};
 use crate::encounter_run::effect::{self, Move, Time};
@@ -9,23 +7,25 @@ use crate::encounter_run::view;
 use crate::encounter_run::{
     Command, Condition, FocusTarget, Panel, Participant, Phase, RowFocus, Run,
 };
+use crate::gui::kit::measure;
 use crate::gui::kit::{WithTooltip, motion};
-use crate::gui::{SplatRoot, icons, kit, theme};
+use crate::gui::{icons, kit, theme};
+use crate::{Ask, COMBAT_SYNC_OFF, Host, OnClick, Press, RunKey, in_row, named};
 use gpui::{
-    AnyElement, Context, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Styled, Window, div, prelude::*, px,
+    AnyElement, App, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    Pixels, Styled, Window, div, prelude::*, px,
 };
 use splat_party::combat_sync::SyncState;
 use splat_party::party_bar::known as number;
 use theme::{Density, RunScale, Type, colors};
 
 const TURN_BAR: Pixels = px(6.0);
-pub(super) const INITIATIVE_FIELD: Pixels = px(48.0);
-pub(super) const NAME_LIMIT: Pixels = px(theme::RUN_REGULAR.name * 24.0);
+pub const INITIATIVE_FIELD: Pixels = px(48.0);
+pub const NAME_LIMIT: Pixels = px(theme::RUN_REGULAR.name * 24.0);
 const NAME_LEFT: f32 = 58.0 + 12.0;
 const LINE: Pixels = px(26.0);
 /// A roster this wide has large type and its states in a column.
-pub(super) const WIDE: f32 = 760.0;
+pub const WIDE: f32 = 760.0;
 /// The line of the states under a name. A link there is higher than its words, at the lower side.
 const UNDER: Pixels = px(18.0);
 /// The end of a row, for its menu button or its half mark.
@@ -35,7 +35,7 @@ const STATES: f32 = 52.0;
 /// The longest name that a narrow roster shows whole before the states get more.
 const NARROW_NAME: f32 = 120.0;
 
-pub(super) fn sync_status(state: SyncState) -> kit::Status {
+pub fn sync_status(state: SyncState) -> kit::Status {
     kit::Status::of(&view::sync_status(state))
 }
 
@@ -44,7 +44,7 @@ fn pressed_words(
     words: gpui::Stateful<gpui::Div>,
     name: String,
     hint: String,
-    press: super::OnClick,
+    press: OnClick,
 ) -> impl IntoElement {
     let words = kit::row_control(words.underline())
         .min_h(theme::MIN_TARGET)
@@ -113,8 +113,8 @@ impl Heights {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Plan {
-    pub(super) height: f32,
+pub struct Plan {
+    pub height: f32,
     heights: Heights,
     /// The rows that the heights have room for, also when fewer are left.
     most: f32,
@@ -122,21 +122,21 @@ pub(super) struct Plan {
     stacked: bool,
     /// The [`tools`] stand at the end of the states, because the names need the room beside the HP.
     low: bool,
-    pub(super) scale: RunScale,
+    pub scale: RunScale,
     aiming: bool,
     beside: bool,
     line: f32,
     picture: f32,
-    name: f32,
+    pub name: f32,
     ac: f32,
-    perception: f32,
+    pub perception: f32,
     hp: f32,
     sync_off: Option<&'static str>,
     states: f32,
 }
 
 impl Plan {
-    pub(super) fn new(run: &Run, order: &[usize], width: f32, room: f32, window: &Window) -> Self {
+    pub fn new(run: &Run, order: &[usize], width: f32, room: f32, window: &Window) -> Self {
         // The results keep the smaller rows, so the rewards stand higher on the page.
         let ended = run.ended();
         let rows = if ended { 0 } else { run.page.most_rows } as f32;
@@ -149,11 +149,7 @@ impl Plan {
             && (run.connected || run.simulate_connection)
             && !run.linked_participants().is_empty();
         let extra = if sheets {
-            let lines = if px(width) < super::header::NARROW {
-                3.
-            } else {
-                2.
-            };
+            let lines = if px(width) < crate::NARROW { 3. } else { 2. };
             f32::from(Density::Read.control()) * lines
         } else {
             0.
@@ -268,8 +264,8 @@ impl Plan {
         };
         // Keep the sync state beside HP. A permanent message below the roster would hide a row.
         let sync_off = (!ended && run.party_sync_off()).then(|| {
-            let full = super::header::COMBAT_SYNC_OFF;
-            let need = measure::width(window, Type::Small, full) + theme::XL + theme::S;
+            let full = COMBAT_SYNC_OFF;
+            let need = measure::exact_width(window, Type::Small, full) + theme::XL + theme::S;
             if beside && px(hp) < need {
                 view::sync_status(SyncState::Off).word
             } else {
@@ -301,7 +297,7 @@ impl Plan {
     }
 
     /// What the HP of this row takes from its states, or leaves to them, and the room of its states.
-    fn room(&self, run: &Run, index: usize, window: &Window) -> (f32, f32) {
+    pub fn room(&self, run: &Run, index: usize, window: &Window) -> (f32, f32) {
         if !self.beside {
             let tools = if self.low { TOOLS } else { 0.0 };
             let room = self.name + self.ac + self.perception + self.hp - tools;
@@ -314,7 +310,7 @@ impl Plan {
         (more, self.states - more)
     }
 
-    pub(super) fn labels(&self, count: usize) -> gpui::Div {
+    pub fn labels(&self, count: usize) -> gpui::Div {
         let label = |width: f32, words: String| {
             let words = kit::text::one_line(Type::Label, colors().muted, words);
             div()
@@ -366,16 +362,16 @@ impl Plan {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn rows(
+    pub fn rows(
         &self,
-        root: &SplatRoot,
+        host: &Host,
         run: &Run,
         order: &[usize],
         handle: &gpui::ScrollHandle,
         view: f32,
         live: bool,
         window: &mut Window,
-        cx: &mut Context<SplatRoot>,
+        cx: &mut App,
     ) -> AnyElement {
         let key = |index: usize| run.rows()[index].key.clone();
         let entries = if live {
@@ -401,7 +397,7 @@ impl Plan {
             band: band.is_none(),
         };
         let rows = kit::placed_rows(&places, handle, view, |at| {
-            let row = row(root, run, order[at], &plan, look, window, cx);
+            let row = row(host, run, order[at], &plan, look, window, cx);
             let entry = entries[at];
             if entry == motion::Entry::REST {
                 return row;
@@ -456,7 +452,7 @@ fn turn_band(
     places: &[(f32, f32)],
     height: f32,
     window: &mut Window,
-    cx: &mut gpui::App,
+    cx: &mut App,
 ) -> Option<gpui::Div> {
     let current = run.current();
     let place = current.and_then(|row| order.iter().position(|index| *index == row));
@@ -486,7 +482,7 @@ fn turn_band(
     })
 }
 
-pub(super) fn perception(p: &Participant) -> Option<i64> {
+pub fn perception(p: &Participant) -> Option<i64> {
     use crate::library::creature::{field, stat};
     stat(&p.definition, "passive_perception").or_else(|| {
         let senses = field(&p.definition, "senses_text")?;
@@ -496,7 +492,7 @@ pub(super) fn perception(p: &Participant) -> Option<i64> {
 }
 
 /// The roster and the Fight tile keep the same mark with the HP number.
-pub(crate) fn hp_mark(p: &Participant) -> Option<gpui::Div> {
+pub fn hp_mark(p: &Participant) -> Option<gpui::Div> {
     let (icon, word, color) = kit::hp::word(p.hp(), p.max_hp)?;
     Some(kit::target(
         kit::icon(icon, Type::Small, color),
@@ -594,7 +590,7 @@ impl Reading {
 const HP_BAR: f32 = 3.1;
 
 /// In a column of a set width, the temporary HP gives up its word before the last change goes.
-pub(super) fn life(
+pub fn life(
     run: &Run,
     index: usize,
     scale: RunScale,
@@ -676,36 +672,27 @@ pub(super) fn life(
 /// A room for states that keeps only the marks of HP and concentration beside the conditions.
 const NARROW: Pixels = px(152.0);
 
-type Press = Box<dyn Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>)>;
-
 /// The footer can show only one alert. Each affected row opens its own sheet.
-fn sync_review(state: SyncState, p: &Participant) -> Option<(&'static str, Press)> {
-    let key = p.key.clone();
+fn sync_review(state: SyncState) -> Option<(&'static str, Press)> {
     match state {
-        SyncState::Conflict => Some((
-            "Review conflict",
-            Box::new(move |root, _, _, _| super::review_conflict(root, Some(&key))),
-        )),
-        SyncState::Error => Some((
-            "Review sync error",
-            Box::new(move |root, _, _, _| super::review(root, |run| run.review_error(Some(&key)))),
-        )),
+        SyncState::Conflict => Some(("Review conflict", Press::Ask(Ask::Conflict))),
+        SyncState::Error => Some(("Review sync error", Press::Ask(Ask::SyncError))),
         _ => None,
     }
 }
 
 #[derive(Default)]
-struct Part {
+pub struct Part {
     icon: gpui::SharedString,
-    words: String,
+    pub words: String,
     /// What stays of the words in a narrow row.
     short: Option<String>,
     /// Replaces a whole plain condition, including its level, if that avoids a count.
     compact_condition: Option<String>,
     /// The HP number, the due save or the card of the action says it too, so it goes first.
-    said: bool,
+    pub said: bool,
     color: Hsla,
-    press: Option<(String, Press)>,
+    pub press: Option<(String, Press)>,
     gives: bool,
     /// The press opens the rule's card here.
     card: Option<ElementId>,
@@ -734,14 +721,15 @@ impl Part {
     fn press(
         self,
         name: String,
-        act: impl Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>) + 'static,
+        act: impl Fn(&mut Run, usize, &mut Window, &mut App) + 'static,
     ) -> Self {
-        let press = Some((name, Box::new(act) as Press));
+        let press = Some((name, Press::Run(Box::new(act))));
         Self { press, ..self }
     }
 
     fn act(self, name: String, act: impl Fn(&mut Run, usize) + 'static) -> Self {
-        self.press(name, in_row(act))
+        let press = Some((name, in_row(act)));
+        Self { press, ..self }
     }
 
     fn menu(self, name: String, p: &Participant) -> Self {
@@ -762,7 +750,7 @@ impl Part {
     }
 
     /// With the dot after it.
-    fn width(&self, scale: RunScale, window: &Window) -> Pixels {
+    pub fn width(&self, scale: RunScale, window: &Window) -> Pixels {
         self.width_as(&self.shown(), scale, window)
     }
 
@@ -771,7 +759,7 @@ impl Part {
         self.width_as(&self.icon, scale, window)
     }
 
-    fn width_as(&self, words: &str, scale: RunScale, window: &Window) -> Pixels {
+    pub fn width_as(&self, words: &str, scale: RunScale, window: &Window) -> Pixels {
         let words = measure::width_at(window, Type::Body, px(scale.condition), words);
         let least = self.press.as_ref().map_or(px(0.0), |_| theme::MIN_TARGET);
         // Each text on screen starts at a full pixel.
@@ -795,11 +783,11 @@ struct Widths {
 /// The states that always show, the conditions, the DM's note, whose icon has its room after them, one
 /// condition and the count, and the facts that show when there is room.
 #[derive(Default)]
-pub(super) struct States {
+pub struct States {
     /// The HP number already carries this mark. Keep its word for speech, hints and setup details.
     by_hp: Option<Part>,
-    first: Vec<Part>,
-    conditions: Vec<Vec<Part>>,
+    pub first: Vec<Part>,
+    pub conditions: Vec<Vec<Part>>,
     note: Option<Part>,
     last: Vec<Part>,
     /// A press on the row makes it a target.
@@ -809,7 +797,7 @@ pub(super) struct States {
 }
 
 impl States {
-    pub(super) fn new(run: &Run, index: usize) -> Self {
+    pub fn new(run: &Run, index: usize) -> Self {
         Self::with_answers(run, index, run.save_open(index))
     }
 
@@ -877,7 +865,7 @@ impl States {
         if let Some(state) = run.row_sync_word(index) {
             let status = sync_status(state);
             let mut sync = part(status.word.to_string(), status.color).icon(status.icon);
-            if let Some((label, press)) = sync_review(state, p) {
+            if let Some((label, press)) = sync_review(state) {
                 sync.short = (state == SyncState::Error).then(|| "Error".into());
                 sync.press = Some((format!("{label} for {who}"), press));
                 first.push(sync);
@@ -1030,7 +1018,7 @@ impl States {
     }
 
     /// The concentration, the conditions and the effects, for the head of the card.
-    pub(super) fn of_head(run: &Run, index: usize) -> Vec<(String, Hsla)> {
+    pub fn of_head(run: &Run, index: usize) -> Vec<(String, Hsla)> {
         let conc = colors().participant.concentrating;
         let conc = ("Concentrating".to_owned(), conc);
         let conc = run.rows()[index].concentrates().then_some(conc);
@@ -1042,7 +1030,7 @@ impl States {
         conc.into_iter().chain(only.colored()).collect()
     }
 
-    pub(super) fn colored(self) -> impl Iterator<Item = (String, Hsla)> {
+    pub fn colored(self) -> impl Iterator<Item = (String, Hsla)> {
         let whole = |parts: Vec<Part>| {
             let color = parts.first()?.color;
             let mut words = String::new();
@@ -1116,7 +1104,7 @@ impl States {
     /// Returns the parts that fit, whether they are all of the words, and how many of these have no
     /// room: something that waits, the first condition, the count, the mark of the note. A part of
     /// `first` with a press waits.
-    fn fitted(
+    pub fn fitted(
         mut self,
         p: &Participant,
         room: Pixels,
@@ -1330,7 +1318,7 @@ impl States {
     }
 }
 
-fn dot(scale: RunScale, window: &Window) -> Pixels {
+pub fn dot(scale: RunScale, window: &Window) -> Pixels {
     measure::width_at(window, Type::Body, px(scale.condition), " · ").ceil()
 }
 
@@ -1367,7 +1355,7 @@ fn compact_condition(base: &str, name: &str) -> Option<String> {
     Some(short.to_owned())
 }
 
-fn condition_parts(p: &Participant, condition: &Condition, rolled: bool) -> Vec<Part> {
+pub fn condition_parts(p: &Participant, condition: &Condition, rolled: bool) -> Vec<Part> {
     let c = colors();
     let (name, who) = (p.counter_label(condition), p.shown_name());
     let color = c.participant.condition;
@@ -1389,8 +1377,8 @@ fn condition_parts(p: &Participant, condition: &Condition, rolled: bool) -> Vec<
         let rule = name.clone();
         let card = named(format!("run-rule-{}-{base}", p.key));
         let at = card.clone();
-        let title = title.press(format!("Rule: {name}"), move |root, index, window, cx| {
-            show_rule(root, index, &rule, card.clone(), window, cx);
+        let title = title.press(format!("Rule: {name}"), move |run, index, window, cx| {
+            show_rule(run, index, &rule, card.clone(), window, cx);
         });
         Part {
             card: Some(at),
@@ -1457,14 +1445,15 @@ fn condition_parts(p: &Participant, condition: &Condition, rolled: bool) -> Vec<
     vec![title, count]
 }
 
+/// Without a host the parts are words only.
 fn draw_states(
+    host: Option<&Host>,
     p: &Participant,
     parts: Vec<Part>,
     scale: RunScale,
-    live: bool,
     line_height: Pixels,
     window: &mut Window,
-    cx: &mut Context<SplatRoot>,
+    cx: &mut App,
 ) -> gpui::Div {
     let size = px(scale.condition);
     let mut line = kit::flex_row()
@@ -1489,13 +1478,13 @@ fn draw_states(
         let gives = part.gives;
         let card = part.card.as_ref();
         let card = card.and_then(|id| kit::link_card::pinned(id, window, cx));
-        let Some((name, press)) = part.press.filter(|_| live) else {
+        let Some((host, (name, press))) = host.zip(part.press) else {
             let element = if part.ruling { still(element) } else { element };
             line = line.child(kit::target(element, words));
             continue;
         };
-        let press = on_row(cx, p, press);
-        let press: super::OnClick = match part.ruling {
+        let press = host.on_row(p, press);
+        let press: OnClick = match part.ruling {
             // An answer, a result and the row itself come under one pointer in turn.
             true => Box::new(kit::once(press)),
             false => press,
@@ -1513,16 +1502,13 @@ fn draw_states(
 
 /// The rule as a small card at the row. The fight keeps the keyboard and its places.
 fn show_rule(
-    root: &mut SplatRoot,
+    run: &mut Run,
     index: usize,
     name: &str,
     at: ElementId,
     window: &mut Window,
-    cx: &mut Context<SplatRoot>,
+    cx: &mut App,
 ) {
-    let Some(run) = root.app.encounters.run_mut() else {
-        return;
-    };
     let content = run.content.as_deref();
     let Some((title, text)) = content.and_then(|content| content.condition_text(name)) else {
         return run.conditions_for(index);
@@ -1563,7 +1549,7 @@ fn row_name(run: &Run, index: usize, states: &[String]) -> String {
     parts.join(", ")
 }
 
-fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::IconButton {
+fn half_mark(host: &Host, run: &Run, index: usize) -> kit::IconButton {
     let p = &run.rows()[index];
     let half = run.takes_half(index);
     let action = if half {
@@ -1581,14 +1567,14 @@ fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::IconB
     kit::IconButton::new(id, "½", format!("Half damage for {}", p.name))
         .selected(half)
         .hint(format!("{action}{key}."))
-        .on_click(on_row(cx, p, in_row(Run::toggle_half)))
+        .on_click(host.on_row(p, in_row(Run::toggle_half)))
 }
 
 /// The roster and the Fight tile read the same order. When a delayed creature is next again,
 /// the current turn takes precedence.
-pub(crate) fn turn_mark(run: &Run, index: usize, next: Option<usize>) -> Option<gpui::Div> {
+pub fn turn_mark(run: &Run, index: usize, next: Option<usize>) -> Option<gpui::Div> {
     let c = colors().turn;
-    let (mark, glyph, color) = if super::is_running(run) && run.current() == Some(index) {
+    let (mark, glyph, color) = if crate::is_running(run) && run.current() == Some(index) {
         ("Turn", icons::MAJOR_EVENT, c.current)
     } else if next == Some(index) {
         ("Next", icons::NEXT, c.next)
@@ -1602,13 +1588,7 @@ pub(crate) fn turn_mark(run: &Run, index: usize, next: Option<usize>) -> Option<
     ))
 }
 
-fn initiative(
-    run: &Run,
-    index: usize,
-    plan: &Plan,
-    live: bool,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+fn initiative(host: &Host, run: &Run, index: usize, plan: &Plan, live: bool) -> AnyElement {
     let c = colors();
     let p = &run.rows()[index];
     let current = live && run.current() == Some(index);
@@ -1625,14 +1605,12 @@ fn initiative(
         .name(format!("Initiative for {}", p.name))
         .tight()
         .focus_selected(run.page.wants_row(&p.key, RowFocus::InlineTotal))
-        .on_change(on_value(cx, move |run, words: &str| {
-            run.edit_total(index, words)
-        }))
-        .on_enter(on_run_plain(cx, move |run| run.submit_total(index)))
-        .on_escape(on_run_plain(cx, move |run| run.cancel_total(index)))
-        .on_blur(on_run_plain(cx, move |run| run.leave_total(index)));
+        .on_change(host.on_value(move |run, words: &str| run.edit_total(index, words)))
+        .on_enter(host.on_plain(move |run| run.submit_total(index)))
+        .on_escape(host.on_plain(move |run| run.cancel_total(index)))
+        .on_blur(host.on_plain(move |run| run.leave_total(index)));
         let top = (px(plan.line) - Density::Read.control()) / 2.0;
-        let field = super::run_field(field)
+        let field = crate::run_field(field)
             .absolute()
             .left_0()
             .top(top)
@@ -1661,15 +1639,15 @@ fn initiative(
     }
     let column = kit::row_control(column)
         .cursor_pointer()
-        .on_click(on_row(cx, p, in_row(Run::open_initiative)))
+        .on_click(host.on_row(p, in_row(Run::open_initiative)))
         .with_tooltip("Change initiative");
     let name = format!("Change initiative for {}", p.name);
     kit::named_target(column, gpui::Role::Button, name).into_any_element()
 }
 
-fn identity(root: &SplatRoot, run: &Run, index: usize, plan: &Plan) -> gpui::Div {
+fn identity(host: &Host, run: &Run, index: usize, plan: &Plan) -> gpui::Div {
     let p = &run.rows()[index];
-    let art = run.row_art(&root.ctx, p);
+    let art = run.row_art(&host.ctx, p);
     let size = px(plan.picture);
     let out = run.state().sits_out(index);
     let picture =
@@ -1687,19 +1665,14 @@ fn identity(root: &SplatRoot, run: &Run, index: usize, plan: &Plan) -> gpui::Div
 
 /// What stands at the end of a row: the half mark of a target, or the button of the row's menu.
 /// A row with no part in the action shows it under the pointer.
-fn tools(
-    run: &Run,
-    index: usize,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<gpui::Div> {
+fn tools(host: &Host, run: &Run, index: usize, window: &Window, cx: &mut App) -> Option<gpui::Div> {
     let p = &run.rows()[index];
     let selected = run.is_target(index);
     if run.page.inline_total(index) {
         return None;
     }
     if selected && run.can_toggle_half(index) {
-        return Some(div().child(half_mark(run, index, cx)));
+        return Some(div().child(half_mark(host, run, index)));
     }
     let opener = row_menu_id(&p.key);
     let id = named(format!("run-row-more-{}", p.key));
@@ -1770,13 +1743,13 @@ fn describe_result(run: &Run, index: usize, words: String) -> String {
 /// On the line of the states, so that both stand on one baseline. The result of a save is a button
 /// as wide as its words, which asks for the ruling again.
 fn badge(
+    host: &Host,
     run: &Run,
     index: usize,
     words: String,
     shown: String,
     live: bool,
     line: Pixels,
-    cx: &Context<SplatRoot>,
 ) -> gpui::Div {
     let p = &run.rows()[index];
     let text = kit::text::one_line(Type::Small, colors().accent, shown);
@@ -1788,7 +1761,7 @@ fn badge(
         let badge = line.id(id);
         return div().child(kit::named_target(badge, gpui::Role::Label, name));
     }
-    let ask = on_row(cx, p, in_row(Run::ask_again));
+    let ask = host.on_row(p, in_row(Run::ask_again));
     let hint = format!("{words}\nClick to rule again.");
     let badge = div().id(id).min_w_0().child(line);
     let badge = pressed_words(badge, name, hint, Box::new(kit::once(ask)));
@@ -1796,13 +1769,13 @@ fn badge(
 }
 
 fn row(
-    root: &SplatRoot,
+    host: &Host,
     run: &Run,
     index: usize,
     plan: &Plan,
     look: Look,
     window: &mut Window,
-    cx: &mut Context<SplatRoot>,
+    cx: &mut App,
 ) -> AnyElement {
     let live = look.live;
     let c = colors();
@@ -1856,9 +1829,9 @@ fn row(
     let first = kit::h_flex()
         .h(px(plan.line))
         .pl(TURN_BAR + theme::XS)
-        .child(initiative(run, index, plan, live, cx))
+        .child(initiative(host, run, index, plan, live))
         .child(div().w(px(6.0)).flex_none())
-        .child(identity(root, run, index, plan))
+        .child(identity(host, run, index, plan))
         .child(div().w(px(6.0)).flex_none())
         .child(name)
         .child(cell(plan.ac, number(p.armor_class)))
@@ -1873,7 +1846,7 @@ fn row(
     let stacked = plan.stacked;
     let room = px(room);
     let fitted = |room| States::new(run, index).fitted(p, room, scale, window);
-    let width = |label: &str| measure::width(window, Type::Small, label);
+    let width = |label: &str| measure::exact_width(window, Type::Small, label);
     let reserve = |label: &str| (theme::S + width(label)).min(room * 0.5);
     let mut result = row_result(run, index, |short, named| {
         // A count can already stand for a condition. Only a further loss costs the ability.
@@ -1925,7 +1898,7 @@ fn row(
             let used = parts.iter().map(|part| part.width(scale, window));
             room - theme::S - used.fold(-dot(scale, window), |total, width| total + width)
         };
-        let fits = |label: &str| measure::width(window, Type::Small, label).ceil() <= free;
+        let fits = |label: &str| measure::exact_width(window, Type::Small, label).ceil() <= free;
         let shown = match run.save_preview(index) {
             Some((ruling, damage)) if !fits(&words) => {
                 let short = ruling.map(|word| format!("{damage} · {word}"));
@@ -1935,9 +1908,10 @@ fn row(
             }
             _ => words.clone(),
         };
-        badge(run, index, words, shown, live, line, cx)
+        badge(host, run, index, words, shown, live, line)
     });
-    let states = has_states.then(|| draw_states(p, parts, scale, live, line, window, cx));
+    let states =
+        has_states.then(|| draw_states(live.then_some(host), p, parts, scale, line, window, cx));
     let states = if stacked {
         kit::v_flex().children(states).children(result)
     } else {
@@ -1999,32 +1973,33 @@ fn row(
         true => gpui::CursorStyle::Crosshair,
         false => gpui::CursorStyle::PointingHand,
     };
-    let on_click: fn(super::OnClick) -> super::OnClick = match run.save_caster() {
+    let on_click: fn(OnClick) -> OnClick = match run.save_caster() {
         Some(_) => |act| Box::new(kit::once(act)),
         None => |act| act,
     };
     let row = row
         .cursor(pointer)
         .aria_selected(selected)
-        .on_click(on_click(on_row(cx, p, |root, index, window, cx| {
-            let keys = window.modifiers();
-            let click = match (keys.secondary(cx), keys.shift) {
-                (true, _) => Some(crate::rolls::Mode::Disadvantage),
-                (_, true) => Some(crate::rolls::Mode::Advantage),
-                _ => None,
-            };
-            in_run(|run| {
+        .on_click(on_click(host.on_row(
+            p,
+            Press::Run(Box::new(|run, index, window, cx| {
+                let keys = window.modifiers();
+                let click = match (keys.secondary(cx), keys.shift) {
+                    (true, _) => Some(crate::rolls::Mode::Disadvantage),
+                    (_, true) => Some(crate::rolls::Mode::Advantage),
+                    _ => None,
+                };
                 run.row_click(index, click);
                 if run.page.panel == Panel::Conditions {
                     run.page.focus = Some(FocusTarget::Roster);
                 }
-            })(root);
-        })))
+            })),
+        )))
         .on_mouse_down(MouseButton::Right, move |_, window, cx| {
             kit::menu::open_popup(opener.clone(), window, cx);
         });
-    let menu = row_menu(&menu_id, run, index, window, cx);
-    let tools = tools(run, index, window, cx).map(|tools| {
+    let menu = row_menu(host, &menu_id, run, index, window, cx);
+    let tools = tools(host, run, index, window, cx).map(|tools| {
         let place = kit::h_flex().absolute().right_0().bottom_0();
         let place = match plan.low {
             true => place.h(theme::MIN_TARGET),
@@ -2043,33 +2018,34 @@ fn row(
 }
 
 // A menu has the keyboard. Its row can also differ from the one that page keys act on.
-pub(super) fn remove_item() -> kit::MenuItem {
+pub fn remove_item() -> kit::MenuItem {
     kit::MenuItem::new("Remove from fight")
         .removal()
         .rule_before()
         .detail("The Log keeps its lines")
 }
 
-pub(super) fn row_menu_id(key: &str) -> ElementId {
+pub fn row_menu_id(key: &str) -> ElementId {
     named(format!("run-row-menu-{key}"))
 }
 
 /// The run retains the sheet it used, including when the campaign file has since moved.
-pub(super) fn player_sheet(p: &Participant) -> Option<String> {
+pub fn player_sheet(p: &Participant) -> Option<String> {
     crate::encounter_run::is_player(p)
         .then(|| format!("{} · {}", p.shown_name(), p.definition.path))
 }
 
-pub(super) fn ruling_id(key: &str, number: u64, share: Share) -> String {
+pub fn ruling_id(key: &str, number: u64, share: Share) -> String {
     format!("{key}:rule:{number}:{share:?}")
 }
 
 fn row_menu(
+    host: &Host,
     id: &ElementId,
     run: &Run,
     index: usize,
     window: &Window,
-    cx: &mut Context<SplatRoot>,
+    cx: &mut App,
 ) -> Option<AnyElement> {
     if !kit::menu::is_open(id, window, cx) {
         return None;
@@ -2115,7 +2091,7 @@ fn row_menu(
                 item = item.heading_before(heading.clone());
             }
             let press = move |run: &mut Run, row| run.row_choice(row, choice.clone());
-            menu = menu.item(item.on_click(on_row(cx, p, in_row(press))));
+            menu = menu.item(item.on_click(host.on_row(p, in_row(press))));
         }
     }
     if asked {
@@ -2127,7 +2103,7 @@ fn row_menu(
     } else {
         "Mark concentration"
     };
-    let on_row = |act: fn(&mut Run, usize)| on_row(cx, p, in_row(act));
+    let on_row = |act: fn(&mut Run, usize)| host.on_row(p, in_row(act));
     let conditions = kit::MenuItem::new("Conditions");
     let conditions = if named {
         conditions
@@ -2159,199 +2135,12 @@ fn row_menu(
             continue;
         };
         let item = kit::MenuItem::new(format!("Read {name}"));
-        let read = super::on_row(cx, p, move |root, _, window, cx| {
-            let _ = root.app.open_entry_file(&rule);
-            if let Some(handle) = crate::gui::pages::lookup::shown_focus(root) {
-                window.focus(&handle, cx);
-            }
-        });
+        let read = host.on_row(p, Press::Ask(Ask::Rule(rule)));
         menu = menu.item(item.on_click(read));
     }
-    if let Some((label, press)) = run
-        .row_sync_word(index)
-        .and_then(|state| sync_review(state, p))
-    {
-        menu = menu.item(kit::MenuItem::new(label).on_click(super::on_row(cx, p, press)));
+    if let Some((label, press)) = run.row_sync_word(index).and_then(sync_review) {
+        menu = menu.item(kit::MenuItem::new(label).on_click(host.on_row(p, press)));
     }
     menu = menu.item(remove_item().on_click(on_row(Run::remove_by_menu)));
     Some(menu.on_row().into_any_element())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::tests::{index, index_in, on_run, play};
-    use super::super::tests_open::open_saved;
-    use super::*;
-    use crate::fixtures::{RUN_20, Seed};
-    use crate::gui::harness::Shell;
-
-    /// The widest numbers and the most states of one row, in lists of some widths.
-    #[test]
-    fn a_row_counts_each_state_that_does_not_show() {
-        let mut shell = Shell::small("run-roster-counts", Seed::LargeRosters);
-        open_saved(&mut shell, RUN_20);
-        shell.update(|root, window, _| {
-            let run = root.app.encounters.run().unwrap();
-            let p = &run.rows()[0];
-            let scale = Plan::new(run, &[0], 560.0, 540.0, window).scale;
-            let names = ["Blinded", "Incapacitated"];
-            let conditions = || names.map(|name| condition_parts(p, &Condition::read(name), false));
-            let [first, second] = conditions();
-            let full = |part: &Part| part.width(scale, window);
-            let short = |part: &Part, words| part.width_as(words, scale, window);
-            let room = full(&first[0]) + short(&second[0], "Incap.") - dot(scale, window);
-            let both = full(&first[0]) + full(&second[0]) - dot(scale, window);
-            assert!(room < both);
-            for extra in 0..=(f32::from(both - room) as usize) {
-                let width = room + px(extra as f32);
-                let states = States {
-                    conditions: conditions().into(),
-                    ..States::default()
-                };
-                let (parts, ..) = states.fitted(p, width, scale, window);
-                let last = if width < both {
-                    "Incap."
-                } else {
-                    "Incapacitated"
-                };
-                let words = Vec::from_iter(parts.iter().map(|part| part.words.as_str()));
-                assert_eq!(words, ["Blinded", last], "{width:?}");
-                for (part, name) in parts.iter().zip(names) {
-                    assert_eq!(part.press.as_ref().unwrap().0, format!("Rule: {name}"));
-                }
-            }
-        });
-        // A hero can have the open save of an attack too.
-        for (name, attacked) in [("Cinder Wolf 1", false), ("Sable Harrowgate", true)] {
-            let row = index(&mut shell, name);
-            on_run(&mut shell, |run| {
-                run.fixture_state().participants[row].mark_concentration(true);
-            });
-            // The save is open, and the row shows no change.
-            play(&mut shell, Command::Damage(row, 1));
-            play(&mut shell, Command::Note(row + 1, format!("After {name}")));
-            if attacked {
-                on_run(&mut shell, |run| {
-                    run.select(index_in(run, "Ember Cultist 1"));
-                    run.arm_by_number(2);
-                    run.row_click(row, None);
-                    assert!(run.save_open(row));
-                });
-            }
-            // One update, because each one draws the page.
-            let (hidden, wrong) = shell.update(|root, window, _| {
-                counts(
-                    root.app.encounters.run_mut().unwrap(),
-                    row,
-                    attacked,
-                    window,
-                )
-            });
-            assert!(hidden > 500, "{hidden} rows of {name} hide a state");
-            let count = wrong.len();
-            assert!(
-                wrong.is_empty(),
-                "{name}, {count} wrong:\n{}",
-                wrong.join("\n")
-            );
-        }
-    }
-
-    /// How many rows hide a state, and those that do not say so.
-    fn counts(run: &mut Run, row: usize, attacked: bool, window: &Window) -> (usize, Vec<String>) {
-        let names = ["Prone", "Blinded", "Poisoned", "Restrained"];
-        let saved = run.rows()[row].clone();
-        // A list without the column for passive Perception, and one with it.
-        let others = run.state().listed().into_iter().filter(|at| *at != row);
-        let others = others.partition(|at| perception(&run.rows()[*at]).is_none());
-        let (unknown, known): (Vec<_>, Vec<_>) = others;
-        let orders = [unknown, known].map(|rows| {
-            let rows = rows.into_iter().take(5).chain([row]);
-            Vec::from_iter(rows)
-        });
-        let plans = |run: &Run| {
-            let plans = orders.iter().flat_map(|order| {
-                let widths = [430.0, 441.0, 500.0, 560.0, 620.0, 900.0].into_iter();
-                widths.map(|width| (width, Plan::new(run, order, width, 540.0, window)))
-            });
-            Vec::from_iter(plans)
-        };
-        let (mut hidden, mut wrong) = (0, Vec::new());
-        for step in 0..3 * 3 * 2 * 2 * 2 * 6 {
-            let mut at = step;
-            let mut pick = |count: usize| {
-                let picked = at % count;
-                at /= count;
-                picked
-            };
-            let hp = [22, 128, 1000][pick(3)];
-            let temp = [0, 12, 120][pick(3)];
-            let (save, total, note) = (pick(2) == 0, pick(2) == 0, pick(2) == 0);
-            let conditions = [0, 1, 2, 4, 8, 13][pick(6)];
-            let p = &mut run.fixture_state().participants[row];
-            *p = saved.clone();
-            p.set_health(Some(hp - 1), Some(hp)).unwrap();
-            p.temporary_hp = temp;
-            p.initiative = p.initiative.filter(|_| total);
-            p.notes = if note { "Holds the bridge" } else { "" }.into();
-            if !save {
-                p.mark_concentration(false);
-            }
-            let given = (0..conditions).map(|at| match names.get(at) {
-                Some(name) => Condition::read(name),
-                None => Condition::read(&format!("Mark {at}")),
-            });
-            p.conditions = given.collect();
-            let before = plans(run);
-            for (width, plan) in &before {
-                let (_, room) = plan.room(run, row, window);
-                let states = States::new(run, row);
-                let first = states.first.iter().filter(|part| !part.said).count();
-                let want = first + conditions;
-                let (parts, ..) = states.fitted(&run.rows()[row], px(room), plan.scale, window);
-                let words = Vec::from_iter(parts.iter().map(|part| part.words.as_str()));
-                let count = words.iter().find_map(|words| {
-                    let count = words.strip_prefix('+').or(words.strip_suffix(" more"));
-                    count?.parse::<usize>().ok()
-                });
-                let waits = |words: &&str| {
-                    let waits = ["DC ", "Save DC ", "No initiative", "Failed", "Saved"];
-                    waits.iter().any(|start| words.starts_with(start))
-                };
-                let is_state = |words: &&&str| {
-                    waits(words)
-                        || words.starts_with("Mark ")
-                        || names.contains(words)
-                        || ["Blind", "Pois.", "Rstr."].contains(words)
-                };
-                let shown = words.iter().filter(is_state).count();
-                hidden += usize::from(shown < want);
-                // An answer can stand in one group with the word before it.
-                let told = match attacked {
-                    true => shown == want || count.is_some(),
-                    false => shown + count.unwrap_or(0) == want,
-                };
-                // What waits stands beside the count, until the names have no more room to give.
-                let waiting = words.iter().filter(|words| waits(words)).count();
-                if !told || (plan.name > 72.0 && !attacked && waiting < first) {
-                    let (pp, name) = (plan.perception, plan.name);
-                    wrong.push(format!(
-                        "{width} px, PP {pp}, {hp} HP, +{temp}, {want} states: {words:?} in {room}, name {name}"
-                    ));
-                }
-            }
-            // The change that a hit shows moves no name.
-            if temp == 0 {
-                run.run_command(Command::Damage(row, 1));
-                assert!(run.hp_change(row).is_some());
-                for ((width, was), (_, now)) in before.iter().zip(plans(run)) {
-                    if was.name != now.name {
-                        wrong.push(format!("{width} px, {hp} HP: a hit moves the names"));
-                    }
-                }
-                run.run_command(Command::Note(row + 1, format!("After {step}")));
-            }
-        }
-        (hidden, wrong)
-    }
 }

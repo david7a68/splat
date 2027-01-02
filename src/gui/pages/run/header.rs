@@ -11,6 +11,7 @@ use gpui::{
     div, prelude::*, px,
 };
 use splat_party::combat_sync::SyncState;
+pub(super) use splat_roster_view::{COMBAT_SYNC_OFF, NARROW};
 use theme::{Density, RunScale, Type, TypeExt, TypeFace, colors};
 
 fn reminder_button(id: gpui::ElementId, words: String, full: &str) -> kit::Button {
@@ -118,9 +119,6 @@ fn connect(cx: &mut Context<SplatRoot>) -> kit::Button {
         }))
 }
 
-/// A connected account does not mean that changes reach the players.
-pub(super) const COMBAT_SYNC_OFF: &str = "Combat sync off";
-
 pub(super) fn combat_sync_off(run: &Run) -> Option<kit::Status> {
     run.party_sync_off()
         .then(|| kit::Status::new(icons::SYNC_OFF, COMBAT_SYNC_OFF, colors().sync.off))
@@ -224,8 +222,6 @@ pub(super) fn add_to_fight(run: &Run, cx: &mut Context<SplatRoot>) -> kit::Butto
         }))
 }
 
-/// Below this width who is next stands under the turn, and `Log` and `Prep` are in the menu.
-pub(super) const NARROW: Pixels = px(560.0);
 const TURN_ROW: Pixels = px(44.0);
 
 /// Two rows, whatever the fight needs. What waits for the DM stands below the roster.
