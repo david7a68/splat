@@ -22,7 +22,7 @@ const MAX_AC: i64 = 1000;
 pub struct RunCreature {
     pub entry: Arc<Entry>,
     pub npc_stat: Option<Entry>,
-    pub file: Option<String>,
+    pub file: Option<crate::library::FileClue>,
     pub lower: String,
     pub detail: String,
 }

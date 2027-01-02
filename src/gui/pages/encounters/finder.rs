@@ -747,7 +747,9 @@ pub(super) fn reader(
             };
             let row = at.and_then(|at| found.rows.get(at));
             let adds = row.as_ref().map_or(1, |row| found.adds(row));
-            let stat = row.as_ref().map(|row| (row.stat_id(), row.file.clone()));
+            let stat = row
+                .as_ref()
+                .map(|row| (row.stat_id(), row.file.as_deref().map(str::to_owned)));
             (stat, row, adds)
         }
     };

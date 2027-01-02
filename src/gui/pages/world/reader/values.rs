@@ -940,7 +940,7 @@ fn join_form(
         .search_name("Find a stat block");
     if let Some(at) = stat_block {
         let chosen = &index.items[at];
-        let source = chosen.creature_file.as_ref().unwrap_or(&chosen.owner);
+        let source = chosen.creature_file.as_deref().unwrap_or(&chosen.owner);
         let words = format!("{} · {source}", chosen.entry.name);
         picker = picker.chosen(words, Some(chosen.entry.id));
     }

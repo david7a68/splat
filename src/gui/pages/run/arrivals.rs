@@ -100,7 +100,7 @@ impl kit::PickerSource<SplatRoot> for Arrivals {
                         };
                         let facts = creature.detail.clone().into();
                         let detail = match &creature.file {
-                            Some(file) => Detail::PathThen(file.clone().into(), facts),
+                            Some(file) => Detail::PathThen(file.to_string().into(), facts),
                             None => Detail::Words(facts),
                         };
                         (name, detail)
@@ -196,7 +196,7 @@ pub(super) fn render(
     vec![column.into_any_element()]
 }
 
-fn arrival_detail(file: Option<&str>, detail: &str) -> gpui::Div {
+fn arrival_detail(file: Option<&crate::library::FileClue>, detail: &str) -> gpui::Div {
     match file {
         Some(file) => kit::text::file_hint(colors().muted, file, detail, None),
         None => kit::secondary_text(detail.to_owned()),
@@ -256,7 +256,7 @@ fn party_to_join(
         });
         // Wrap the controls before the file clue can push “Not” off the line.
         // A longer path gets a line of its own with the usual path shortening.
-        let file = join.member.file.as_deref();
+        let file = join.member.file.as_ref();
         let width = file.map_or(px(0.), |path| {
             super::measure::width(window, Type::Small, &format!("{status} · {path}")).ceil()
                 + theme::XS
@@ -488,7 +488,16 @@ fn creature_form(
         None if !form.has_overrides() => return kit::v_flex().child(find),
         None => String::new(),
     };
-    let file = form.picked.as_ref().and_then(|row| row.file.as_deref());
+    let file = form.picked.as_ref().and_then(|row| {
+        let saved = row.file.as_ref()?;
+        // A restored draft carries only the full label. Use the current cut
+        // positions only for that same creature and that same label.
+        run.creatures
+            .get(row.entry.id)
+            .and_then(|current| current.file.as_ref())
+            .filter(|file| file.full() == saved.full())
+            .or(Some(saved))
+    });
     let detail = arrival_detail(file, &detail);
     let column = kit::v_flex().gap(theme::XS).child(find).child(detail);
     let add = run.creature_add();
@@ -558,7 +567,8 @@ fn creature_form(
     let blocked = add.blocked();
     let button = kit::Button::secondary("run-creature-add", add.label.clone())
         .name(crate::library::presentation::list_subtitle(
-            &add.label, file,
+            &add.label,
+            file.map(|clue| &**clue),
         ))
         .icon(icons::ADD)
         .fit()

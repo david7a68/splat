@@ -172,7 +172,7 @@ pub fn path_ends<'a>(paths: &[&'a str]) -> Vec<String> {
 pub fn creature_files<'a>(
     catalogue: &Catalogue,
     rows: impl Iterator<Item = (usize, &'a str, Uuid)>,
-) -> Vec<(usize, String)> {
+) -> Vec<(usize, FileClue)> {
     let mut shared = HashMap::<_, Vec<_>>::new();
     for (at, lower, id) in rows {
         // Lookup also shows files with a disputed ID. Those rows already give the full path.
@@ -186,34 +186,35 @@ pub fn creature_files<'a>(
         for (at, entry) in places {
             sources.entry(entry.owner).or_default().push((at, entry));
         }
+        let sources: Vec<_> = sources.into_iter().collect();
         let several = sources.len() > 1;
-        for (owner, places) in sources {
+        let labels = sources.iter().map(|(owner, places)| {
+            if !several {
+                String::new()
+            } else if places[0].1.private {
+                "Campaign".to_owned()
+            } else {
+                catalogue.package_label(*owner)
+            }
+        });
+        let labels = FileClue::for_labels(labels.collect());
+        for ((_, places), source) in sources.into_iter().zip(labels) {
+            if places.len() == 1 {
+                files.push((places[0].0, source));
+                continue;
+            }
             let paths: Vec<_> = places
                 .iter()
                 .map(|(_, entry)| entry.entry.path.as_str())
                 .collect();
-            let source = || {
-                if places[0].1.private {
-                    "Campaign".to_owned()
+            let ends = FileClue::for_paths(&paths);
+            for ((at, _), end) in places.into_iter().zip(ends) {
+                let file = if several {
+                    end.prefixed(&source, " · ")
                 } else {
-                    catalogue.package_label(owner)
-                }
-            };
-            if paths.len() == 1 {
-                files.push((places[0].0, source()));
-            } else {
-                let ends = path_ends(&paths);
-                let prefix = if several {
-                    format!("{} · ", source())
-                } else {
-                    String::new()
+                    end
                 };
-                files.extend(
-                    places
-                        .into_iter()
-                        .map(|(at, _)| at)
-                        .zip(ends.into_iter().map(|file| format!("{prefix}{file}"))),
-                );
+                files.push((at, file));
             }
         }
     }
@@ -227,7 +228,7 @@ struct SameName {
     /// A package or the campaign has one.
     editable: bool,
     /// The end of the folder of each note that is not the only one of its owner.
-    ends: HashMap<usize, String>,
+    ends: HashMap<usize, FileClue>,
 }
 
 /// An NPC slot can keep its stat block even if the World note loses its ID.
@@ -434,7 +435,7 @@ pub struct RowLine {
     /// What tells it from another entry of its name: a heading near it, or its source.
     pub source: String,
     /// The same for two entries of one source.
-    pub folder: Option<String>,
+    pub folder: Option<FileClue>,
     /// Another entry has its name.
     pub shared: bool,
 }
@@ -714,6 +715,7 @@ pub struct Loaded {
     broken: Mutex<problems::Broken>,
     index: OnceLock<Arc<index::LibraryIndex>>,
     same_names: Mutex<HashMap<String, Arc<SameName>>>,
+    package_folders: OnceLock<HashMap<OwnerKey, FileClue>>,
 }
 
 impl Loaded {
@@ -840,8 +842,10 @@ impl Loaded {
     }
 
     pub fn rename_package(&mut self, id: Uuid, name: &str) {
-        for note in &mut self.notes {
-            if let Owner::Package(owner) = &mut note.owner
+        self.package_folders.take();
+        let notes = self.notes.iter_mut().map(|note| &mut note.owner);
+        for source in self.owners.iter_mut().chain(notes) {
+            if let Owner::Package(owner) = source
                 && owner.id == id
             {
                 name.clone_into(&mut owner.name);
@@ -1018,29 +1022,39 @@ impl Loaded {
         }
         for notes in own.into_values().filter(|notes| notes.len() > 1) {
             let paths: Vec<_> = notes.iter().map(|&at| &*self.notes[at].path).collect();
-            same.ends.extend(notes.into_iter().zip(path_ends(&paths)));
+            same.ends
+                .extend(notes.into_iter().zip(FileClue::for_paths(&paths)));
         }
         Arc::clone(known.entry(name).or_insert(Arc::new(same)))
     }
 
-    fn distinguishing_folder(&self, at: usize, same: &SameName) -> Option<String> {
-        let note = &self.notes[at];
-        let end = same.ends.get(&at);
-        match &note.owner {
-            Owner::Package(module)
-                if self
-                    .owners
-                    .iter()
-                    .any(|other| other.source() == module.name && *other != note.owner) =>
-            {
-                Some(format!(
-                    "{}/{}",
-                    note.owner.folder(),
-                    end.map_or("", String::as_str)
-                ))
+    /// Compare every package with the same source name, even if a filter
+    /// or the selected entry name leaves just one of them on screen.
+    fn package_folders(&self) -> &HashMap<OwnerKey, FileClue> {
+        self.package_folders.get_or_init(|| {
+            let mut groups = HashMap::<_, Vec<_>>::new();
+            for owner in &self.owners {
+                groups.entry(owner.source()).or_default().push(owner);
             }
-            _ => end.cloned(),
+            let mut folders = HashMap::new();
+            for owners in groups.into_values().filter(|owners| owners.len() > 1) {
+                let labels = owners.iter().map(|owner| owner.folder()).collect();
+                let keys = owners.into_iter().map(Owner::key);
+                folders.extend(keys.zip(FileClue::for_labels(labels)));
+            }
+            folders
+        })
+    }
+
+    fn distinguishing_folder(&self, at: usize, same: &SameName) -> Option<FileClue> {
+        let owner = &self.notes[at].owner;
+        let end = same.ends.get(&at).cloned();
+        if let Owner::Package(_) = owner
+            && let Some(folder) = self.package_folders().get(&owner.key())
+        {
+            return Some(end.unwrap_or_default().prefixed(folder, "/"));
         }
+        end
     }
 
     /// A result already names its source. Keep the folder when that source has two namesakes.

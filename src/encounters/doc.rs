@@ -198,6 +198,13 @@ impl Row {
 
     /// The row may have a name of its own. Its file still identifies the original choice.
     pub(super) fn file<'a>(&self, snapshot: &'a Snapshot) -> Option<&'a str> {
+        self.file_clue(snapshot).map(crate::library::FileClue::full)
+    }
+
+    pub(super) fn file_clue<'a>(
+        &self,
+        snapshot: &'a Snapshot,
+    ) -> Option<&'a crate::library::FileClue> {
         snapshot
             .creatures
             .member_file(self.npc_id(), self.id_in(&snapshot.catalogue)?)

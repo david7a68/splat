@@ -2280,14 +2280,16 @@ fn library_prose_matches_keep_their_folders() {
             }
             shown
         };
-        [
+        let shown = [
             check(
                 shell,
                 "Made for this campaign",
                 "library-folder-match-campaign",
             ),
             check(shell, "Ashen Marches", "library-folder-match-package"),
-        ]
+        ];
+        check_package_editions(shell);
+        shown
     });
     for source in 0..2 {
         let shown = views.map(|view| view[source]);
@@ -2295,6 +2297,90 @@ fn library_prose_matches_keep_their_folders() {
             shown.desktop > shown.narrow && shown.full_4k >= shown.desktop,
             "wider rows show more of the passage: {shown:?}"
         );
+    }
+}
+
+/// The package name alone cannot distinguish two editions, even in different subfolders.
+fn check_package_editions(shell: &mut Shell) {
+    let entries = [
+        ("Aardwolf of the Marches", ""),
+        ("Adder", "East/"),
+        ("Adder", "West/"),
+    ];
+    // Two series use the same years. The fifth package has no edition.
+    let editions = [
+        ("2014", "bestiary-of-the-marches-2014", &entries[..]),
+        ("2024", "bestiary-of-the-marches-2024", &entries[..]),
+        ("monsters", "monsters", &entries[..]),
+        ("2014", "codex-of-the-marshes-2014", &entries[..1]),
+        ("2024", "codex-of-the-marshes-2024", &entries[..1]),
+    ];
+    for (_, folder, creatures) in editions {
+        let root = package_folder(shell).with_file_name(folder);
+        let id = folder.replace('-', "_");
+        let module = crate::library::create_module(&root, "Bestiary", &id).unwrap();
+        for &(name, branch) in creatures {
+            let path = root.join(branch).join(format!("{name}.md"));
+            outside::create(path, crate::library::note_text(name, "creature", None)).unwrap();
+        }
+        shell.update_app(|app| app.campaigns.register_module(module).unwrap());
+    }
+    reload(shell);
+    shell.click("id:library-search-clear");
+    shell.update_and_notify(|root| {
+        root.app.library.choose_scope(crate::library::Scope::All);
+        root.app
+            .library
+            .choose_section(crate::library::Section::Creatures);
+    });
+    // Changing scope can reveal the previously selected Hound below these rows.
+    shell.update_and_notify(|root| {
+        let scroll = root.pages.library.keys.scroll();
+        scroll.scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+    });
+    shell.capture_layout("library-folder-match-editions");
+    let mut labels = std::collections::HashSet::new();
+    for &(name, branch) in &entries {
+        if branch == "East/" {
+            // The extra packages push the last Adders past the bottom at minimum height.
+            shell.update_and_notify(|root| {
+                root.pages
+                    .library
+                    .keys
+                    .scroll()
+                    .scroll_to_item_strict(editions.len(), gpui::ScrollStrategy::Top);
+            });
+        }
+        for (year, folder, creatures) in editions {
+            if !creatures.contains(&(name, branch)) {
+                continue;
+            }
+            let suffix = format!("{folder}/{branch}");
+            let rows = names_starting(&format!("{name} · "));
+            let row = rows
+                .iter()
+                .find(|row| row.ends_with(&suffix))
+                .unwrap_or_else(|| panic!("missing {name} in {suffix} among {rows:?}"));
+            shell.accessible("ListBoxOption", row);
+            let area = shell.expect_unclipped(row);
+            let drawn = shell.drawn_in(area);
+            assert!(
+                drawn.contains(&format!("{year}/{branch}")),
+                "the edition and branch must stay visible in {row:?}, drew {drawn:?}"
+            );
+            let clue = shell
+                .drawn_words()
+                .into_iter()
+                .find(|(text, at)| {
+                    area.contains(&at.center()) && text.contains(&format!("{year}/{branch}"))
+                })
+                .expect("drawn package and branch")
+                .0;
+            assert!(
+                labels.insert((name, clue.clone())),
+                "repeated {clue:?} for {row:?}"
+            );
+        }
     }
 }
 

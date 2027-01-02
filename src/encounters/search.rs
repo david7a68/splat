@@ -311,7 +311,7 @@ impl Encounters {
         let snapshot = self.snapshot.as_ref()?;
         let id = row.id_in(&snapshot.catalogue)?;
         let file = snapshot.creatures.member_file(None, id);
-        Some((id, file.map(str::to_owned)))
+        Some((id, file.map(ToString::to_string)))
     }
 
     /// The creature that a dropped file adds, or why it cannot.

@@ -927,16 +927,17 @@ fn controls<V: Host>(
     let levels = kit::MenuButton::new("g-level-list", choose)
         .item(kit::MenuItem::new("1").on_click(set))
         .in_field(level);
+    let files = crate::library::FileClue::for_paths(&[
+        "Party/Northern coast Eastern watch/Guardhouse/Lina.md",
+        "Party/Northern coast Western watch/Guardhouse/Lina.md",
+        "Party/Southern coast Eastern watch/Guardhouse/Lina.md",
+        "Party/Southern coast Western watch/Guardhouse/Lina.md",
+    ]);
     let bounds = kit::tooltip::ChoiceBounds::default();
     let lina = bounds.row(kit::list::with_actions(
         kit::list::two_lines(
             kit::body_text("Lina"),
-            kit::text::file_choice(
-                theme::colors().muted,
-                "…/Northern coast/Guardhouse/Night watch/Lina.md",
-                "Level 5 · AC 16",
-                &bounds,
-            ),
+            kit::text::file_choice(theme::colors().muted, &files[0], "Level 5 · AC 16", &bounds),
         ),
         kit::Button::row_add("g-roster-add")
             .name("Add Lina to the roster")

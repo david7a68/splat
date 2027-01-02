@@ -363,7 +363,7 @@ pub struct RowLine {
     /// The displayed owner of an edit, including the row for repeated names.
     pub owner: String,
     pub base: String,
-    pub file: Option<String>,
+    pub file: Option<crate::library::FileClue>,
     pub creature: Option<Uuid>,
     /// Only characters contribute levels. A missing character level leaves the budget unknown.
     pub level: Option<Option<u64>>,
@@ -456,7 +456,7 @@ impl Snapshot {
             facts.extend(stats.iter().map(|words| fact(words)));
         }
         let name = row.name(self);
-        let file = row.file(self);
+        let file = row.file_clue(self);
         if entry.is_some() && file.is_none() {
             let source = creature.and_then(|creature| creature.source.as_deref());
             facts.extend(source.map(fact));
@@ -527,7 +527,7 @@ impl Snapshot {
             base: row.base_name(self),
             owner: name.clone(),
             name,
-            file: file.map(str::to_owned),
+            file: file.cloned(),
             creature: entry.map(|entry| entry.id),
             level: entry.map_or(Some(None), crate::difficulty::character_level),
             count: row.number(),

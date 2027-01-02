@@ -190,7 +190,7 @@ pub struct Item {
     /// Another entry has the name of this built-in one.
     name_shared: bool,
     /// The source or path that distinguishes this creature from its namesakes.
-    pub creature_file: Option<String>,
+    pub creature_file: Option<crate::library::FileClue>,
     origin: Origin,
     /// A plain note's role, and its session's front matter.
     note: Option<(Role, Option<u64>)>,
@@ -2468,9 +2468,13 @@ impl WorldLists {
                 let file = if world {
                     &item.entry.path
                 } else {
-                    item.creature_file.as_ref().unwrap_or(&item.owner)
+                    item.creature_file.as_deref().unwrap_or(&item.owner)
                 };
-                (item.entry.id, item.entry.name.clone(), Some(file.clone()))
+                (
+                    item.entry.id,
+                    item.entry.name.clone(),
+                    Some(file.to_owned()),
+                )
             });
             Arc::new(ChoiceList::follow(before, rows.collect()))
         };
