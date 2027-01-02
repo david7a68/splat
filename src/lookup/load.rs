@@ -646,9 +646,21 @@ impl ContentIndex {
         match self.changed_on_disk(None).0 {
             Changed::Nothing => Ok(Arc::clone(self)),
             Changed::Notes(files) => self.follow_files(&files).map(Arc::new),
-            Changed::Everything => {
-                Self::load_after(&self.modules, self.campaign.as_ref(), Some(self)).map(Arc::new)
-            }
+            Changed::Everything => Self::with_sessions(|| {
+                Self::load_after(&self.modules, self.campaign.as_ref(), Some(self))
+            })
+            .map(Arc::new),
+        }
+    }
+
+    /// The session folder can come during a long reading, after its look for the folder. A rename
+    /// must not miss the links in there, so read once more.
+    pub(super) fn with_sessions(
+        mut read: impl FnMut() -> Result<Self, String>,
+    ) -> Result<Self, String> {
+        match read()? {
+            index if index.session_folder_came() => read(),
+            index => Ok(index),
         }
     }
 
@@ -737,6 +749,15 @@ impl ContentIndex {
         (moved, watched)
     }
 
+    /// A drive or a sync can bring the session folder after the reading that looked for it. Only a
+    /// campaign with readable settings has one, so a full reading always ends this.
+    fn session_folder_came(&self) -> bool {
+        let is_there = |campaign| self.template_folder.current(campaign).is_ok();
+        self.timeline_folder.is_none()
+            && matches!(self.manifest, Some(Ok(_)))
+            && self.campaign.as_ref().is_some_and(is_there)
+    }
+
     pub(super) fn changed_on_disk(
         &self,
         watches: Option<&mut watch::Watches>,
@@ -761,6 +782,9 @@ impl ContentIndex {
             };
             let path = path.replace(std::path::MAIN_SEPARATOR, "/");
             changed.add(Changed::file(owner, &path));
+        }
+        if self.session_folder_came() {
+            return (Changed::Everything, None);
         }
         if let Some(campaign) = &self.campaign {
             // The session folder may be outside the folders in moved_files.
@@ -821,7 +845,9 @@ impl ContentIndex {
                 && path == crate::session_notes::TEMPLATES
             {
                 next.template_hints = self.read_templates();
-                if self.template_hints.catalogue != next.template_hints.catalogue {
+                if self.session_folder_came()
+                    || self.template_hints.catalogue != next.template_hints.catalogue
+                {
                     return None;
                 }
                 continue;

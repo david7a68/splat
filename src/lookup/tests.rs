@@ -1315,8 +1315,28 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         std::fs::read_to_string(dir.path().join(made.relative)).unwrap(),
         "# Tide\n"
     );
-    std::fs::rename(&moved, away.path()).unwrap();
+    assert_eq!(missing.timeline_folder, None);
+    // A write must not use a reading that the folder came too late for.
+    let mut reads = 0;
+    let late = ContentIndex::with_sessions(|| {
+        let index = ContentIndex::load(&modules, Some(&campaign));
+        if reads == 0 {
+            std::fs::rename(&moved, away.path()).unwrap();
+        }
+        reads += 1;
+        index
+    });
+    let late = late.unwrap().timeline_folder;
+    assert_eq!((reads, late.as_deref()), (2, Some(away.path())));
+    // The folder can come in the middle of a reading, between its look for the folder and for the
+    // templates.
+    let mut between = missing.clone();
     let back = Arc::new(missing).checked().unwrap();
+    between.template_hints = back.template_hints.clone();
+    for index in [Arc::clone(&back), Arc::new(between).checked().unwrap()] {
+        assert_eq!(index.timeline_folder.as_deref(), Some(away.path()));
+        assert!(Arc::ptr_eq(&index.checked().unwrap(), &index), "once");
+    }
     assert_eq!(preview(&back).unwrap(), "NPCs/Rowan.md");
     assert!(make().unwrap().text().contains("## The quay"));
     let invalid = splat::content::formats::patch_model(&saved, &[(field, Some(7.into()))]).unwrap();
@@ -1328,6 +1348,10 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         world::create_made(&campaign, "Sorrel", npc, "").is_err_and(|why| why.contains(problem))
     );
     assert!(!dir.path().join("NPCs/Sorrel.md").exists());
+    // With no settings file there is no session folder to wait for.
+    std::fs::remove_file(dir.path().join("Campaign.md")).unwrap();
+    let none = Arc::new(load(&campaign));
+    assert!(Arc::ptr_eq(&none.checked().unwrap(), &none));
 
     // A new Library NPC needs only its campaign creature, even with a built-in namesake.
     let path = "Creatures/Aboleth.md";
