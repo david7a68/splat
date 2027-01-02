@@ -2405,8 +2405,9 @@ link, the name after `Generate NPC`, else the search. So no key runs a command o
 Lookup closes Lookup first, also beside an open Library form. Escape with a generated NPC on screen puts its
 card away, and the next Escape closes Lookup.
 
-**The reader.** In a narrow panel the acts of a creature fill one line, and `Pin to DM screen…` stands in the menu
-beside its name. Back and Forward put back the words that stood beside the entry, its row when those words
+**The reader.** A creature keeps `Pin…` beside `Add to encounter…` even when both wrap below the fight
+and count. If those two buttons cannot fit together beside the picture, `Pin to DM screen…` moves to the
+menu beside the name. Back and Forward put back the words that stood beside the entry, its row when those words
 found it, and the place in the text. Their hints name the keys only while Lookup has the keyboard. A link that
 matches several notes asks, and Back, Cancel or Escape return to its source. The panel stays open at every
 change of page and section. The title line has `Open in World`, `Open in Library`, `Open in Party`, `Open this
@@ -6151,6 +6152,9 @@ write names its target and changes the newest valid layout; a target that is gon
     Section asks for a heading and Quick actions for its actions first. Cancel leaves the grid as it was.
     The new tile gets the keyboard. A free cell under the pointer shows `Add tile here` with the same menu
     as `Add tile`. The tile goes there. An empty grid shows it at the top.
+    A new Section or Quick actions draft keeps the chosen cell through a restart. The draft menu
+    names its column and row. If the cell no longer fits, Save keeps the draft open. Escape keeps
+    it for a retry after making room. Drafts without a chosen cell still use automatic placement.
   - **Grids.** `Add grid` asks for the name, with `Grid N` filled in, and adds nothing before the DM confirms.
     `⋯` holds `Rename…`, `Duplicate grid`, `Move left`, `Move right` and `Remove grid`. The last grid cannot be
     removed (`A DM screen has at least one grid.`). A right-click, Shift+F10 or the Menu key on the name of a grid
@@ -6380,7 +6384,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   `Pin section…` (`placement::file_command`). A map of the grid shows each place as a button; its
   menu chooses another grid without a change of the grid in play. Name the entry above it and the action below it
   (`Add tab to Clues`, `Split below Clues` or `New tile, top left`). The focused map announces the selected
-  destination as the DM moves or changes grids.
+  destination as the DM moves or changes grids. Between the left and right edges, name each
+  free place by its column. Between the top and bottom rows, give its row number too.
 - The centre of a tile adds a tab, an edge splits the tile when each part fits its tabs, and a free area adds a
   tile. The map opens on the place that `Add tile` takes too (`placement::best`).
 - When a tile holds the pin already, its centre offers **Select existing tab**. Choose a free area for a second
@@ -6391,17 +6396,19 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   parts fit. The rest of the tile takes a tab. A drop in free space adds a tile. When the tiles
   stack in one column, a drop adds a tab only. Use the map to choose free space.
 - At confirmation, check that the chosen file still holds the entry. If the file is gone, name it,
-  leave the grid as it was and keep the map or search open. Enter never chooses a different result
+  leave the grid as it was and keep the map or search open. Keep the chosen destination above the
+  map’s error message and offer `Try again`. Enter never chooses a different result
   after a scan removes the selection. If Splat cannot write `DM screen.json`, show the reason in the
   search and keep the words and selected file for another try. In Arrange and Play, if the destination
   grid or tile is gone or the tab to replace has changed, close the search and show the reason on the page.
-  A later change of layout ends the Play search.
+  A later change of layout ends a refused Play search.
 - A pin to a section of a named note needs one heading of that name. Check it again when the DM pins it.
   A Section tile for this session can name a heading before the DM writes it. When the layout changed, say
   `The grid changed. Refresh the map and choose again.` The grid menu waits for **Refresh map** too.
   Refresh keeps the chosen grid even if it moved. When it is gone, ask the DM to choose another grid.
 - On the DM screen, bring the chosen tile into view. On another page, the result says
-  `Pinned “Aboleth” to the DM screen, with “Party” in Table.` with **Show**, which goes to that tab, and Undo.
+  `Pinned “Aboleth” to the DM screen, with “Party” in Table, column 1, row 1.` with **Show**, which goes
+  to that tab, and Undo. Name the grid, column and row in Undo for a pin or replacement too.
   For an entry that the tile had, it says `“Aboleth” is on the DM screen, with “Party” in Table.`
 - Name a tile by its shown tab and the number of others (`Fight +2`). Number tiles whose names repeat.
   Use this name in the result as it was before the pin brought its tab to the front.
@@ -6434,15 +6441,18 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - **Add tab → Entry** and Alt+N open a search in the strip's place with up to eight results. Say when more
   match. Place results below the field or above it when they need more room. Scroll the list to show the
   selected row and keep the field in place. Leaving the tile hides the results. Return to the tile to
-  see the same words and selected row. Keep a failed replacement's reason and the hint about more
-  matches outside the scrolling list. Scrolling with the wheel keeps the selection. If the selected
+  see the same words and selected row. Before submission, a pin or Undo in another tile keeps the
+  search. A change to the
+  tab strip ends Add. A change to the missing tab ends Replace. Keep a failed replacement’s reason
+  and the hint about more matches outside the scrolling list. Scrolling with the wheel keeps the selection. If the selected
   row is partly or wholly out of view, Enter shows it first. Enter on a visible choice or a click
   pins it as the last tab or replaces the missing pin, with Undo.
-  A result that more than one file gives
-  says `In more than one file` and cannot be pinned. An entry that the tile holds already is shown, not added
-  again.
+  A result that more than one file gives says `In more than one file` and cannot be pinned.
+  If several files claim a saved pin, Play, Arrange and the map name each path, including its folders.
+  Give the source too when the files come from different sources. A tile shows an entry it already holds
+  without adding a second copy.
 - Keep a creature’s challenge rating beside its name in a narrow result. Speech gives the full details.
-  For creatures with the same name, show Lookup’s source or file on the next line. Keep that clue
+  For catalogue entries with the same name and kind, show Lookup’s source or file on the next line. Keep that clue
   in the pin map, saved name, tab, hint, spoken name, result and Undo, also for a replacement.
 - In Arrange, mark the short party sheet and creature facts as a summary. Show each creature fact once.
 - The body is the read-only Reader with its dice, roll tables and links. A press on a link opens it in Lookup.

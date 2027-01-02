@@ -106,20 +106,36 @@ impl Pin {
         }
     }
 
+    /// The map and the missing tile must identify the same files for repair.
+    pub fn conflict(&self, index: &ContentIndex, files: &[Found]) -> String {
+        let several = files
+            .windows(2)
+            .any(|pair| index.items[pair[0].at].folder != index.items[pair[1].at].folder);
+        let paths = files
+            .iter()
+            .map(|file| {
+                let path = file.path(index);
+                if several {
+                    format!("{} · {path}", index.items[file.at].owner)
+                } else {
+                    path.to_owned()
+                }
+            })
+            .collect::<Vec<_>>();
+        format!(
+            "More than one file has “{}”: {}.",
+            self.name,
+            splat_campaign::and_list(&paths)
+        )
+    }
+
     /// A saved key can follow a new version. An open map is for the file the DM picked.
     pub fn check(&self, index: &ContentIndex, file: &EntryFile) -> Result<(), String> {
         match self.entry.resolve(index) {
             Resolved::One(one) if index.entry_file(one.at()).as_ref() == Some(file) => {
                 one.check(index)
             }
-            Resolved::Many(files) => {
-                let paths = files.iter().map(|one| one.path(index)).collect::<Vec<_>>();
-                Err(format!(
-                    "More than one file has “{}”: {}.",
-                    self.name,
-                    paths.join(", ")
-                ))
-            }
+            Resolved::Many(files) => Err(self.conflict(index, &files)),
             _ => Err(changed(&file.path)),
         }
     }

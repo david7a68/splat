@@ -419,13 +419,11 @@ fn a_search_by_keys_and_the_way_back() {
     shell.press("ctrl-k");
     shell.type_text("goblin");
     shell.press("enter");
-    // The acts of a creature fill the line of this panel, so its pin stands in the menu.
-    shell.expect_no_target("Pin to DM screen", "it would take a line of its own");
-    let name = shell.lookup_entry_name().unwrap();
-    shell.click(&format!("More actions for {name}"));
-    shell.expect_unclipped(Query::menu("Pin to DM screen…"));
-    shell.capture("run-lookup__08-pin-in-the-menu__1200x800");
-    shell.press("escape ctrl-k");
+    let pin = shell.expect_unclipped("Pin to DM screen");
+    let add = shell.expect_unclipped("id:lookup-world-add-to-encounter");
+    assert_eq!(pin.center().y, add.center().y, "Pin fits beside Add");
+    shell.capture("run-lookup__08-pin-beside-add__1200x800");
+    shell.press("ctrl-k");
     shell.update_and_notify(|root| root.app.lookup.close_results());
     assert!(!shell.read_app(|app| app.lookup.results_shown()));
     shell.press("down");
@@ -1451,6 +1449,17 @@ fn same_named_creatures_in_lookup_act_on_the_file_of_the_row() {
     shell.accessible("MenuItem", &format!("Pin to DM screen…. {file}"));
     shell.click(Query::menu("Pin to DM screen…"));
     shell.expect_words(&format!("Pin “{title}” to"));
+    for col in [4, 7] {
+        let action = format!("New tile at column {col}, row 8");
+        let label = format!("bottom column {col}");
+        let button = shell.expect_unclipped(&action);
+        assert!(
+            shell.drawn_in(button).contains(&label),
+            "the free place names column {col}"
+        );
+        shell.click(&action);
+        shell.expect_words(&format!("New tile, {label}"));
+    }
     shell.click("Add tab to Lookup");
     assert_eq!(
         shell.accessible("Button", "Add tab to Lookup")["description"],
@@ -1459,7 +1468,7 @@ fn same_named_creatures_in_lookup_act_on_the_file_of_the_row() {
     shell.capture_step("lookup-hounds-pin");
     shell.press("enter");
     shell.expect_contains(&format!("Pinned “{title}”"));
-    shell.click(&format!("Undo pin “{title}”"));
+    shell.click(&format!("Undo pin “{title}” in Table, column 9, row 4"));
     assert_eq!(open_file(&mut shell).unwrap().id, choices[0]);
     shell.right_click("id:lookup-result-1");
     assert_eq!(open_file(&mut shell).unwrap().id, choices[0]);

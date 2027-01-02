@@ -259,6 +259,69 @@ fn an_entry_can_be_added_a_second_time() {
     let file = shell.screen_file().read_to_string().unwrap();
     assert_eq!(file.matches("\"name\":\"Verori\"").count(), 2, "{file}");
 
+    let pins = shell.read_app(|app| {
+        let grid = &app.screen.screen().unwrap().grids[0];
+        grid.tiles
+            .iter()
+            .filter(|tile| tile.title() == "Verori")
+            .map(|tile| (tile.id.clone(), tile.place))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(pins.len(), 2);
+    let undo = |place: crate::screen::Place| {
+        let address = format!("in Table, column {}, row {}", place.col + 1, place.row + 1);
+        (
+            format!("Pinned “Verori” to the DM screen, {address}."),
+            format!("Undo pin “Verori” {address}"),
+        )
+    };
+    let older = undo(pins[0].1);
+    let newer = undo(pins[1].1);
+    assert_ne!(older, newer);
+    shell.click("Recent actions");
+    for (words, action) in [&older, &newer] {
+        shell.expect_painted(words, "the result identifies the tile");
+        shell.expect_unclipped(action);
+    }
+    shell.click(&older.1);
+    assert_eq!(
+        place_of(&mut shell, &pins[0].0),
+        None,
+        "only the older pin was undone"
+    );
+    assert_eq!(place_of(&mut shell, &pins[1].0), Some(pins[1].1));
+    shell.press("ctrl-shift-z");
+    // Keep the same three pins. Automatic placement depends on the window size.
+    let tile = format!("id:screen-tile-table-{}-box", pins[0].0);
+    let check = |shell: &mut Shell| {
+        shell.expect_tile_focus(&pins[0].0, "Redo returns to the older pin");
+        let restored = shell.expect_unclipped(&tile);
+        let bar = shell.expect_unclipped("Window results");
+        assert!(!bar.intersects(&restored), "{bar:?} covers {restored:?}");
+        shell.capture_layout("screen-arrange-twice__redo");
+        restored.size
+    };
+    let compact = check(&mut shell);
+    let [minimum, desktop, narrow, full, tall] = [
+        crate::gui::WINDOW_MIN_SIZE,
+        SIZES[1],
+        SIZES[0],
+        (3840., 2160.),
+        (1920., 2160.),
+    ]
+    .map(|(width, height)| {
+        shell.resize(width, height);
+        check(&mut shell)
+    });
+    assert!(narrow.width < desktop.width && desktop.width < full.width);
+    assert!(minimum.height < narrow.height && desktop.height < tall.height);
+    assert!(compact.width < desktop.width && compact.height < desktop.height);
+    let (width, height) = crate::gui::WINDOW_SIZE;
+    shell.resize(width, height);
+    shell
+        .screen_file()
+        .expect_bytes(file.as_bytes(), "Redo restores both distinct pins");
+
     shell.flat_note("Watch post.md", "splat_type: location", "A black flag.");
     shell.reload_index(None);
     shell.click_through(&["Add tile", "Entry"]);
@@ -749,6 +812,17 @@ fn grids_tiles_and_tabs_are_added_named_and_removed() {
     let small = "This tile needs at least 3 columns and 2 rows.";
     shell.expect_painted(small, "why");
     file.expect_bytes(narrow.as_bytes(), "it goes to no other place");
+    // Escape parks the refused heading. Reopening it must still check the gap.
+    shell.press("escape");
+    shell.update_and_notify(SplatRoot::checkpoint);
+    shell.click("id:rail-saved-drafts-trigger");
+    shell.click_starting("Table · New section tile");
+    shell.click("Save section");
+    file.expect_bytes(
+        narrow.as_bytes(),
+        "a resumed section cannot move to a free row",
+    );
+    shell.expect_painted(small, "the same placement rule applies after recovery");
     shell.click("Cancel");
     point(&mut shell);
     shell.click("Add tile here");

@@ -768,18 +768,12 @@ impl DmScreen {
             }
             false => between(from, next, [order, &self.order]),
         };
-        let place = place.map_or_else(String::new, |(tile, grid)| match verb {
-            "pin" => {
-                let with = destination
-                    .map(|title| format!(" with {}", quoted(title)))
-                    .unwrap_or_default();
-                format!(" to the DM screen,{with} in {grid}")
-            }
-            _ => {
-                let Place { col, row, .. } = tile.place;
-                let way = if before.crosses() { "to" } else { "in" };
-                format!(" {way} {grid}, column {}, row {}", col + 1, row + 1)
-            }
+        // Keep the same address in the receipt and its Undo, including
+        // when a split creates a second pin of the same entry.
+        let address = place.map_or_else(String::new, |(tile, grid)| {
+            let Place { col, row, .. } = tile.place;
+            let way = if before.crosses() { "to" } else { "in" };
+            format!(" {way} {grid}, column {}, row {}", col + 1, row + 1)
         });
         let object = match &before {
             Part::All(..) => ALL.to_owned(),
@@ -792,8 +786,17 @@ impl DmScreen {
             Part::Grid(_) | Part::Order(_) => format!("{grid}\t{ALL}"),
         };
         let label = match verb {
+            "pin" | "replace" => format!("Undo {verb} {what}{address}"),
             "change" => format!("Undo change to {what}"),
             verb => format!("Undo {verb} {what}"),
+        };
+        let place = if verb == "pin" {
+            let with = destination
+                .map(|title| format!(" with {}", quoted(title)))
+                .unwrap_or_default();
+            format!(" to the DM screen,{with}{address}")
+        } else {
+            address
         };
         let short = format!("{} {what}.", past(verb));
         // Another grid can show the same tile, and another result can have the same words.

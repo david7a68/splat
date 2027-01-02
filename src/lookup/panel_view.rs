@@ -1168,7 +1168,7 @@ impl Lookup {
                 let detail = match (to, &self.index) {
                     (Showing::Entry(at), Some(index)) => {
                         let item = &index.items[at];
-                        if item.duplicate_identity.is_some() || item.creature_file.is_some() {
+                        if item.duplicate_identity.is_some() || item.file_clue.is_some() {
                             Some(index.result_detail(at))
                         } else if let Some(folder) = index.shared_folder(at) {
                             Some(format!("{folder} · {}", index.result_detail(at)))

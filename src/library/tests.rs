@@ -5271,7 +5271,7 @@ fn a_row_names_the_end_of_its_folder_that_no_other_file_has() {
         }
     }
     let catalogue = Catalogue::load(&modules, None).unwrap();
-    let files: BTreeMap<_, _> = creature_files(&catalogue, rows.into_iter())
+    let files: BTreeMap<_, _> = entry_files(&catalogue, rows.into_iter())
         .into_iter()
         .collect();
     assert_eq!(files.len(), 6);

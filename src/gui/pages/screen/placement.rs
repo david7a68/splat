@@ -448,17 +448,18 @@ impl Picker {
     }
 
     fn free_place(&self, place: Place) -> String {
-        let across = match (place.col * 2 + place.span.cols) * 3 {
-            twice if twice < screen::COLUMNS * 2 => "left",
-            twice if twice > screen::COLUMNS * 4 => "right",
-            _ => "centre",
+        // Each edge has only one place per row. Between the edges,
+        // use the same column and row numbers as the spoken destination.
+        let across = match place.col {
+            0 => "left".to_owned(),
+            col if col + place.span.cols == screen::COLUMNS => "right".to_owned(),
+            col => format!("column {}", col + 1),
         };
-        let down = match place.row {
-            0 => "top",
-            row if row >= self.shown.grid.end_row() => "bottom",
-            _ => "middle",
-        };
-        format!("{down} {across}")
+        match place.row {
+            0 => format!("top {across}"),
+            row if row == self.shown.grid.end_row() => format!("bottom {across}"),
+            row => format!("row {}, {across}", row + 1),
+        }
     }
 }
 
@@ -600,7 +601,7 @@ fn command(
 pub(crate) fn file_clue(root: &SplatRoot, id: uuid::Uuid) -> Option<String> {
     let index = root.app.lookup.index()?;
     index.items[index.position(id)?]
-        .creature_file
+        .file_clue
         .as_deref()
         .map(str::to_owned)
 }
@@ -642,7 +643,7 @@ pub(crate) fn pin_button(
     let index = root.app.lookup.index()?;
     let item = &index.items[index.position(id)?];
     let name = item.name_with_file();
-    let button = if item.creature_file.is_some() {
+    let button = if item.file_clue.is_some() {
         button.name(format!("{PIN_NAME} · {name}"))
     } else {
         button
@@ -783,7 +784,13 @@ fn map(
     let pitch = tiles.chain(free).fold(px(0.), gpui::Pixels::max);
     let count = picker.rows.height as f32;
     let room = window.viewport_size().height - theme::DIALOG_INSET * 2.0 - theme::XXL * 7.0;
-    let room = room.max(MIN_TARGET);
+    // Leave room for the refusal as well as the destination and retry.
+    let feedback = if picker.error.is_some() {
+        theme::XXL * 2.0
+    } else {
+        px(0.)
+    };
+    let room = (room - feedback).max(MIN_TARGET);
     let row = (room / count).floor().min(MIN_TARGET + XS).max(pitch);
     let part = |cols: u16| relative(f32::from(cols) / f32::from(screen::COLUMNS));
     let rect = |place: Place| {
@@ -987,15 +994,15 @@ pub(crate) fn dialog(
     let titles = super::destinations(root, &shown.grid);
     let existing =
         selection.is_ok_and(|zone| zone.existing(root, &shown.grid, &picker.kind).is_some());
-    let description = match (selection, &picker.error) {
-        (Err(why), _) => why.to_owned(),
-        (_, Some(why)) => why.clone(),
-        (Ok(zone), None) => match zone.tile.as_ref().map(|id| &titles[id]) {
+    let description = selection
+        .ok()
+        .map(|zone| match zone.tile.as_ref().map(|id| &titles[id]) {
             None => zone.side.destination(&picker.free_place(zone.place)),
             Some(name) if existing => format!("Already pinned · {} · {name}", shown.label()),
             Some(name) => zone.side.destination(name),
-        },
-    };
+        });
+    let error = selection.err().or(picker.error.as_deref());
+    let refusal = error.map(|why| kit::Message::new(kit::Tone::Error, why.to_owned()));
     let confirm_words = match (&picker.error, existing) {
         (Some(_), _) if selection.is_ok() => "Try again",
         (_, true) => SELECT_EXISTING,
@@ -1019,7 +1026,8 @@ pub(crate) fn dialog(
         .child(kit::h_flex().gap(S).child(words).child(grids))
         .child(kit::secondary_text(help))
         .child(map(root, picker, &titles, window, cx))
-        .child(kit::secondary_text(description))
+        .children(description.map(kit::secondary_text))
+        .children(refusal)
         .action(cancel);
     let dialog = refresh.into_iter().fold(dialog, kit::Dialog::action);
     let dialog = dialog

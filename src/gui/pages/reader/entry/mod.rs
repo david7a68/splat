@@ -910,10 +910,18 @@ pub fn title_width(title: &str, entry: &Entry, window: &Window, cx: &App) -> Pix
 
 /// The picture of an entry, for the end of its first lines.
 pub fn art_beside(entry: &Entry, cx: &App) -> Option<AnyElement> {
+    measured_art(entry, cx).map(|(picture, _)| picture)
+}
+
+/// The space taken beside the reader, including the picture’s trailing margin.
+pub fn measured_art(entry: &Entry, cx: &App) -> Option<(AnyElement, Pixels)> {
     let (path, size) = art(entry, cx)?;
     let art = kit::markdown::picture(path, ObjectFit::Contain);
     let art = div().size(size).mr(S).flex_none().child(art);
-    Some(kit::target(art, entry.name.clone()).into_any_element())
+    Some((
+        kit::target(art, entry.name.clone()).into_any_element(),
+        size + S,
+    ))
 }
 
 fn subtitle_words(subtitle: &str, entry: Option<&Entry>) -> String {

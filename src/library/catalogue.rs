@@ -167,17 +167,17 @@ pub fn path_ends<'a>(paths: &[&'a str]) -> Vec<String> {
     paths.iter().zip(&folders).map(end).collect()
 }
 
-/// A filter or a page break may hide a namesake. Give both choices their
-/// file clue once, from the complete set of creatures in the campaign.
-pub fn creature_files<'a>(
+/// Give each namesake its clue before filtering or paging. Lookup groups
+/// entries by kind and name. The creature finder groups its whole cast by name.
+pub fn entry_files<K: Eq + std::hash::Hash>(
     catalogue: &Catalogue,
-    rows: impl Iterator<Item = (usize, &'a str, Uuid)>,
+    rows: impl Iterator<Item = (usize, K, Uuid)>,
 ) -> Vec<(usize, FileClue)> {
     let mut shared = HashMap::<_, Vec<_>>::new();
-    for (at, lower, id) in rows {
+    for (at, group, id) in rows {
         // Lookup also shows files with a disputed ID. Those rows already give the full path.
         if let Some(entry) = catalogue.entries.get(&id) {
-            shared.entry(lower).or_default().push((at, entry));
+            shared.entry(group).or_default().push((at, entry));
         }
     }
     let mut files = Vec::new();

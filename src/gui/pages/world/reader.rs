@@ -111,7 +111,7 @@ pub(super) fn render(
     let mut footer = Vec::from_iter(choices);
     footer.extend(super::footer::page_acts(root, Some(id), cx));
     footer.extend(super::super::trackers::history::results(root, id, cx));
-    let (body, stopped) = render_reader(root, Host::World, at, index, campaign, window, cx);
+    let (body, stopped, _) = render_reader(root, Host::World, at, index, campaign, window, cx);
     footer.splice(0..0, stopped.message);
     let jump = &mut root.pages.world.jump;
     let pane = kit::Pane::new(("world-reader", id.as_u128() as u64))
@@ -568,7 +568,7 @@ pub(crate) fn render_reader(
     campaign: &Campaign,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, Stopped) {
+) -> (AnyElement, Stopped, bool) {
     let item = &index.items[at];
     let id = item.entry.id;
     ask_link_heading(root, host, id);
@@ -604,23 +604,30 @@ pub(crate) fn render_reader(
         .min_w_0()
         .children(title)
         .child(values);
-    let top = top.when(host == Host::Lookup, |top| {
+    let (portrait, banner) = values::picture(host, item, index);
+    let art = (host == Host::Lookup && portrait.is_none() && banner.is_none())
+        .then(|| entry::measured_art(&item.entry, cx))
+        .flatten();
+    let (art, art_width) = art.unzip();
+    let (measure, beside_text) = match art_width {
+        Some(width) => (theme::READER_MEASURE, theme::M + width),
+        // The portrait sits beside the values, outside their reading measure.
+        None if portrait.is_some() => (
+            theme::LIST_MEASURE + theme::M + values::FACE,
+            theme::M + values::FACE,
+        ),
+        None => (theme::LIST_MEASURE, gpui::Pixels::default()),
+    };
+    let (top, pin_in_menu) = if host == Host::Lookup {
+        let room = (root.pages.lookup.room - theme::SCROLL_BAR_WIDTH).min(measure) - beside_text;
+        let (actions, menu) = acts_of(root, host, at, index, window, Some(room), cx);
         let acts = kit::wrapping_row().gap_x(theme::S).gap_y(theme::XS);
-        top.child(acts.children(acts_of(root, host, at, index, window, cx)))
-    });
+        (top.child(acts.children(actions)), menu)
+    } else {
+        (top, false)
+    };
     let top = top.children(values::fight(root, host, item, index, cx));
     let top = kit::flex_row().items_start().gap(theme::M).child(top);
-    let (portrait, banner) = values::picture(host, item, index);
-    let art = || entry::art_beside(&item.entry, cx).filter(|_| host == Host::Lookup);
-    let shows = portrait.is_some() || banner.is_some();
-    let art = (!shows).then(art).flatten();
-    // The art of an entry stays beside its text in a wide panel.
-    let measure = match art {
-        Some(_) => theme::READER_MEASURE,
-        // The portrait sits beside the values, outside their reading measure.
-        None if portrait.is_some() => theme::LIST_MEASURE + theme::M + values::FACE,
-        None => theme::LIST_MEASURE,
-    };
     let top = kit::v_flex()
         .w_full()
         .max_w(measure)
@@ -672,7 +679,11 @@ pub(crate) fn render_reader(
         .when(host == Host::World, |column| {
             column.child(kit::results::spare_below())
         });
-    (column.into_any_element(), stopped.unwrap_or_default())
+    (
+        column.into_any_element(),
+        stopped.unwrap_or_default(),
+        pin_in_menu,
+    )
 }
 
 fn entry_text(
@@ -1189,7 +1200,7 @@ fn subtitle(root: &SplatRoot, item: &Item, index: &ContentIndex) -> Option<AnyEl
     let member = party::member_line(root, item.entry.id);
     // As in the header: another object opens in Library, where its title is not the same.
     let find = member.as_ref().map(|_| find);
-    let words = entry::lookup_subtitle(item, member, item.creature_file.as_deref());
+    let words = entry::lookup_subtitle(item, member, item.file_clue.as_deref());
     Some(kit::find::searched(find, words))
 }
 
@@ -1207,6 +1218,7 @@ pub(crate) fn lookup_header(
     at: usize,
     index: &ContentIndex,
     campaign: &Campaign,
+    pin_in_menu: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -1222,7 +1234,7 @@ pub(crate) fn lookup_header(
     let find = find.then(|| host.jump(root).find.clone());
     let detail = changes
         .then(|| type_words(item))
-        .or_else(|| item.creature_file.as_deref().map(str::to_owned));
+        .or_else(|| item.file_clue.as_deref().map(str::to_owned));
     let name = entry::name_line(&title, detail);
     let sections = changes.then(|| sections::menu(root, host, campaign.id, id, cx));
     let mut first = reader_items(root, host, at, index, cx);
@@ -1237,15 +1249,13 @@ pub(crate) fn lookup_header(
         });
         first.push((Order::Own, kit::MenuItem::new("Edit fields").on_click(edit)));
     }
-    if pin_in_menu(root, host, index, at)
-        && let Some((file, blocked)) = placement::pins(root, id)
-    {
+    if pin_in_menu && let Some((file, blocked)) = placement::pins(root, id) {
         let pin = cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
             placement::pin_file(root, &file, window, cx);
         });
         let action = kit::MenuItem::new(placement::PIN_MENU).blocked(blocked);
         let action = item
-            .creature_file
+            .file_clue
             .as_deref()
             .map(str::to_owned)
             .into_iter()
@@ -1270,16 +1280,6 @@ pub(crate) fn lookup_header(
         .children(menu);
     let open = session_open(root, host, item, cx);
     kit::v_flex().child(line).children(open).into_any_element()
-}
-
-/// Below this width the acts of a creature fill the line in Lookup, and its pin goes to the menu.
-const PIN_LINE: gpui::Pixels = gpui::px(440.);
-
-fn pin_in_menu(root: &SplatRoot, host: Host, index: &ContentIndex, at: usize) -> bool {
-    host == Host::Lookup
-        && root.pages.lookup.room < PIN_LINE
-        && root.app.lookup.reading_section().is_none()
-        && add_to::offered(root, index, at)
 }
 
 /// Start or join a fight from a reader.
@@ -1340,8 +1340,9 @@ fn acts_of(
     at: usize,
     index: &Arc<ContentIndex>,
     window: &Window,
+    lookup_line: Option<gpui::Pixels>,
     cx: &mut Context<SplatRoot>,
-) -> Vec<AnyElement> {
+) -> (Vec<AnyElement>, bool) {
     let item = &index.items[at];
     let id = item.entry.id;
     let quiet = |key, label| {
@@ -1350,9 +1351,8 @@ fn acts_of(
         button.density(theme::Density::Read).flush()
     };
     let pinned = host == Host::World || root.app.lookup.reading_section().is_none();
-    let pinned = pinned && !pin_in_menu(root, host, index, at);
+    let mut pin_in_menu = false;
     let pin = placement::pin_control(host.id("world-pin")).flush();
-    let pin = pinned.then(|| placement::pin_button(root, id, None, pin, cx));
     let reader = host.reader(root);
     let facts = reader.title_facts(item, index);
     let mut actions = Vec::new();
@@ -1400,11 +1400,17 @@ fn acts_of(
             .on_click(super::act(cx, move |root, _, _, _, cx| {
                 add_to::press(root, id, from, cx);
             }));
+        // Keep Pin beside Add even when both wrap below the fight and count.
+        pin_in_menu = pinned
+            && lookup_line
+                .is_some_and(|room| add.width(window) + theme::S + pin.width(window) > room);
         actions.push(add.into_any_element());
         // Beside an editor the draft action replaces Start fight. Its count stays editable.
         actions.extend(counter.map(IntoElement::into_any_element));
     }
-    actions.extend(pin.flatten());
+    if pinned && !pin_in_menu {
+        actions.extend(placement::pin_button(root, id, None, pin, cx));
+    }
     if facts.add_log {
         let add = quiet("world-add-to-log", "Add to Log").icon(icons::ADD_TO_LOG);
         let add = add.on_click(on_note(cx, host, id, |reader, _| reader.add_to_log()));
@@ -1416,7 +1422,7 @@ fn acts_of(
     if root.app.world_note_marked(id) && host == Host::Lookup {
         actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
     }
-    actions
+    (actions, pin_in_menu)
 }
 
 fn title_line(
@@ -1430,7 +1436,7 @@ fn title_line(
     let host = Host::World;
     let item = &index.items[at];
     let id = item.entry.id;
-    let mut actions = acts_of(root, host, at, index, window, cx);
+    let (mut actions, _) = acts_of(root, host, at, index, window, None, cx);
     let changes = edit::editable_text(item, index);
     if changes {
         actions.push(sections::menu(root, host, campaign.id, id, cx).into_any_element());

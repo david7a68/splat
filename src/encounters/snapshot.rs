@@ -318,7 +318,7 @@ impl Snapshot {
             .iter()
             .enumerate()
             .map(|(at, row)| (at, row.lower.as_str(), row.id));
-        for (at, file) in crate::library::creature_files(&catalogue, rows) {
+        for (at, file) in crate::library::entry_files(&catalogue, rows) {
             creatures[at].file = Some(file);
         }
         creatures.sort_by(|a, b| {

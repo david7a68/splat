@@ -462,17 +462,15 @@ pub(super) fn add(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let asks = match kind.as_ref().and_then(SettingsKind::of) {
-        Some(SettingsKind::Section) => Some((Field::NewSection(grid.to_owned()), true)),
-        Some(SettingsKind::QuickActions) => Some((Field::NewQuick(grid.to_owned()), false)),
-        None => None,
-    };
-    match asks {
-        Some((field, pick)) => {
-            settings::open(root, field, pick, window, cx);
-            if let Some(form) = &mut root.pages.screen.form {
-                form.at = at;
-            }
+    match kind.as_ref().and_then(SettingsKind::of) {
+        Some(settings) => {
+            let grid = grid.to_owned();
+            let field = match (at, settings) {
+                (Some(cell), _) => Field::NewAt(grid, settings, cell),
+                (None, SettingsKind::Section) => Field::NewSection(grid),
+                (None, SettingsKind::QuickActions) => Field::NewQuick(grid),
+            };
+            settings::open(root, field, settings == SettingsKind::Section, window, cx);
         }
         None => match placement::add(root, grid, kind, at, window, cx) {
             Ok(key) => focus(root, &key, window, cx),

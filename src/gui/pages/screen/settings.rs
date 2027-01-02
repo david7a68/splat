@@ -44,6 +44,8 @@ pub(crate) enum Field {
     NewGrid(String),
     NewSection(String),
     NewQuick(String),
+    /// Add tile here. Automatic drafts above have no chosen cell.
+    NewAt(String, SettingsKind, arrange::FreeCell),
     AddSection(String, String),
     Tab(String, String, String, SettingsKind),
 }
@@ -60,6 +62,7 @@ impl Field {
             | Self::NewGrid(grid)
             | Self::NewSection(grid)
             | Self::NewQuick(grid)
+            | Self::NewAt(grid, ..)
             | Self::AddSection(grid, _)
             | Self::Tab(grid, ..) => grid,
         }
@@ -104,8 +107,12 @@ impl Field {
         match self {
             Self::Name(_) => Some(Value::Name(held.name.clone())),
             Self::NewGrid(_) => Some(Value::Name(screen.new_grid_name())),
-            Self::NewQuick(_) => Some(Value::Quick(Vec::new())),
-            Self::NewSection(_) => Some(Value::Section(Settings::default())),
+            Self::NewQuick(_) | Self::NewAt(_, SettingsKind::QuickActions, _) => {
+                Some(Value::Quick(Vec::new()))
+            }
+            Self::NewSection(_) | Self::NewAt(_, SettingsKind::Section, _) => {
+                Some(Value::Section(Settings::default()))
+            }
             Self::AddSection(_, tile) => {
                 let there = held.tile(tile).is_some();
                 there.then(|| Value::Section(Settings::default()))
@@ -150,8 +157,6 @@ pub(crate) struct Form {
     fills: bool,
     refused: Option<Refused>,
     pub(super) focus: bool,
-    /// The free cell for the new tile.
-    pub(super) at: Option<arrange::FreeCell>,
 }
 
 impl Form {
@@ -202,7 +207,6 @@ pub(super) fn open(
         fills: false,
         refused: None,
         focus: true,
-        at: None,
         field,
     };
     let edits = &mut root.pages.screen.loaded().edits;
@@ -374,7 +378,7 @@ pub(super) fn dialog(
         }
         Value::Quick(actions) => {
             let title = match field {
-                Field::NewQuick(_) => "Add quick actions",
+                Field::NewQuick(_) | Field::NewAt(..) => "Add quick actions",
                 _ => "Change actions",
             };
             kit::Dialog::new("screen-settings", title)
@@ -640,8 +644,10 @@ fn write(
             }
         }
         (Field::NewSection(_) | Field::NewQuick(_), Some(kind)) => {
-            let at = root.pages.screen.form.as_ref().and_then(|form| form.at);
-            return placement::add(root, field.grid(), Some(kind), at, window, cx).map(Some);
+            return placement::add(root, field.grid(), Some(kind), None, window, cx).map(Some);
+        }
+        (Field::NewAt(grid, _, at), Some(kind)) => {
+            return placement::add(root, grid, Some(kind), Some(*at), window, cx).map(Some);
         }
         (Field::AddSection(..), Some(kind)) => {
             let new = New::tab(&field.tile().ok_or("No tile.")?.tile, kind);

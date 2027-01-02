@@ -29,9 +29,9 @@ pub(super) fn render(
     let results = results(root, Some(id), deleted, cx);
     let lock = super::panel::opens(&root.app).and_then(|(_, blocked)| blocked);
     let lock = lock.map(|reason| kit::secondary_text(reason).pb(S));
-    let (body, stopped) =
+    let (body, stopped, pin_in_menu) =
         render_reader(root, Host::Lookup, position, &index, &campaign, window, cx);
-    let header = lookup_header(root, position, &index, &campaign, window, cx);
+    let header = lookup_header(root, position, &index, &campaign, pin_in_menu, window, cx);
     let pane = pane(root, id, index.reader_title(item))
         .header(header)
         .children(lock)
@@ -77,7 +77,7 @@ fn without_campaign(
         .child(div().flex_1().child(entry::lookup_subtitle(
             &item,
             None,
-            item.creature_file.as_deref(),
+            item.file_clue.as_deref(),
         )))
         .children(entry::art_beside(&item.entry, cx));
     let body = kit::v_flex()
@@ -91,7 +91,7 @@ fn without_campaign(
         .child(kit::markdown::select::end());
     let name = entry::name_line(
         &item.entry.name,
-        item.creature_file.as_deref().map(str::to_owned),
+        item.file_clue.as_deref().map(str::to_owned),
     );
     pane(root, id, &item.entry.name)
         .header(name)

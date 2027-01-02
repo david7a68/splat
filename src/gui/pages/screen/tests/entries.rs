@@ -110,7 +110,7 @@ fn entry_tabs_show_replace_and_close_their_pins() {
         "in its place",
     );
     shell.expect_tab("Wolf", "the same tab stays selected");
-    shell.click("Undo replace “Wolf”");
+    shell.click("Undo replace “Wolf” in Table, column 1, row 1");
     file.expect_bytes(&original, "Undo gives the exact bytes back");
 
     shell.type_in("Replace entry", "wolf");
@@ -128,7 +128,7 @@ fn entry_tabs_show_replace_and_close_their_pins() {
         &["Gate Mechanics", "Setting", "Wolf", "Goblin Boss"],
         "the same replacement after sync",
     );
-    shell.click("Undo replace “Wolf”");
+    shell.click("Undo replace “Wolf” in Table, column 1, row 1");
     file.expect_bytes(updated.as_bytes(), "Undo keeps the new tile height");
 
     shell.type_in("Replace entry", "wolf");
@@ -286,7 +286,7 @@ fn entry_results_stay_in_reach_at_the_bottom_of_the_grid() {
         shell.press("enter");
         if replace {
             file.expect_pins(&["Gate Mechanics", "Goblin Boss"], "the replacement");
-            shell.click("Undo replace “Gate Mechanics”");
+            shell.click("Undo replace “Gate Mechanics” in Table, column 1, row 4");
             file.expect_bytes(&held, "Undo restores the missing entry");
         } else {
             file.expect_pins(
@@ -311,7 +311,15 @@ fn missing_pin(shell: &mut Shell) {
 fn namesake_pins_keep_the_chosen_file_through_replace_add_and_undo() {
     let sizes = crate::gui::harness::layouts("screen-pin-hounds", Seed::Campaign, |shell| {
         let ids = crate::gui::pages::run::tests::twin_hounds(shell);
-        shell.reload_index(None);
+        let guards = ["East", "West"].map(|side| {
+            let rule =
+                crate::library::note_text("Guard", "rule", None) + &format!("\n{side} gate.\n");
+            let folder = shell.campaign().path.join(side);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("Guard.md"), &rule).unwrap();
+            crate::content_workspace::note_id(&rule).unwrap()
+        });
+        shell.reload_index(Some(guards[0]));
         playing(shell);
         let missing =
             serde_json::json!({ "entry": "gone:thing/lost-lantern", "name": "Lost Lantern" });
@@ -337,7 +345,10 @@ fn namesake_pins_keep_the_chosen_file_through_replace_add_and_undo() {
         shell.click(&choices[0]);
         file.expect_pins(&[&names[0]], "the replacement names the chosen file");
         let replaced = file.read().unwrap();
-        shell.expect_unclipped(&format!("Undo replace “{}”", names[0]));
+        shell.expect_unclipped(&format!(
+            "Undo replace “{}” in Table, column 1, row 1",
+            names[0]
+        ));
         shell.press("alt-1");
         shell.expect_accessible_focus(&format!("{}, tile 1", names[0]));
         shell.press("alt-n");
@@ -359,7 +370,7 @@ fn namesake_pins_keep_the_chosen_file_through_replace_add_and_undo() {
             &format!("Pinned “{}”", names[1]),
             "the receipt names the file",
         );
-        let undo = format!("Undo pin “{}”", names[1]);
+        let undo = format!("Undo pin “{}” in Table, column 1, row 1", names[1]);
         shell.expect_unclipped(&undo);
         shell.capture_layout("screen-pin-hounds-tabs");
         let height = tile_box(shell, "pins").size.height;
@@ -367,6 +378,70 @@ fn namesake_pins_keep_the_chosen_file_through_replace_add_and_undo() {
         file.expect_bytes(&replaced, "Undo keeps the other file");
         shell.press("alt-1 ctrl-z");
         file.expect_bytes(&before, "Undo restores the missing pin");
+
+        // Two rules share a name, kind, source and basename. Only the folder differs.
+        shell.type_in("Replace entry", "Guard");
+        let choices = ["East", "West"].map(|side| {
+            let title = format!("Guard · {side}/");
+            let row = shell.target_starting(&format!("{title} · "));
+            let area = shell.expect_unclipped(&row);
+            assert!(shell.drawn_in(area).contains(&format!("{side}/")));
+            shell.accessible("Button", &row);
+            (title, row)
+        });
+        shell.capture_layout("screen-pin-rules-replace");
+        shell.click(&choices[1].1);
+        file.expect_pins(&[&choices[1].0], "West replaced the missing pin");
+        let west = file.read().unwrap();
+        shell.expect_unclipped("Undo replace “Guard · West/” in Table, column 1, row 1");
+        shell.press("alt-1 alt-n");
+        shell.type_text("Guard");
+        shell.click(&choices[0].1);
+        let saved: serde_json::Value = serde_json::from_slice(&file.read().unwrap()).unwrap();
+        let tabs = &saved["grids"][0]["tiles"][0]["tabs"];
+        for (n, (title, row)) in choices.iter().enumerate() {
+            let pin = &tabs[1 - n]["pin"];
+            assert_eq!(pin["entry"], guards[n].to_string());
+            assert_eq!(pin["name"], title.as_str());
+            shell.expect_unclipped(&format!("tab {title}"));
+            assert_eq!(shell.accessible("Tab", row)["selected"], n == 0);
+        }
+        shell.expect_painted("Pinned “Guard · East/”", "the result names the chosen rule");
+        shell.capture_layout("screen-pin-rules-tabs");
+        shell.click("Undo pin “Guard · East/” in Table, column 1, row 1");
+        file.expect_bytes(&west, "Undo keeps the rule in West");
+        shell.press("alt-1 ctrl-z");
+        file.expect_bytes(&before, "Undo restores the missing pin again");
+        shell.click_through(&["Arrange", "Add tile", "Entry"]);
+        shell.type_text("Guard");
+        for (_, row) in &choices {
+            shell.expect_unclipped(row);
+        }
+        shell.capture_layout("screen-pin-rules-arrange");
+        shell.click_through(&["Cancel", "Done"]);
+        shell.press("ctrl-k");
+        shell.type_text("Guard");
+        // At minimum height Lookup can show only the selected row.
+        let west = shell.read_app(|app| {
+            let lookup = &app.lookup;
+            (0..lookup.result_count())
+                .find(|&at| {
+                    lookup
+                        .result_row(at)
+                        .and_then(|row| row.file)
+                        .is_some_and(|file| file.id == guards[1])
+                })
+                .expect("the West rule in Lookup")
+        });
+        for _ in 0..west {
+            shell.press("down");
+        }
+        let west = shell.target_starting("Guard · West/ · ");
+        shell.right_click(&west);
+        shell.accessible("MenuItem", "Pin to DM screen…. West/");
+        shell.click(Query::menu("Pin to DM screen…"));
+        shell.expect_words("Pin “Guard · West/” to");
+        shell.capture_layout("screen-pin-rules-map");
         (width, height)
     });
     assert!(sizes.compact.0 < sizes.desktop.0 && sizes.desktop.0 < sizes.full_4k.0);
@@ -570,6 +645,27 @@ fn an_entry_search_pins_once_and_undo_gives_the_bytes_back() {
     shell.press("escape");
     shell.click("Search entries to pin");
     first_found(&mut shell).expect("the search resumes with its words");
+    shell.screen_reader();
+    shell.press("down");
+    let second = shell.target_starting("Goblin Minion · ");
+    assert_eq!(shell.accessible("Button", &second)["selected"], true);
+    shell.click_through(&["Pin to DM screen", "Add tab to Lookup", "Pin here"]);
+    let saved: serde_json::Value = serde_json::from_slice(&file.read().unwrap()).unwrap();
+    assert_eq!(
+        saved["grids"][0]["tiles"][1]["tabs"][1]["pin"]["name"],
+        "Verori"
+    );
+    file.expect_pins(&["Goblin Boss", "Setting"], "the first tile stays put");
+    let resume = |shell: &mut Shell| {
+        shell.click("Search entries to pin");
+        shell.expect_unclipped(&second);
+        assert_eq!(shell.accessible("Button", &second)["selected"], true);
+    };
+    resume(&mut shell);
+    let undo = undo_named(&mut shell, "Undo pin");
+    shell.click(&undo);
+    file.expect_bytes(&held, "Undo restores only the Lookup tile");
+    resume(&mut shell);
     shell.click("Cancel");
     shell.resize(1920., 1080.);
     shell.press("alt-1 ctrl-tab alt-n");
@@ -661,6 +757,77 @@ fn an_entry_search_pins_once_and_undo_gives_the_bytes_back() {
         "the search says why and stays open",
     );
     file.expect_bytes(&before, "nothing is pinned");
+}
+
+#[test]
+fn a_disputed_pin_names_both_folders_in_play_arrange_and_the_map() {
+    disputed_pin(SIZES[1]);
+    disputed_pin(crate::gui::WINDOW_MIN_SIZE);
+}
+
+fn disputed_pin(size: (f32, f32)) {
+    let mut shell = world("screen-disputed-pin", size);
+    let folder = shell.campaign().path;
+    let creature = crate::library::note_text("Wayglass", "creature", None);
+    for side in ["East", "West"] {
+        fs::create_dir_all(folder.join(side)).unwrap();
+    }
+    fs::write(folder.join("East/Wayglass.md"), &creature).unwrap();
+    shell.reload_index(None);
+    let (pin, file) = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let at = index
+            .items
+            .iter()
+            .position(|item| item.entry.path == "East/Wayglass.md")
+            .unwrap();
+        let one = crate::screen::resolve_at(&index, at);
+        (
+            crate::screen::Pin::of(&index, *one.one().unwrap()),
+            index.entry_file(at).unwrap(),
+        )
+    });
+    show(&mut shell, &[serde_json::to_value(&pin).unwrap()], 6, 8);
+    shell.press("alt-1");
+    shell.expect_unclipped("Open in Lookup");
+    let saved = shell.screen_file().read().unwrap();
+    // A second copy arrives after the DM picked a destination for the first.
+    shell.screen_reader();
+    shell.press("ctrl-k");
+    shell.type_text("Wayglass");
+    shell.right_click("id:lookup-result-0");
+    shell.click(Query::menu("Pin to DM screen…"));
+    shell.expect_words("Pin “Wayglass” to");
+    let destination = "Add tab to Lookup";
+    shell.click(destination);
+    fs::write(
+        folder.join("West/Wayglass.md"),
+        format!("{creature}\nOther numbers.\n"),
+    )
+    .unwrap();
+    shell.reload_index(None);
+    let why = shell.read_app(|app| pin.check(&app.lookup.index().unwrap(), &file).unwrap_err());
+    for path in ["East/Wayglass.md", "West/Wayglass.md"] {
+        assert!(why.contains(path), "{why}");
+    }
+    shell.press("enter");
+    shell.expect_unclipped(Query::under("pin-map", &why));
+    shell.expect_unclipped("Try again");
+    shell.expect_words(destination);
+    let selected = shell.accessible("Button", destination);
+    assert_eq!(selected["selected"], true);
+    assert_eq!(selected["description"], why);
+    shell.capture_step("screen-disputed-pin__map");
+    shell.press("escape");
+    shell.expect_unclipped("Replace entry");
+    shell.expect_tile_text("pins", &why, "the same warning in Play");
+    shell.capture_step("screen-disputed-pin__play");
+    shell.click("Arrange");
+    shell.expect_tile_text("pins", &why, "the same warning in Arrange");
+    shell.capture_step("screen-disputed-pin__arrange");
+    shell
+        .screen_file()
+        .expect_bytes(&saved, "neither file replaced the pin");
 }
 
 #[test]
