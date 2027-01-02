@@ -35,6 +35,8 @@ pub(super) struct Layers {
     pub(super) dialog: Option<super::OnAct>,
     /// Only while laying out a layer over the page and its result.
     pub(super) placing_layer: bool,
+    /// The whole picker at the caret, including its search and instructions.
+    pub(super) line_frame: Option<Bounds<Pixels>>,
     raised: bool,
     anchors: HashMap<ElementId, Anchor>,
     keep_clear: Option<(ElementId, Bounds<Pixels>)>,
@@ -156,6 +158,7 @@ fn room(window: &Window) -> Bounds<Pixels> {
 pub(super) struct Anchor {
     trigger: Bounds<Pixels>,
     room: Bounds<Pixels>,
+    line_frame: Option<Bounds<Pixels>>,
     /// The pointer opened the layer here. There is no control to keep in view.
     at_point: bool,
 }
@@ -261,6 +264,7 @@ fn placed(
                 Some(Anchor {
                     trigger,
                     room,
+                    line_frame: of(window, cx).line_frame,
                     at_point: false,
                 })
             };
@@ -309,6 +313,7 @@ pub fn at_line(
                 Anchor {
                     trigger,
                     room,
+                    line_frame: None,
                     at_point: false,
                 },
             );
@@ -338,6 +343,7 @@ fn placed_layer(
             let Anchor {
                 trigger,
                 room,
+                line_frame,
                 at_point,
             } = trigger_of(&id, window, cx)?;
             let beside = match origin {
@@ -400,6 +406,9 @@ fn placed_layer(
             };
             let mut position = match beside {
                 Some(beside) => beside.position(size, window),
+                None if matches!(origin, Origin::Passive(Side::List { .. })) => line_frame
+                    .and_then(|frame| super::tooltip::outside_picker(frame, size, x, window))
+                    .unwrap_or_else(|| point(x.round(), y.round())),
                 None => point(x.round(), y.round()),
             };
             if origin == Origin::Control
@@ -420,10 +429,12 @@ fn placed_layer(
             }
             if at_line {
                 push_room(room.left()..room.right());
+                of(window, cx).line_frame = Some(Bounds::new(position, size));
             }
             child.prepaint_at(position, window, cx);
             of(window, cx).placing_layer = parent;
             if at_line {
+                of(window, cx).line_frame = None;
                 ROOMS.with_borrow_mut(Vec::pop);
             }
             if !passive {

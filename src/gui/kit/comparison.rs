@@ -1,7 +1,6 @@
 use super::WithTooltip as _;
 use super::text::text;
 use super::{Copied, IconButton};
-use crate::design::{Aligned, aligned};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex};
 use crate::gui::theme::TypeFace;
@@ -12,6 +11,7 @@ use gpui::{
     App, ElementId, IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Pixels,
     RenderOnce, SharedString, Styled, Window, div, prelude::*, px,
 };
+use splat_content_ui::note_draft::comparison::{Aligned, aligned, plain};
 use std::rc::Rc;
 
 #[derive(IntoElement)]
@@ -36,6 +36,14 @@ impl DraftComparison {
             file_first: false,
             compare: aligned,
         }
+    }
+
+    pub fn note_file(self) -> Self {
+        self.compare(|text| Aligned::note_by_line(text, str::to_owned))
+    }
+
+    pub fn plain(self) -> Self {
+        self.compare(plain)
     }
 
     properties! { source, file_first, compare(fn([&str; 2]) -> Aligned), }

@@ -2,7 +2,7 @@
 use crate::world::{UnmakeError, WorldDefinition, WorldType};
 use gpui::{App, SharedString};
 use splat_content_ui::note_editor::history::InsertedLink;
-use splat_content_ui::npc_generator::{Generated, OpenCard};
+use splat_content_ui::npc_generator::{Card, Generated, OpenCard, Reroll, TableProblem, Tables};
 use std::path::PathBuf;
 use std::rc::Rc;
 use uuid::Uuid;
@@ -126,19 +126,58 @@ pub struct Attached {
 pub type KeepMade = Rc<dyn Fn(Rc<InsertedLink>, &mut App)>;
 pub type Unmake = Rc<dyn Fn(&mut App) -> Result<(), UnmakeError>>;
 
+/// Keep the table warning with the roll through rerolls, Undo and a held card.
+/// Only the character's words belong to the saved draft.
+#[derive(Clone, PartialEq, serde::Serialize)]
+#[serde(transparent)]
+pub(crate) struct NoteRoll {
+    pub npc: Generated,
+    #[serde(skip)]
+    pub problems: Vec<TableProblem>,
+    #[serde(skip)]
+    pub sources: Vec<String>,
+}
+
+impl Card for NoteRoll {
+    fn npc_mut(&mut self) -> &mut Generated {
+        &mut self.npc
+    }
+
+    fn set_tables(&mut self, tables: Tables, action: Reroll) {
+        tables.update_sources(action, &mut self.sources, &mut self.problems);
+    }
+}
+
 #[derive(Clone)]
 pub struct NpcCard {
     pub(crate) id: Uuid,
-    pub(crate) draft: Rc<std::cell::RefCell<OpenCard<Generated>>>,
+    pub(crate) draft: Rc<std::cell::RefCell<OpenCard<NoteRoll>>>,
     /// The DM hid the reminder of this card.
     pub(crate) hidden: Rc<std::cell::Cell<bool>>,
 }
 
 impl NpcCard {
     pub(crate) fn new(npc: Generated) -> Self {
+        Self::from_roll(NoteRoll {
+            npc,
+            problems: Vec::new(),
+            sources: Vec::new(),
+        })
+    }
+
+    pub(super) fn roll(tables: Tables) -> Result<Self, String> {
+        let npc = splat_content_ui::npc_generator::roll(&tables)?;
+        Ok(Self::from_roll(NoteRoll {
+            npc,
+            problems: tables.problems,
+            sources: tables.sources,
+        }))
+    }
+
+    pub(crate) fn from_roll(roll: NoteRoll) -> Self {
         Self {
             id: crate::hermetic::new_uuid(),
-            draft: Rc::new(std::cell::RefCell::new(OpenCard::new(npc))),
+            draft: Rc::new(std::cell::RefCell::new(OpenCard::new(roll))),
             hidden: Rc::default(),
         }
     }

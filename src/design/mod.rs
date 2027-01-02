@@ -1,6 +1,5 @@
 //! The design system (`docs/design-system.md`): tokens, and the words and states of its parts.
 pub mod acts;
-mod comparison;
 pub mod components;
 pub mod fact;
 pub mod icons;
@@ -17,7 +16,6 @@ pub mod tokens;
 mod lint;
 
 pub use acts::Acts;
-pub use comparison::{Aligned, aligned};
 pub use components::*;
 pub use layout::{ACTION_GAP, Unsaved};
 pub use save::{CHANGED_ON_DISK, NO_CHANGES, Save, SaveWord, discarded_draft};

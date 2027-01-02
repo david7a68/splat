@@ -949,7 +949,9 @@ fn disk_body(library: &mut Library, file: &FileId, cx: &mut Context<SplatRoot>) 
     match (disk, disk.text()) {
         (_, Some(text)) => {
             let id = format!("library-comparison-{file:?}");
-            let comparison = kit::DraftComparison::new(id, draft, text.clone()).source();
+            let comparison = kit::DraftComparison::new(id, draft, text.clone())
+                .note_file()
+                .source();
             let comparison = div().flex_1().min_h_0().child(comparison);
             body.size_full()
                 .child(kit::target(comparison, "Library file comparison"))

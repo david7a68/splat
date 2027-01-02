@@ -1262,6 +1262,13 @@ mod tests {
         design::acts::undo(sessions, |sessions| &mut sessions.acts, id)
     }
 
+    fn offered(sessions: &Sessions, label: &str) -> bool {
+        sessions
+            .acts
+            .newest_first()
+            .any(|act| act.undo.as_deref() == Some(label))
+    }
+
     pub(super) fn says(sessions: &Sessions, words: &str) -> bool {
         let mut acts = sessions.acts.newest_first();
         acts.any(|act| act.words.contains(words))
@@ -2300,6 +2307,7 @@ mod tests {
             // A template does not keep this Undo when another one opens.
             assert_eq!(says(&sessions, "open another template"), is_template);
             if is_template {
+                assert!(says(&sessions, "Template “Mine” · Reloaded from disk."));
                 assert!(sessions.gv_choose_template(name));
                 assert!(
                     sessions.editor_draft(true).unwrap().dropped.is_some(),
@@ -2319,6 +2327,16 @@ mod tests {
             press(&mut sessions, DraftAct::Overwrite);
             let written = read();
             assert!(written.ends_with("Mine alone.\n"));
+            if is_template {
+                assert!(says(
+                    &sessions,
+                    "Template “Mine” · Replaced the file with your draft."
+                ));
+                assert!(sessions.gv_choose_template("Standard session"));
+                assert!(offered(&sessions, &overwrite));
+                assert!(sessions.gv_choose_template(name));
+                assert_eq!(words(&mut sessions), mine);
+            }
             if !is_template {
                 let copy = path.with_file_name("Session 1 - Copy.md");
                 fs::copy(&path, &copy).unwrap();
@@ -2398,6 +2416,18 @@ mod tests {
             assert_eq!(open(&mut sessions, &|_| ()).disk(), Some(latest.as_str()));
             sessions.flush();
             assert_eq!(read(), latest, "Undo leaves the new file alone");
+            if is_template {
+                press(&mut sessions, DraftAct::Reload);
+                assert!(offered(&sessions, "Undo reload Mine"));
+                assert!(sessions.gv_choose_template("Standard session"));
+                assert!(
+                    !offered(&sessions, "Undo reload Mine"),
+                    "the draft left with its template"
+                );
+                assert!(sessions.gv_choose_template(name));
+                assert_eq!(read(), latest);
+                assert!(!offered(&sessions, "Undo reload Mine"));
+            }
         }
     }
 
@@ -2459,6 +2489,7 @@ mod tests {
         discard(&mut sessions, true);
         check(&mut sessions, &mut drafts, false, false);
         assert!(drafts.is_empty());
+        assert!(says(&sessions, "Template “Mine” · Draft discarded."));
         assert_eq!(
             undo(&mut sessions, &format!("Undo discard of {name}")),
             None
@@ -2688,8 +2719,13 @@ mod tests {
         assert_eq!(sessions.open_template().unwrap(), "Mine");
         assert_eq!(undo(&mut sessions, "Undo discard of Mine"), None);
         act(&mut sessions, DraftAct::Discard);
+        assert!(offered(&sessions, "Undo discard of Mine"));
         sessions.select_template("Standard session");
         assert_eq!(sessions.open_template().unwrap(), "Standard session");
+        assert!(
+            !offered(&sessions, "Undo discard of Mine"),
+            "the discarded draft is gone"
+        );
         fs::write(&path, "Mine").unwrap();
         sessions.refresh();
         sessions.select_template("Mine");

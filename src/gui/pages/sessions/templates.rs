@@ -70,6 +70,11 @@ pub(super) fn render(
     let list = list(root, fault, window, cx);
     let widths = super::LIST_MIN..super::LIST_MAX;
     let size = kit::EdgeColumn::list(kit::edge::TEMPLATES, super::LIST_WIDTH, widths);
+    let editor = kit::v_flex()
+        .size_full()
+        .relative()
+        .child(kit::results::prefer_column())
+        .child(editor);
     kit::ListDetail::new("template-columns", size, list)
         .detail(editor)
         .into_any_element()

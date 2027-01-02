@@ -44,6 +44,12 @@ pub(crate) fn controls(
         }))
 }
 
+pub(crate) fn table_warning(
+    problem: &splat_content_ui::npc_generator::TableProblem,
+) -> kit::Message {
+    kit::Message::new(kit::Tone::Warning, problem.message.clone())
+}
+
 pub(crate) fn sources(
     (link_id, problem_id): (&'static str, &'static str),
     sources: &[String],
@@ -51,11 +57,22 @@ pub(crate) fn sources(
     cx: &gpui::Context<crate::gui::SplatRoot>,
     open: fn(&mut crate::gui::SplatRoot, &str),
 ) -> Vec<AnyElement> {
-    let mut rows = Vec::new();
-    let opens = |path: &str| {
+    source_rows((link_id, problem_id), sources, problems, |path| {
         let path = path.to_owned();
         kit::clicked(cx, move |root| open(root, &path))
-    };
+    })
+}
+
+pub(crate) fn source_rows<F>(
+    (link_id, problem_id): (&'static str, &'static str),
+    sources: &[String],
+    problems: &[splat_content_ui::npc_generator::TableProblem],
+    opens: impl Fn(&str) -> F,
+) -> Vec<AnyElement>
+where
+    F: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+{
+    let mut rows = Vec::new();
     for (at, source) in sources.iter().enumerate() {
         let (label, path) = match source.split_once(": ") {
             None | Some(("npc-name", _)) => {
@@ -74,7 +91,7 @@ pub(crate) fn sources(
             .density(theme::Density::Read)
             .hint(problem.marker.clone())
             .on_click(opens(&problem.path));
-        let message = kit::Message::new(kit::Tone::Warning, problem.message.clone()).action(note);
+        let message = table_warning(problem).action(note);
         let row = div().max_w(theme::READER_MEASURE).child(message);
         rows.push(row.into_any_element());
     }

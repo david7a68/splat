@@ -141,7 +141,7 @@ fn close_dialog(page: &mut Page) {
 fn comparison([mine, file]: &[SharedString; 2], host: &Host, window: &Window) -> kit::Dialog {
     use crate::gui::theme::{DIALOG_INSET, READER_MEASURE};
     let height = (window.viewport_size().height - DIALOG_INSET * 2.) * 0.65;
-    let sides = kit::DraftComparison::new("recording-diff", mine.clone(), file.clone());
+    let sides = kit::DraftComparison::new("recording-diff", mine.clone(), file.clone()).plain();
     let choice = |press| host.clicked(move |page| file_choice(page, press));
     let close = Button::secondary("close-comparison", "Close");
     let keep = Button::secondary("comparison-keep", "Keep mine");
