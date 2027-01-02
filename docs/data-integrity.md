@@ -45,6 +45,11 @@ write of `file_batch` takes away. A mistake in Splat then takes no words for goo
   next version is kept. A delete for good, an Undo and a chosen overwrite stop and say why. A move to the
   Trash goes on, because the Trash has the words. A damaged history moves aside to `history-damaged-1.sqlite`,
   and a new one starts.
+- **Each Undo and each chosen overwrite is covered.** `Acts::undo_result` runs each Undo and Redo of a page in
+  `history::undo`. None of them starts while the history can keep nothing, because some only change a draft
+  that an ordinary save writes later. The Undo of a fight and of a package update write at once, so they run
+  in `history::or_stop`: each write of `file_batch` in it stops at a fault.
+  A page that overwrites an outside edit calls `history::keep_first` before it takes the DM's choice.
 - **Restore.** **Earlier versions** in Settings compares a version with the file, copies it, or puts it back
   when no file is at its path and no other file has its note. It never replaces a file.
 

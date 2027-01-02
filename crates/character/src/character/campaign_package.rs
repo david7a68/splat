@@ -1705,8 +1705,8 @@ impl Applied {
 
     pub fn undo(&self) -> Undone {
         let _saving = saving();
-        self.writes
-            .undo(|changes| still_needed(&self.campaign, self.owner, changes))
+        let needed = |changes: &[_]| still_needed(&self.campaign, self.owner, changes);
+        splat_campaign::history::or_stop(|| self.writes.undo(needed))
     }
 
     #[must_use = "the count of what was done is the only reason to ask for it"]

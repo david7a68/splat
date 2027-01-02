@@ -2,6 +2,7 @@
 use super::notes::ChangedFile;
 use super::*;
 use splat_campaign::file_batch::{self, Print, Refusal};
+use splat_campaign::history::or_stop;
 
 pub(super) struct Storage {
     pub path: PathBuf,
@@ -497,7 +498,7 @@ impl Run {
                     target.past_outcomes == state.past_outcomes
                         && target.turn_counters == state.turn_counters
                 });
-                self.write_state(&state, kept)
+                or_stop(|| self.write_state(&state, kept))
             }
         };
         if let Err(why) = written {

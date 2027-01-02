@@ -182,6 +182,13 @@ impl Store {
     }
 }
 
+/// This writes, because a file on a full disk still reads.
+pub fn ready(db: &mut Connection) -> Answer<()> {
+    let act = db.transaction()?;
+    act.pragma_update(None, "user_version", 1)?;
+    Ok(act.commit()?)
+}
+
 /// Another view of the same file, so that a save does not wait for a search.
 pub fn apart<T>(path: &Path, act: impl Fn(&Connection) -> Answer<T>) -> Answer<T> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;

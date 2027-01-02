@@ -523,7 +523,7 @@ fn a_history_with_a_fault_stops_only_what_takes_words_for_good() {
     }]);
     let removal = Change::text(note.clone(), after, None);
     let seen = Print::of(b"New.\n");
-    let refused: [(&str, String); 7] = [
+    let refused: [(&str, String); 8] = [
         (
             "remove",
             file_batch::remove_read(&note, b"New.\n")
@@ -544,6 +544,12 @@ fn a_history_with_a_fault_stops_only_what_takes_words_for_good() {
                 .words(&note),
         ),
         ("overwrite", super::keep_first(&note).unwrap_err()),
+        (
+            "a save in an Undo",
+            super::or_stop(|| file_batch::write(&note, Some(b"New.\n"), b"Other.\n"))
+                .unwrap_err()
+                .words(&note),
+        ),
     ];
     for (act, words) in refused {
         assert!(words.starts_with("Nothing changed"), "{act}: {words}");
@@ -555,6 +561,48 @@ fn a_history_with_a_fault_stops_only_what_takes_words_for_good() {
     undo.undo().unwrap();
     assert!(home.history.fault().is_none());
     assert_eq!(home.removed(""), ["New.\n"]);
+}
+
+/// An Undo can leave its write to an ordinary save, which goes on without the history.
+#[test]
+fn an_undo_starts_only_when_the_history_can_keep() {
+    let home = Home::new();
+    let note = home.file("Inn.md");
+    let run = |ends: Result<(), String>| {
+        let mut ran = false;
+        let done = super::undo(|| {
+            ran = true;
+            assert!(super::stops(), "each write in it stops at a fault");
+            ends
+        });
+        assert!(!super::stops());
+        (ran, done)
+    };
+    let blocked = home.block();
+    let (ran, done) = run(Ok(()));
+    let why = done.unwrap_err();
+    assert!(!ran && why.starts_with("Nothing changed. ") && why.contains("history.sqlite"));
+    assert!(home.history.fault().is_some(), "the rail says so");
+    fs::remove_dir(blocked).unwrap();
+    let own = Err("The note changed.".to_owned());
+    assert_eq!(run(own.clone()), (true, own));
+    assert_eq!(run(Ok(())), (true, Ok(())));
+    assert!(home.history.fault().is_none());
+
+    // The newest history of this thread answers, until it closes.
+    let config = tempfile::tempdir().unwrap();
+    let broken = super::broken(config.path(), home.dir.path());
+    assert!(!run(Ok(())).0);
+    drop(broken);
+    assert!(run(Ok(())).0);
+    std::thread::scope(|scope| {
+        scope.spawn(|| assert!(super::undo(|| Ok(())).is_ok()));
+    });
+    save(&note, None, NOTE);
+    assert!(
+        home.list("").is_empty(),
+        "an Undo keeps no version of its own"
+    );
 }
 
 #[test]

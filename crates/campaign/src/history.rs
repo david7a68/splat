@@ -10,12 +10,14 @@ use splat_content::{
     recovery,
 };
 use std::{
+    cell::Cell,
     ops::Range,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, Weak,
         atomic::{AtomicU64, Ordering},
     },
+    thread::{self, ThreadId},
 };
 
 use uuid::Uuid;
@@ -89,6 +91,8 @@ pub(crate) struct Old<'a> {
 pub struct History(Arc<Inner>);
 
 struct Inner {
+    /// The thread that opened it: the one of the window, which runs each Undo.
+    thread: ThreadId,
     folder: PathBuf,
     file: PathBuf,
     /// Milliseconds since 1970.
@@ -118,6 +122,7 @@ impl History {
     pub fn open(folder: &Path, root: &Path, clock: fn() -> i64) -> Self {
         let file = folder.join("history.sqlite");
         let inner = Arc::new(Inner {
+            thread: thread::current().id(),
             folder: folder.to_owned(),
             clock,
             store: Mutex::new(Store::at(file.clone())),
@@ -140,6 +145,21 @@ impl History {
         near.iter()
             .rev()
             .find_map(|(_, inner)| Some(Self(inner.upgrade()?)))
+    }
+
+    /// The newest one of this thread.
+    fn here() -> Option<Self> {
+        let open = lock(&OPEN);
+        let mut open = open.iter().rev().filter_map(|(_, inner)| inner.upgrade());
+        let here = thread::current().id();
+        open.find(|inner| inner.thread == here).map(Self)
+    }
+
+    /// Whether it can keep a version now.
+    fn ready(&self) -> Result<(), FileFault> {
+        let ready = self.run(Act::Keep, |store| store.with(store::ready));
+        lock(&self.0.told).fault = ready.clone().err();
+        ready
     }
 
     fn run<T>(&self, act: Act, run: impl FnOnce(&mut Store) -> Answer<T>) -> Result<T, FileFault> {
@@ -250,6 +270,32 @@ pub(crate) fn moved(from: &Path, to: &Path) {
     }
 }
 
+thread_local! {
+    static STOPS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Run an Undo or a Redo. Some only change a draft, and an ordinary save writes that later. So none
+/// of them starts while the history can keep nothing.
+pub fn undo<T>(act: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    if let Some(history) = History::here() {
+        let ready = history.ready();
+        ready.map_err(|fault| format!("Nothing changed. {}", fault.message()))?;
+    }
+    or_stop(act)
+}
+
+/// A write in this act stops when the history cannot keep the words that it takes.
+pub fn or_stop<T>(act: impl FnOnce() -> T) -> T {
+    let outer = STOPS.replace(true);
+    let done = act();
+    STOPS.set(outer);
+    done
+}
+
+pub(crate) fn stops() -> bool {
+    STOPS.get()
+}
+
 /// A larger file has no versions, whatever takes its words.
 fn fits(bytes: &[u8]) -> bool {
     bytes.len() <= LARGEST
@@ -303,9 +349,8 @@ fn of_draft(path: &Path, draft: recovery::Replaced) -> Option<Row<'_>> {
     })
 }
 
-/// Keep the version at `path` that the DM chose to replace with a draft, or stop. An ordinary save
-/// goes on when the history has a fault. This choice takes the words of another program, so it
-/// does not. Each `Overwrite` of a whole file asks here before its write.
+/// Keep the version at `path` that the DM chose to replace with a draft, or stop: an ordinary save
+/// can write the draft later. Each `Overwrite` and each `Keep mine` asks here first.
 pub fn keep_first(path: &Path) -> Result<(), String> {
     let Some(history) = History::of(path) else {
         return Ok(());
@@ -324,6 +369,13 @@ pub fn keep_first(path: &Path) -> Result<(), String> {
     };
     let kept = history.keep(&[row]);
     kept.map_err(|fault| not_kept(path, &fault))
+}
+
+/// A history that can keep nothing, until the folder at `history.sqlite` goes.
+#[cfg(any(test, feature = "test-support"))]
+pub fn broken(folder: &Path, root: &Path) -> History {
+    std::fs::create_dir_all(folder.join("history.sqlite")).unwrap();
+    History::open(folder, root, || 0)
 }
 
 pub(crate) fn not_kept(path: &Path, fault: &FileFault) -> String {

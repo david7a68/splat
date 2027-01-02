@@ -634,13 +634,11 @@ mod tests {
         read_only(false);
         // Without the history, the DM's edits do not go.
         let config = tempfile::tempdir().unwrap();
-        let history = config.path().join("history.sqlite");
-        fs::create_dir(&history).unwrap();
-        let open = splat_campaign::history::History::open(config.path(), root.path(), || 0);
+        let open = splat_campaign::history::broken(config.path(), root.path());
         let error = replace(&now).unwrap_err().to_string();
         assert!(error.contains("history.sqlite"), "{error}");
         assert_eq!(tree(root.path()), before, "no copy and no change");
-        fs::remove_dir(&history).unwrap();
+        fs::remove_dir(config.path().join("history.sqlite")).unwrap();
         // Other line endings are the same version.
         let item_words = fs::read_to_string(&item).unwrap().replace('\n', "\r\n");
         fs::write(&item, &item_words).unwrap();

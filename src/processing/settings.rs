@@ -13,7 +13,7 @@ use crate::{
     state_context::StateContext,
 };
 use serde_json::{Map, Value};
-use splat_campaign::file_batch;
+use splat_campaign::{file_batch, history};
 use splat_content::{content::stat_blocks::capital, recovery};
 use std::{collections::HashMap, fs, path::PathBuf, sync::mpsc, time::Duration, time::Instant};
 use zeroize::Zeroizing;
@@ -983,6 +983,14 @@ impl ProcessingSettings {
     }
 
     pub fn file_choice(&mut self, press: Press) {
+        // Save can come later, so the version in the file is kept at the choice.
+        if matches!(press, Press::Replace | Press::KeepMine)
+            && let Some(path) = &self.path
+            && let Err(why) = history::keep_first(path)
+        {
+            self.save_error = Some(why);
+            return;
+        }
         match (press, &self.file) {
             (Press::ReadAgain, FileState::Unreadable(_)) => self.read_file(),
             (Press::Replace, FileState::Unreadable(_)) | (Press::MakeAgain, FileState::Gone) => {
@@ -1560,7 +1568,7 @@ mod tests {
 
     #[test]
     fn edits_wait_for_save_and_a_save_keeps_an_outside_edit() {
-        let (_folder, path, mut form) = fixture();
+        let (folder, path, mut form) = fixture();
         let mut drafts = recovery::Drafts::new(None);
         form.set_prompt(Prompt::Clean, "My words.");
         form.paste(Speech, "private-key");
@@ -1594,6 +1602,14 @@ mod tests {
             assert_eq!(form.comparison().unwrap(), ["mine again", "theirs"]);
             assert_eq!(form.setting(SpeechModel), "mine again");
         }
+        // A choice that the history cannot follow stays open.
+        let config = tempfile::tempdir().unwrap();
+        let history = history::broken(config.path(), folder.path());
+        form.file_choice(Press::KeepMine);
+        assert!(form.save_error.as_ref().unwrap().contains("history.sqlite"));
+        form.save_settings();
+        assert_eq!(form.on_disk()["speech_model"], "theirs");
+        drop(history);
         form.file_choice(Press::KeepMine);
         form.save_settings();
         assert_eq!(form.on_disk()["speech_model"], "mine again");
@@ -1601,7 +1617,7 @@ mod tests {
 
     #[test]
     fn a_broken_or_missing_file_waits_for_the_dm() {
-        let (_folder, path, mut form) = fixture();
+        let (folder, path, mut form) = fixture();
         form.save_form(false);
         form.simulate_keys();
         form.set("mine");
@@ -1620,6 +1636,11 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), br#"{"repaired": true}"#);
         assert_eq!(form.key_view(Speech).typing, "replacement");
         form.paste(Speech, "");
+        let config = tempfile::tempdir().unwrap();
+        let history = history::broken(config.path(), folder.path());
+        form.file_choice(Press::Replace);
+        assert_eq!(fs::read(&path).unwrap(), br#"{"repaired": true}"#);
+        drop(history);
         form.file_choice(Press::Replace);
         assert_eq!(form.on_disk()["speech_model"], "mine");
 

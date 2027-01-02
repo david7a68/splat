@@ -7263,8 +7263,13 @@ fn settings_are_the_edited_fields_over_the_file() {
         let before = manifest(&desk);
         desk.page.save_folder(CombatFolder::Groups, &active);
         assert_eq!(manifest(&desk), before);
-        desk.page
-            .note_act(NoteAct::KeepMine(Some(CombatFolder::Groups)));
+        let keep = NoteAct::KeepMine(Some(CombatFolder::Groups));
+        let config = tempfile::tempdir().unwrap();
+        let history = splat_campaign::history::broken(config.path(), desk.dir.path());
+        desk.page.note_act(keep);
+        assert!(!can_save(&mut desk, CombatFolder::Groups), "no history");
+        drop(history);
+        desk.page.note_act(keep);
         assert!(can_save(&mut desk, CombatFolder::Groups), "{theirs}");
         desk.page.discard_folder(CombatFolder::Groups);
         assert_ne!(desk.page.folder(CombatFolder::Groups), Some("Mine"));

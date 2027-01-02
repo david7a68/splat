@@ -748,6 +748,19 @@ fn a_field_and_a_file_that_disagree_wait_for_the_dm() {
         desk.put(HOB, &with("asleep"));
         desk.reader.overwrite_field(status);
         assert_eq!(shown(&desk).as_deref(), Some("asleep"));
+        let config = tempfile::tempdir().unwrap();
+        let history = splat_campaign::history::broken(config.path(), desk.dir.path());
+        desk.reader.overwrite_field(status);
+        assert!(
+            desk.reader
+                .acts
+                .refusal()
+                .unwrap()
+                .contains("history.sqlite")
+        );
+        assert_eq!(shown(&desk).as_deref(), Some("asleep"), "the choice stays");
+        assert_eq!(desk.read(HOB), with("asleep"));
+        drop(history);
         desk.reader.overwrite_field(status);
         assert_eq!(desk.read(HOB), with("missing"));
         desk.hold();

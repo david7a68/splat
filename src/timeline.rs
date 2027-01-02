@@ -5259,6 +5259,16 @@ mod tests {
         assert!(book.typed_since(add.unwrap()));
         let named = book.acts.next(false).unwrap();
         assert_eq!(named.label, "Added “To the sea” to Session 4.");
+        // This Undo leaves the file to the next save, which goes on without the history.
+        let saved = campaign.read();
+        let config = tempfile::tempdir().unwrap();
+        let history = splat_campaign::history::broken(config.path(), config.path());
+        assert!(!book.undo(named.id));
+        let why = book.act(named.id).unwrap().refused.clone().unwrap();
+        assert!(why.contains("history.sqlite"), "{why}");
+        assert!(saved.contains("To the sea") && campaign.read() == saved);
+        assert_eq!(get(&book, &id).duration, "3 days", "the typed words stay");
+        drop(history);
         assert!(book.undo(named.id));
         book.save();
         assert_eq!(campaign.read(), typed);

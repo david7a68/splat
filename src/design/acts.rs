@@ -1,5 +1,6 @@
 //! What an act left behind: its words and its Undo, ordered across the stores of one campaign visit.
 use super::{HasUndo, ResultOrder};
+use splat_campaign::history;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -1120,7 +1121,7 @@ pub fn undo_result<W: ?Sized>(
         return Some((id, "That change is no longer available.".into()));
     };
     acts(world).changed(REFUSED);
-    let why = run(world).err();
+    let why = history::undo(|| run(world)).err();
     let acts = acts(world);
     let Some(at) = acts.here.iter().position(|a| a.id == id) else {
         tried(id, redo, why.is_some());

@@ -1558,6 +1558,15 @@ fn rewards_that_the_disk_refuses_wait_or_say_so() {
     fights.page.it.flush();
     assert_eq!(fights.shown().unwrap().status, RewardStatus::InNotes);
     assert!(fights.page.file(0).contains(&fights.block(0)));
+    // The history can keep nothing: the open note and its file keep the rewards.
+    let config = tempfile::tempdir().unwrap();
+    let history = splat_campaign::history::broken(config.path(), config.path());
+    let why = fights.undo(0).unwrap();
+    assert!(why.contains("history.sqlite"), "{why}");
+    fights.page.it.flush();
+    assert!(fights.page.file(0).contains(&fights.block(0)));
+    assert!(fights.page.words().contains(&fights.block(0)));
+    drop(history);
     assert_eq!(fights.undo(0), None);
     assert_eq!(fights.page.file(0), before);
 
