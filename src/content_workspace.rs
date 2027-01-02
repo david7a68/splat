@@ -334,6 +334,19 @@ impl CopyGroup {
         Arc::new(group)
     }
 
+    /// A campaign-only choice can become a Library repair while it is on screen.
+    fn check_owners(&self, modules: &[Module], campaign: Option<&Campaign>) -> Result<(), String> {
+        let packages = modules.iter().map(|module| RepairKey {
+            owner: OwnerKey::Package(module.id),
+            root: module.path.clone(),
+        });
+        let active = campaign.map(|campaign| RepairKey {
+            owner: OwnerKey::Campaign(campaign.id),
+            root: campaign.path.clone(),
+        });
+        self.check(packages.chain(active))
+    }
+
     /// Walk each folder once per choice, including folders where a new copy can
     /// have arrived. A fault in an unrelated folder need not stop this repair.
     fn check(&self, owners: impl IntoIterator<Item = RepairKey>) -> Result<(), String> {
@@ -501,7 +514,17 @@ impl DuplicateCopy {
 
     pub const CHECK_LIBRARY: &str = "A package also has this ID. Separate the files in Library.";
 
-    pub(crate) fn in_campaign(&self, campaign: &Campaign) -> Result<Uuid, String> {
+    pub(crate) fn in_campaign(
+        &self,
+        campaign: &Campaign,
+        modules: &[Module],
+    ) -> Result<Uuid, String> {
+        self.check_campaign(campaign)?;
+        self.group.check_owners(modules, Some(campaign))?;
+        Ok(self.file.seen.id)
+    }
+
+    fn check_campaign(&self, campaign: &Campaign) -> Result<(), String> {
         if self.key().owner != OwnerKey::Campaign(campaign.id)
             || self.root() != campaign.path
             || self.group.files.len() < 2
@@ -511,8 +534,31 @@ impl DuplicateCopy {
         if self.needs_library() {
             return Err(Self::CHECK_LIBRARY.into());
         }
-        self.group.check([self.key().clone()])?;
-        Ok(self.file.seen.id)
+        Ok(())
+    }
+
+    /// Check both IDs in one pass. After Undo the new ID must still be free.
+    pub(crate) fn check_swap(
+        &self,
+        campaign: &Campaign,
+        modules: &[Module],
+        separate: Uuid,
+        written: &str,
+    ) -> Result<(), String> {
+        self.check_campaign(campaign)?;
+        let current = Entry::parse(self.path(), written)?;
+        let mut group = CopyGroup {
+            ids: HashSet::from([self.id(), separate]),
+            files: self.group.files.clone(),
+            ..Default::default()
+        };
+        group.files.remove(&self.file);
+        group.files.insert(Arc::new(Claim::new(
+            self.key().owner,
+            self.root(),
+            &current,
+        )));
+        group.check_owners(modules, Some(campaign))
     }
 
     fn entry(&self, text: &str) -> Result<Entry, String> {
@@ -617,16 +663,10 @@ impl NewIdentities {
         copies: &[(DuplicateCopy, content::SharedText)],
         campaigns: &Campaigns,
     ) -> Result<Self, String> {
-        let packages = campaigns.modules().iter().map(|module| RepairKey {
-            owner: OwnerKey::Package(module.id),
-            root: module.path.clone(),
-        });
-        let active = campaigns.open_at().map(|(id, root)| RepairKey {
-            owner: OwnerKey::Campaign(id),
-            root,
-        });
         let (first, _) = copies.first().ok_or("Choose a copy first.")?;
-        first.group.check(packages.chain(active))?;
+        first
+            .group
+            .check_owners(campaigns.modules(), campaigns.active_campaign().as_ref())?;
         let notes = copies.iter().map(|(copy, seen)| {
             let (root, id) = (copy.root().to_owned(), crate::hermetic::new_uuid());
             let (entry, before) = copy.library_source(seen)?;
@@ -1386,10 +1426,17 @@ impl Campaigns {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+enum ManifestCheck {
+    EntryOwner,
+    SingleManifest,
+}
+
 /// The identity of a single choice. Changes to the entry’s body do not move it.
 #[derive(Clone, Debug)]
 pub struct PackageEntry {
     pub id: Uuid,
+    manifest: ManifestCheck,
     kind: String,
     path: String,
 }
@@ -1398,9 +1445,16 @@ impl PackageEntry {
     pub fn of(entry: &Entry) -> Self {
         Self {
             id: entry.id,
+            manifest: ManifestCheck::EntryOwner,
             kind: entry.kind.clone(),
             path: entry.path.clone(),
         }
+    }
+
+    /// The finder requires one matching manifest on Choose, Undo and Redo.
+    pub fn requiring_manifest(mut self) -> Self {
+        self.manifest = ManifestCheck::SingleManifest;
+        self
     }
 
     pub fn checked(
@@ -1409,21 +1463,25 @@ impl PackageEntry {
         modules: &[Module],
         package: Uuid,
     ) -> Result<(CampaignDocument, Arc<Catalogue>), String> {
-        let (document, catalogue) = Self::read_owner(campaign, modules, package)?;
+        let (document, catalogue) = self.read_owner(campaign, modules, package)?;
         self.check_in(&catalogue, package)?;
         Ok((document, catalogue))
     }
 
     fn read_owner(
+        &self,
         campaign: &Campaign,
         modules: &[Module],
         package: Uuid,
     ) -> Result<(CampaignDocument, Arc<Catalogue>), String> {
-        modules
+        let module = modules
             .iter()
             .find(|module| module.id == package)
-            .ok_or("This package is no longer in Splat.")?
-            .check_entry_owner()?;
+            .ok_or("This package is no longer in Splat.")?;
+        match self.manifest {
+            ManifestCheck::EntryOwner => module.check_entry_owner()?,
+            ManifestCheck::SingleManifest => module.check_identity()?,
+        }
         Catalogue::load_with_document(modules, campaign)
     }
 
@@ -5041,10 +5099,10 @@ impl ChoiceWrite {
 
     pub fn swap_current(&mut self, campaigns: &Campaigns) -> Result<(), String> {
         let links = &self.row[0].links;
-        if !links.is_empty() {
+        if let Some((_, first)) = links.first() {
             let package = self.package.0.ok_or("This choice has no package ID.")?;
             let (now, catalogue) =
-                PackageEntry::read_owner(&self.campaign, campaigns.modules(), package)?;
+                first.read_owner(&self.campaign, campaigns.modules(), package)?;
             if self.path != now.path {
                 return Err("The campaign file moved. Check the package choice again.".into());
             }

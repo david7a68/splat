@@ -4054,9 +4054,11 @@ the same place.
 
 **A creature that cannot join** stays in the results with its reason. It may lack maximum HP, have an
 unreadable file or share its ID with other files. In the last case, offer to separate each eligible
-file, with Undo. A long list of repairs scrolls above the search results. If the only matching
+file, with Undo and Redo. Redo checks the copies again and gives the file the same new ID.
+A long list of repairs scrolls above the search results. If the only matching
 name leaves the group, keep the other choices until the repair ends or the search changes.
-A creature of a package that the campaign does not use offers `Choose for this campaign`. Add stays a separate step. An NPC
+A creature of a package that the campaign does not use offers `Choose for this campaign`.
+Undo and Redo change only that package’s choice. Add stays a separate step. An NPC
 joins with the stat block of its creature. When names match, show the source or the shortest file
 or folder label that tells them apart. Include it in the spoken names of the link, Add and Use.
 Keep it beside the name in roster and group rows, previews and the stat block title, and include it

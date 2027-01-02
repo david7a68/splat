@@ -9,7 +9,7 @@ use crate::note_editor::history::{Applied, BodyRevision, Edit, InsertedLink, Sna
 use crate::persistence::Campaign;
 use splat::content::{campaign_note_written, check_campaign_note};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -355,6 +355,7 @@ struct Store {
     texts: Vec<Text>,
     recent: VecDeque<Text>,
     drafts: Vec<DraftUse>,
+    rosters: HashMap<Uuid, Rc<str>>,
     draw: u64,
     checked: Option<Instant>,
     writes: u64,
@@ -863,8 +864,21 @@ impl Texts {
         let drafts = &self.store.borrow().drafts;
         match drafts.iter().any(|draft| draft.note == Some(note)) {
             true => Err("Save or discard the unsaved words of this note first.".into()),
-            false => Ok(()),
+            false => self.guard_roster(note),
         }
+    }
+
+    /// A roster can name this ID even when no text of the draft names its file.
+    pub(super) fn guard_roster(&self, note: Uuid) -> Result<(), String> {
+        self.store
+            .borrow()
+            .rosters
+            .get(&note)
+            .map_or(Ok(()), |why| Err(why.to_string()))
+    }
+
+    pub fn set_rosters(&self, rosters: HashMap<Uuid, Rc<str>>) {
+        self.store.borrow_mut().rosters = rosters;
     }
 
     /// The unsaved words of the app outside this store.

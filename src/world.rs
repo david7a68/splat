@@ -52,7 +52,7 @@ use crate::{
     library::note_path,
     lookup::{ContentIndex, Item},
     markdown_view::{FILE_LINK, NOTE_LINK},
-    persistence::Campaign,
+    persistence::{Campaign, Module},
     roster::{GroupMember, RunGroup},
     session_notes as sessions,
 };
@@ -2246,12 +2246,52 @@ pub fn remaining_copies(count: usize) -> String {
     format!("{} files will still share the ID.", count - 1)
 }
 
+/// The original choice and the receipt for the side of the repair now on disk.
+pub struct Separation {
+    copy: DuplicateCopy,
+    change: Change,
+    id: Uuid,
+}
+
+impl Separation {
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+
+    pub fn words(&self) -> &str {
+        &self.change.word
+    }
+
+    pub fn retiring(&self) -> bool {
+        texts::file_id(self.copy.path(), self.change.undo.written()) == Some(self.id)
+    }
+
+    pub fn swap(
+        &mut self,
+        texts: &texts::Texts,
+        campaign: &Campaign,
+        modules: &[Module],
+    ) -> Result<(), String> {
+        self.copy
+            .check_swap(campaign, modules, self.id, self.change.undo.written())?;
+        if self.retiring() {
+            self.change.undo(texts, campaign)?;
+        } else {
+            // Redo leaves the original ID with the other file. Its links and Log stay there.
+            texts.undo_write(campaign, self.copy.path(), &self.change.undo)?;
+        }
+        self.change.undo = self.change.undo.restored();
+        Ok(())
+    }
+}
+
 pub fn new_identity(
     texts: &texts::Texts,
     campaign: &Campaign,
     copy: &DuplicateCopy,
-) -> Result<(Change, Uuid), String> {
-    let expected = copy.in_campaign(campaign)?;
+    modules: &[Module],
+) -> Result<Separation, String> {
+    let expected = copy.in_campaign(campaign, modules)?;
     let relative = copy.path();
     let id = crate::hermetic::new_uuid();
     let mut noun = None;
@@ -2264,7 +2304,11 @@ pub fn new_identity(
     let file = copy.short_path();
     let label = format!("Undo separate {file}");
     let change = written.change(campaign.id, relative, noun.result(file), label)?;
-    Ok((change, id))
+    Ok(Separation {
+        copy: copy.clone(),
+        change,
+        id,
+    })
 }
 
 pub enum Go {

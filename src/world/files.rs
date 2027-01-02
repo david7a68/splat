@@ -296,6 +296,7 @@ impl Target {
         if let Some(draft) = unsaved {
             return Err(draft.refusal(&self.path, "Undo", None));
         }
+        texts.guard_roster(self.id)?;
         self.single(index)?;
         let skip = |path: &str| path == self.path || host == Some(path);
         let mut links = BTreeSet::new();

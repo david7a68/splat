@@ -1667,8 +1667,13 @@ fn faults(
             let path = copy.path().to_owned();
             let separate = button(("world-separate", at).into(), "Separate".to_owned())
                 .name(label)
-                .on_click(on_note(cx, host, id, move |reader, _| {
-                    reader.separate(&copy)
+                .on_click(act(cx, move |root, _, index, _, _| {
+                    let modules = root.app.campaigns.modules().to_vec();
+                    let reader = host.reader(root);
+                    if reader.showing() == Some(id) {
+                        reader.separate(&copy, &modules);
+                        host.settle(root, index);
+                    }
                 }));
             column = column.child(
                 kit::button::file_choice(separate, path, Some(consequence))

@@ -172,10 +172,10 @@ impl library::Desk for Splat {
 
     fn draft_uses(
         &self,
-        creature: Uuid,
+        creatures: &[Uuid],
         restored: &std::collections::HashSet<&std::path::Path>,
     ) -> Option<String> {
-        self.encounters.draft_uses_except(creature, restored)
+        self.encounters.draft_uses_except(creatures, restored)
     }
 }
 

@@ -8949,6 +8949,47 @@ fn a_named_guard_links_only_to_the_world_note_the_dm_picks() {
     let person =
         shell.read_app(|app| app.encounters.rows(Table::Roster)[0].extra["npc_id"].clone());
     assert_eq!(person, ids[0].to_string());
+
+    // Only Undo still needs the link once Watch has gone. The DM can delete North next.
+    shell.click("id:encounter-back");
+    let watch = campaign.path.join("Encounters/Watch.md");
+    let north = campaign.path.join("NPCs/North.md");
+    let south = campaign.path.join("NPCs/South.md");
+    let roster = std::fs::read(&watch).unwrap();
+    let linked = std::fs::read(&north).unwrap();
+    let other = std::fs::read(&south).unwrap();
+    shell.click_starting("id:menu:Encounters/Watch.md");
+    shell.click("Delete encounter");
+    shell.settle();
+    assert!(!watch.exists());
+    assert_eq!(std::fs::read(&north).unwrap(), linked);
+    assert_eq!(std::fs::read(&south).unwrap(), other);
+    let undo = "Undo delete encounter Watch";
+    let held = shell
+        .read_app(|app| app.encounters.draft_uses_creature(ids[0]))
+        .expect("Undo must still know which NPC the roster uses");
+    assert!(held.contains(undo), "{held}");
+
+    shell.show_page(Page::World);
+    shell.open_note(ids[0]);
+    shell.click(&format!("id:world-note-{}", ids[0].as_u128() as u64));
+    shell.press("delete");
+    shell.settle();
+    assert!(!north.exists(), "an Undo alone must not block Delete");
+    assert!(!watch.exists());
+    assert_eq!(std::fs::read(&south).unwrap(), other);
+
+    shell.press("ctrl-z");
+    shell.settle();
+    assert_eq!(std::fs::read(&north).unwrap(), linked);
+    assert!(!watch.exists());
+    assert_eq!(std::fs::read(&south).unwrap(), other);
+    ready(&mut shell);
+    undo_recent(&mut shell, undo);
+    shell.settle();
+    assert_eq!(std::fs::read(&watch).unwrap(), roster);
+    assert_eq!(std::fs::read(&north).unwrap(), linked);
+    assert_eq!(std::fs::read(&south).unwrap(), other);
 }
 
 /// An NPC keeps its own name; Lookup drops add to the roster; a copy of its note is separated.

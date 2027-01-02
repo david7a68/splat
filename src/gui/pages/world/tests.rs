@@ -6356,7 +6356,56 @@ fn world_note_duplicated_offers_each_repair() {
         index.items[at].entry.id
     });
     shell.show_note(copied);
-    shell.click_through(&["Recent actions", undo]);
+    shell.click("Recent actions");
+    shell.expect_target(undo, "the earlier repair");
+    // Add from the reader after the button was drawn. Only the parked draft uses the new ID.
+    let shrine = root_path.join("Encounters/Shrine of Cinders.md");
+    let saved = read_note(&shrine);
+    let encounter = crate::content_workspace::note_id(&saved).unwrap();
+    let repaired = read_note(&copy);
+    assert_ne!(copied, rook);
+    let add = shell.update_app(|app| {
+        let campaign = app.campaigns.active_campaign().unwrap();
+        app.encounters
+            .refresh_now(&campaign, app.campaigns.modules());
+        app.encounters
+            .add_to_encounter(Some(encounter), copied, 1)
+            .unwrap()
+    });
+    let roster = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            app.encounters
+                .editor(encounter)?
+                .draft
+                .as_ref()
+                .map(|draft| draft.rows.clone())
+        })
+    };
+    let draft = roster(&mut shell).expect("the parked encounter");
+    let row = draft.last().unwrap();
+    assert_eq!(row.extra["npc_id"], copied.to_string());
+    assert_eq!(row.creature.as_ref().unwrap().id, Some(guard));
+    let original_with_edit = read_note(&original);
+    shell.click(undo);
+    shell.settle();
+    expect_disk(&copy, &repaired, "the parked roster still needs the new ID");
+    expect_disk(
+        &original,
+        &original_with_edit,
+        "the other note stays as edited",
+    );
+    expect_disk(&shrine, &saved, "the draft stays off disk");
+    assert_eq!(roster(&mut shell), Some(draft));
+    shell.expect_contains("parked roster uses this creature in “Shrine of Cinders”");
+    shell.update_app(|app| {
+        assert_eq!(
+            crate::design::acts::undo(&mut app.encounters, |page| &mut page.acts, add),
+            None
+        );
+    });
+    shell.click(undo);
+    shell.settle();
+    expect_disk(&shrine, &saved, "retry leaves the encounter alone");
     expect_disk(&copy, &before, "Undo gives the copy its identity back");
     assert!(
         read_note(&original).ends_with(" Typed before the copy."),

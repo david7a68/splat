@@ -69,8 +69,12 @@ impl Desk {
 
     /// Reads the folder again, as after a sync or a write.
     fn load(&mut self) {
+        self.load_with_modules(&[]);
+    }
+
+    fn load_with_modules(&mut self, modules: &[crate::persistence::Module]) {
         let campaign = self.campaign();
-        self.index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
+        self.index = Arc::new(ContentIndex::load(modules, Some(&campaign)).unwrap());
         (self.reader).follow_index(Some(&campaign), Some(&self.index), true);
         (self.files).follow(Some(&campaign), Some(&self.index), true);
         self.hold();
@@ -2828,10 +2832,18 @@ fn a_path_in_a_session_note_outside_the_campaign_is_a_use() {
     assert!(desk.exists(&ash));
     desk.put(&night, &played("Nobody"));
     desk.load();
+    // No draft or file mentions Ash now. Only Undo of a discarded roster needs the ID.
+    let texts = desk.reader.texts().clone();
+    let saved = desk.read(&ash);
+    let id = desk.item(&ash).entry.id;
+    let held = "“Undo discard of Patrol” can restore a removed row that uses this creature.";
+    texts.set_rosters([(id, held.into())].into());
+    assert_eq!(desk.undo_file_act("Undo create").unwrap_err(), held);
+    assert_eq!(desk.read(&ash), saved);
+    texts.set_rosters(Default::default());
     desk.undo_file_act("Undo create").unwrap();
     assert!(!desk.exists(&ash));
     // So does Delete when the path is only in unsaved words.
-    let texts = desk.reader.texts().clone();
     texts.set_drafts(vec![DraftUse::in_file(night.clone(), played("Hob"))]);
     desk.files.delete(&note, false);
     let waits = format!("{night} has unsaved words. Save or discard them first.");
@@ -3917,6 +3929,15 @@ fn a_new_note_takes_a_free_path_that_was_promised() {
 fn two_files_with_one_id_are_two_notes_after_a_choice() {
     let copy = "NPCs/Hob copy.md";
     let mut desk = Desk::hob(&[(copy, &hob())]);
+    let shelf = tempfile::tempdir().unwrap();
+    let about = crate::library::note_text("Gate", "package", Some("gate"));
+    outside::create(shelf.path().join("Package.md"), &about).unwrap();
+    let packages = [crate::persistence::Module {
+        id: crate::content_workspace::note_id(&about).unwrap(),
+        name: "Gate".into(),
+        path: shelf.path().to_owned(),
+    }];
+    desk.load_with_modules(&packages);
     let two = desk.index.duplicate_world[copy].clone();
     let twin = two.iter().find(|twin| twin.path() == copy).unwrap();
     // A link with a path names one file; a write to either file waits for the choice.
@@ -3933,7 +3954,7 @@ fn two_files_with_one_id_are_two_notes_after_a_choice() {
     // The copy holds another note now: the repair writes nothing.
     let other = typed(8, "Sparrow", "splat_type: npc", "");
     desk.put(copy, &other);
-    desk.reader.separate(twin);
+    desk.reader.separate(twin, &packages);
     assert!(desk.reader.acts.refusal().is_some());
     assert_eq!(desk.read(copy), other);
     // A sync can keep the ID and change the words this action would replace.
@@ -3943,7 +3964,7 @@ fn two_files_with_one_id_are_two_notes_after_a_choice() {
         hob().replace("splat_type:", "splat_key: gate:hob\nsplat_type:"),
     ] {
         desk.put(copy, &changed);
-        desk.reader.separate(twin);
+        desk.reader.separate(twin, &packages);
         assert_eq!(desk.read(copy), changed);
         assert!(desk.reader.acts.refusal().unwrap().contains(copy));
     }
@@ -3953,14 +3974,22 @@ fn two_files_with_one_id_are_two_notes_after_a_choice() {
     // Even the same number of copies can mean a different choice.
     let moved = "NPCs/Hob moved.md";
     fs::rename(desk.dir.path().join(HOB), desk.dir.path().join(moved)).unwrap();
-    desk.reader.separate(twin);
+    desk.reader.separate(twin, &packages);
     assert_eq!(desk.read(copy), later);
     assert!(desk.reader.acts.refusal().is_some());
     desk.put(HOB, &hob());
-    desk.reader.separate(twin);
+    desk.reader.separate(twin, &packages);
     assert_eq!(desk.read(copy), later, "a third copy needs another choice");
     fs::remove_file(desk.dir.path().join(moved)).unwrap();
-    desk.reader.separate(twin);
+    // The conflict is still open when sync adds a copy outside the campaign.
+    let third = shelf.path().join("Arrival.md");
+    outside::create(&third, hob()).unwrap();
+    desk.reader.separate(twin, &packages);
+    assert_eq!(desk.read(copy), later, "a package copy needs Library");
+    assert!(desk.reader.acts.refusal().unwrap().contains("Arrival.md"));
+    assert_eq!(fs::read_to_string(&third).unwrap(), hob());
+    fs::remove_file(third).unwrap();
+    desk.reader.separate(twin, &packages);
     let separated = desk.read(copy);
     assert_eq!(desk.read(HOB), hob());
     let entry = Entry::parse(copy, &separated).unwrap();
@@ -3989,8 +4018,33 @@ fn two_files_with_one_id_are_two_notes_after_a_choice() {
     assert!(desk.undo().is_err());
     assert_eq!(desk.read(copy), separated);
     fs::remove_file(desk.dir.path().join("Canvases/Map.canvas")).unwrap();
+
+    // A roster saved after leaving the reader can hold the NPC ID separately
+    // from its stat block. Undo must check the file even before the next read.
+    desk.reader.clear();
+    let patrol = "Encounters/Patrol.md";
+    let encounter = |npc: Option<Uuid>| {
+        let person = npc.map_or_else(String::new, |id| format!(", npc_id: {id}"));
+        let fields = format!(
+            "splat_id: {}\nsplat_kind: encounter\nsplat_name: Patrol\nsplat_encounter:\n  roster:\n  - {{key: actor_one, side: enemies, creature: {{key: dnd2024:creatures/goblin_warrior}}, controller: {{kind: manual, role: gm}}{person}}}\n",
+            Uuid::from_u128(9)
+        );
+        crate::content::formats::fixture(patrol, &fields, "See [[NPCs/Hob copy]].\n").unwrap()
+    };
+    let saved = encounter(Some(entry.id));
+    desk.put(patrol, &saved);
+    let why = desk.undo().unwrap_err();
+    assert!(why.contains(patrol) && why.contains(copy), "{why}");
+    assert_eq!(desk.read(copy), separated);
+    assert_eq!(desk.read(HOB), hob());
+    assert_eq!(desk.read(patrol), saved);
+    // Keep the link by path and the creature. Only the NPC ID goes away.
+    let safe = encounter(None);
+    desk.put(patrol, &safe);
     desk.undo().unwrap();
     assert_eq!(desk.read(copy), later);
+    assert_eq!(desk.read(HOB), hob());
+    assert_eq!(desk.read(patrol), safe);
 
     // A waiting Log belongs to the shared ID. Removing the copy during
     // review must leave the original with that ID and the line still in draft.
@@ -4005,7 +4059,7 @@ fn two_files_with_one_id_are_two_notes_after_a_choice() {
         .find(|file| file.path() == HOB)
         .unwrap();
     fs::remove_file(desk.dir.path().join(copy)).unwrap();
-    desk.reader.separate(original);
+    desk.reader.separate(original, &[]);
     assert_eq!(desk.read(HOB), hob());
     assert!(desk.reader.acts.refusal().unwrap().contains(copy));
     desk.load();
@@ -4028,11 +4082,11 @@ fn two_files_with_one_id_are_two_notes_after_a_choice() {
     let (note, ..) = &choices[0];
     assert_eq!(note.path(), HOB);
     desk.put("A rule.md", &rule.replace("Watch", "Scout"));
-    desk.reader.separate(note);
+    desk.reader.separate(note, &[]);
     assert_eq!(desk.read(HOB), hob());
     assert!(desk.reader.acts.refusal().unwrap().contains("A rule.md"));
     desk.put("A rule.md", &rule);
-    desk.reader.separate(note);
+    desk.reader.separate(note, &[]);
     assert_ne!(
         Entry::parse(HOB, &desk.read(HOB)).unwrap().id,
         Uuid::from_u128(1)

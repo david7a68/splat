@@ -11,6 +11,7 @@ use crate::{
         acts::{Redo, RedoWords},
     },
     file_act::WriteUndo,
+    library::{Retiring, roster_using},
     lookup::{Changed, IndexRead},
     note_draft::SaveDeadline,
     roll_table::TableAct,
@@ -46,9 +47,20 @@ impl Change {
         if campaign.id != self.campaign {
             return Err("This change belongs to another campaign. Nothing was changed.".into());
         }
-        if let (Some(id), _) = self.ids().filter(|(left, back)| left != back).unzip() {
+        if let Some((id, back)) = self.ids()
+            && id != back
+        {
             texts.guard_identity(id)?;
             crate::canvas::check_retired_id(&campaign.path, id)?;
+            // A link by path still reaches this file. Only a saved ID needs to stay.
+            if let Some(roster) =
+                roster_using(campaign, Retiring::Reidentified(&[id]), &HashSet::new())?
+            {
+                return Err(format!(
+                    "{} stays. The saved roster in {roster} uses it. Remove its row and save first.",
+                    self.path
+                ));
+            }
         }
         if let Some(created) = &self.created {
             made_unchanged(&campaign.path, &created.note)?;
@@ -1164,12 +1176,12 @@ impl Reader {
     }
 
     /// Keep the repair open on a remaining World note until only one file has the ID.
-    pub fn separate(&mut self, copy: &DuplicateCopy) {
+    pub fn separate(&mut self, copy: &DuplicateCopy, modules: &[Module]) {
         let Some(campaign) = self.campaign.clone() else {
             return;
         };
-        match new_identity(&self.texts, &campaign, copy) {
-            Ok((change, id)) => {
+        match new_identity(&self.texts, &campaign, copy, modules) {
+            Ok(Separation { change, id, .. }) => {
                 let object = self.record(&campaign, id, change, Redo::NoWords);
                 let next = self
                     .index
