@@ -211,21 +211,26 @@ pub(super) fn head(
         let footer = kit::panes::message_footer("session-rests", lines)?;
         Some(footer.max_h(window.viewport_size().height / 3.0))
     });
-    // A warning that fits beside Add leaves the first event in view while
-    // the line being edited below it keeps its place.
-    let strip = match super::fight::warning(rows) {
-        Some(problem) => kit::wrapping_row()
+    // Keep file and property names on their own line. A warning about a
+    // repeated fight can sit beside Add and leave the first event in view.
+    let mut problem = super::fight::warning(rows);
+    let strip = if !rows.has_invalid_fight_links()
+        && let Some(warning) = problem.take()
+    {
+        kit::wrapping_row()
             .gap_x(L)
             .child(strip)
-            .child(problem)
-            .into_any_element(),
-        None => strip,
+            .child(warning)
+            .into_any_element()
+    } else {
+        strip
     };
     kit::v_flex()
         .flex_none()
         .child(strip)
         .children(rests)
         .children(scene)
+        .children(problem)
 }
 
 /// What the open plan says at the foot of the page.

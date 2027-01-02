@@ -3467,6 +3467,10 @@ fn a_copied_carry_map_does_not_hide_local_fights() {
     let changed = saved(&mut shell);
     assert!(changed.contains(&setup.to_string()));
     shell.expect_contains("carried_parts");
+    let warning = shell
+        .text_bounds(|s| s.contains("carried_parts"))
+        .expect("the property to check");
+    assert!(warning.top() >= shell.expect_unclipped("Rest").bottom());
     shell.capture_step("plan-warning-copy__session");
     shell.expect_unclipped("More actions for Bridge Ambush");
     shell.expect_no_target(

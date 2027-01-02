@@ -816,6 +816,10 @@ impl Rows {
         }
     }
 
+    pub fn has_invalid_fight_links(&self) -> bool {
+        self.carried.as_ref().is_some_and(Result::is_err)
+    }
+
     pub fn fight_warning(&self) -> Option<(&'static str, &str)> {
         Some(match self.carried.as_ref()? {
             Err(LinkFault::Hidden(why)) => ("Planned fights are hidden", why),
