@@ -188,6 +188,11 @@ impl NoteState {
             // The words that an act wrote stand clear of the result that says so.
             let bar = results::over(column, window, cx);
             let mut under = caret.bottom() + line + by - column.bottom() + bar;
+            // A smaller view can still show the caret. Keep the first row in view
+            // if only the spare line below the caret would have to scroll.
+            if smaller && matches!(ask, Reveal::Nearest) && under <= line {
+                under = px(0.);
+            }
             if under > px(0.) && matches!(ask, Reveal::Written) {
                 under += (writing_room(column.size.height) - line).max(px(0.));
             }

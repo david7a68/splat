@@ -2531,6 +2531,15 @@ fn a_synced_campaign_claims_the_sessions_parent() {
     shell.type_then_press_unsettled("Beyond the pass.", "ctrl-s");
     shell.update_and_notify(|root| root.app.sessions.check_files());
     shell.capture("session-external-owner__first-save__960x640");
+    let editor = note_handle(&mut shell);
+    let caret = shell
+        .inspect(|cx| editor.caret_bounds(cx))
+        .expect("the typed line");
+    let frame = shell.expect_bounds("Note text", "the note’s frame");
+    assert!(
+        caret.top() >= frame.top() && caret.bottom() <= frame.bottom(),
+        "the first save keeps the typed line in view: {caret:?} in {frame:?}"
+    );
     let mine = note_words(&mut shell);
     assert!(mine.ends_with("Beyond the pass."));
     shell.expect_unclipped("Discard");
