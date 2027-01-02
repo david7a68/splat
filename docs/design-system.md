@@ -2246,7 +2246,9 @@ in Obsidian` and `Show file`. A file that is gone shows its path with no link. `
 saves the choice of one entry. `Use whole package now` on About takes the whole package, also when each entry
 of today is chosen, because it includes the entries of tomorrow. Its help says so. Name the package in each
 result and Undo, with the folder for namesakes and the relative path for one entry. Each choice has its
-own Undo and Redo. Check just that package’s row and keep other lines. A failed Undo keeps its result.
+own Undo and Redo. Check just that package’s row and keep other lines. Before restoring individual
+choices, check that each still names the same file. This includes Undo of `Use whole package now`.
+A failed Undo keeps its result.
 
 A creature that the campaign uses offers `Start fight`, or `Add to fight` while a fight is open, and `Add to
 <name>` for the open encounter or group. A draft of the creature blocks them. `Make NPC note` makes one

@@ -4155,13 +4155,23 @@ fn namesake_rules_and_packages_keep_their_places_in_history() {
 fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     // Undo of the whole package restores an individual choice. Sync can
     // duplicate that file before the Library hears about it.
-    {
-        let mut bench = Bench::new(&["Ash Scout"]);
+    for another in [false, true] {
+        let mut bench = Bench::new(&["Ash Scout", "Ash Guard"]);
         let wolf = "Ash Wolf.md";
         let text = note_text("Ash Wolf", "creature", None);
         let id = note_id(&text).unwrap();
         bench.write(wolf, &text);
         bench.watch();
+        let first = if another {
+            // A dispute on the second entry must stop the entire Undo.
+            bench.open("Ash Guard.md");
+            bench.choose();
+            bench.frame();
+            let guard = note_id(&bench.read("Ash Guard.md")).unwrap();
+            format!("[[Ash Guard|Ash Guard]] %% splat id={guard} %%, ")
+        } else {
+            String::new()
+        };
         bench.open(wolf);
         bench.choose();
         bench.frame();
@@ -4169,8 +4179,9 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         let read = || fs::read_to_string(&campaign).unwrap();
         let individual = read();
         let signed = format!("[[Ash Wolf|Ash Wolf]] %% splat id={id} %%");
-        assert!(individual.contains(&format!("  - Only: {signed}\n")));
+        assert!(individual.contains(&format!("  - Only: {first}{signed}\n")));
         let loaded = bench.library.loaded.as_ref().unwrap();
+        assert_eq!(loaded.chose(bench.at("Ash Guard.md")), another);
         assert!(loaded.chose(bench.at(wolf)));
         assert!(!loaded.chose(bench.at("Ash Scout.md")));
 
@@ -4187,7 +4198,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         let whole = read();
         assert_eq!(
             whole,
-            individual.replace(&format!("  - Only: {signed}\n"), "")
+            individual.replace(&format!("  - Only: {first}{signed}\n"), "")
         );
         let step = bench
             .library
@@ -4219,6 +4230,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         assert_eq!(bench.read(wolf), text);
         bench.frame();
         let loaded = bench.library.loaded.as_ref().unwrap();
+        assert_eq!(loaded.chose(bench.at("Ash Guard.md")), another);
         assert!(loaded.chose(bench.at(wolf)));
         assert!(!loaded.chose(bench.at("Ash Scout.md")));
 
