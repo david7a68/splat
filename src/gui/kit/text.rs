@@ -1,3 +1,5 @@
+mod file;
+
 use super::markdown::select::CutHint;
 use crate::gui::kit::flex_row;
 use crate::gui::theme::TypeFace;
