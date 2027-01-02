@@ -41,6 +41,3 @@ roll-table-author__04-authored-table-in-lookup__1200x800 bar lookup-entry-988725
 invalid-carry-plan__layout__1920x2160 bar session-note-c2b1a168-b341-b153-750a-2011f238b757-page-column
 invalid-carry-plan__layout__3840x2160 bar session-note-c2b1a168-b341-b153-750a-2011f238b757-page-column
 plan-rewards__layout__960x640 bar session-note-66b739bd-91c5-840f-90b6-18b786881ce3-page-column
-
-# The DM has scrolled down to the last roll. The bar gives the way back to the top of the plan.
-journey-plan-last__layout__1920x1080 bar session-note-3bd37951-eb02-0bbe-1862-cb964a814acf-page-column

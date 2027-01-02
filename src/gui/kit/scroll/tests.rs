@@ -22,7 +22,7 @@ enum Kind {
 
 #[test]
 fn empty_space_alone_shows_no_bar() {
-    use super::super::{Message, Tone, results, virtual_list};
+    use super::super::{Message, Tone, probe::layout, results, virtual_list};
     const FOOT: Pixels = px(16.);
     const ROW: f32 = 20.;
     const PLACE: &str = "scrolled";
@@ -149,6 +149,33 @@ fn empty_space_alone_shows_no_bar() {
             let hides = (px(words) + FOOT - handles.0.bounds().size.height).max(px(0.));
             assert_eq!(handles.0.max_offset().y, hides, "the end keeps its space");
         }
+    }
+    // At the end of the note the whole foot is visible. The bar leads back to the
+    // rows above. While words still extend below the view, count both ends once.
+    for (words, above, shows, warns) in [
+        (202., 0., false, false),
+        (202., 2., false, false),
+        (202., 18., true, false),
+        (202., 16., true, true),
+        (200., 3., true, true),
+        (216., 8., true, true),
+        (216., 0., true, true),
+    ] {
+        handles.0.set_offset(gpui::point(px(0.), px(-above)));
+        let (bar, _) = look(&mut shell, Kind::Writing, words, 200., false);
+        let said = format!("{words} px with {above} px above the view");
+        assert_eq!(-handles.0.offset().y, px(above), "{said}");
+        assert_eq!(bar, shows, "{said}");
+        assert_eq!(shell.has_target("Reading area"), shows, "Tab: {said}");
+        layout::begin();
+        shell.update_and_notify(|_| {});
+        let found = layout::faults("note", &layout::take(false), "");
+        let expected = if warns {
+            vec!["new: note bar foot"]
+        } else {
+            vec![]
+        };
+        assert_eq!(found, expected, "{said}");
     }
     // The room for a result is empty space too.
     for kind in [Kind::Column, Kind::Writing, Kind::Uniform, Kind::Measured] {
