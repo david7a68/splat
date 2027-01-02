@@ -2948,7 +2948,8 @@ to update path links after a move by hand. The help of each folder starts with w
 
 **Session folder.** Check the setting the DM edited against the current campaign file before saving
 or moving. If it changed, name the file and the saved path. Keep the typed path. `Review saved folder`
-opens that folder and asks again about its files. `Discard` opens it and drops the typed path. Neither
+opens that folder and asks again about its files. If it fails, keep the typed path and the review
+button with the reason. Check the saved path again on each press. `Discard` opens it and drops the typed path. Neither
 choice writes the setting. Change the field, Session list and Timeline together. When a switch has to
 wait for other work, keep the edit, name the active folder and say why. If Splat cannot read the
 setting or open its folder, Discard restores the active folder in the field. Explain why and offer
@@ -2956,7 +2957,9 @@ setting or open its folder, Discard restores the active folder in the field. Exp
 Retry reads the current setting and opens its folder without moving files or saving the setting.
 If it fails or has to wait, keep the reason and the retry action. A new edit ends the offer.
 If the old folder is missing, the DM can save its existing
-new location without moving anything. A read error does not mean the folder is missing.
+new location without moving anything. Keep New session and Details drafts available while the folder
+is missing. They can be edited or discarded. Saving waits for the folder. Reconnect Details by
+session ID and keep the draft if the session is absent. A read error does not mean the folder is missing.
 
 **Files that a change leaves behind.** Name both paths and count files and symbolic links separately in
 the session folder. Check the files again on either choice. If they changed, ask again even when
@@ -5048,7 +5051,8 @@ even after they scroll out of view (`Use 2 numbered notes as sessions`). Splat w
   before it goes along. A file that changed after that read takes no part: Splat says why, and offers
   `Use the rest as sessions`. This retries only files left from that review. If a repair changes a number,
   title or date, show the file and the new values before the DM tries again. Keep the button after another
-  failed attempt while files remain. If only new or renamed numbered notes remain, explain that
+  failed attempt while files remain. If only new or renamed numbered notes remain, name the first
+  skipped file even when the retry imported other notes. Explain that
   reviewing them takes one Undo per import before editing. Name `Undo use as sessions` and warn
   that Ctrl+Z also takes back intervening changes. Never include a new path in a retry.
   When a file stops the change, a retry, Undo or Redo, name it with its path in the session folder.
@@ -5097,8 +5101,11 @@ a recording opens there too. The date takes `YYYY-MM-DD`, `today` or a day and a
 the DM changes the date, the line of **Last time** gives the day in full. When the form cannot be saved, that line
 says why. It has its room also in the first session, so nothing moves. The file keeps `YYYY-MM-DD`, and a refused
 save keeps the words that the DM typed. Splat guesses nothing in a date that stands in the file. Up and Down step
-one day. **Save session**, Enter and Ctrl+S in a field save all three. Escape and **Cancel** discard the
-changes, so that no later **Rename…** opens with old words. Their Undo stays until the DM changes a field again.
+one day. **Save session**, Enter and Ctrl+S in a field save all three. **Cancel** discards the changes.
+Escape does the same while the session is open. If the note or folder is unavailable, Escape keeps the
+changes in Drafts. Undo of a discard stays until the DM changes a field again. It opens the original
+session with its details. If the session is missing, restore the form and wait for that session to
+return before saving. If another note needs a decision first, keep Undo available.
 Another page, another session and a restart keep the changes. The note saves on its own: while the form is open,
 its state says `Note saved`. A save is one act on the note: the details and the heading that Splat wrote change
 together. `Renamed “<old>” to “<new>”.`, with the new date when that changed too, has an Undo and a Redo. The Undo
@@ -5114,6 +5121,9 @@ creates the note from the template as it is on disk and puts the caret in it. Es
 edit, **Discard** takes the place of **Cancel** and has an Undo. While the first session waits,
 **Continue session draft…** opens the same draft as Ctrl+N on the empty Session page.
 Its menu, the DM screen, Timeline and the Notes panel use that name too.
+When another campaign claims the session folder, show **Edit session folder** in place of
+**New session**. From another page, **Check session folder** opens Session for repair. Keep
+existing drafts available and let the DM create sessions when only a subfolder is affected.
 
 **Left panel.** One control has two buttons: the icon shows or hides the panel (Ctrl+Shift+\\), and the menu
 chooses its view. The menu names the open view, and says **Panel** while the panel is closed. The view and its
@@ -5254,7 +5264,9 @@ While Campaign locks the session folder, an available link to it says **View ses
 Only **Edit session folder** puts the keyboard in the field.
 When the folder disappears with the note, name the folder to restore. Keep the destination locked and offer
 **Copy my draft** and **Try to save again**. Retry and Ctrl+S check the original file before
-writing. If it changed, show the two versions for a choice. Only the same campaign
+writing. If a missing draft and its folder need the same repair, give the reason once on Session.
+Keep the file path, the effect of saving a new file and any separate write error.
+If the file changed, show the two versions for a choice. Only the same campaign
 and folder keep their session rows. If the first scan fails, the DM screen and Timeline offer
 no sessions from the previous campaign. When the folder becomes readable, return to the active
 Scene if its session is available. Otherwise open the usual session. Keep a choice the DM has

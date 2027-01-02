@@ -2438,6 +2438,40 @@ fn resume_the_chosen_session_form() {
     let mill = shell.selected_session();
     new_session(&mut shell, "Ford");
     let ford = shell.selected_session();
+    let ford_file = session_file(&mut shell);
+    let original = shell.session_named("Mill").unwrap();
+    let date = "2026-04-10";
+    shell.open_session(mill);
+    shell.replace_in("Edit date", date);
+    shell.click("Cancel");
+    shell.open_session(ford);
+    shell.end_of_note();
+    shell.type_text("Follow the river.");
+    shell.click("id:session-actions-button");
+    shell.press("escape");
+    shell.press("ctrl-z");
+    assert_eq!(shell.selected_session(), ford, "the first press asks");
+    shell.press("ctrl-z");
+    assert_eq!(shell.selected_session(), mill, "Undo opens the owner");
+    shell.expect_no_target("Session template", "Details edits the existing session");
+    shell.expect_focus("Session title");
+    assert_eq!(shell.session_form().date, date);
+    shell.press("escape");
+    shell.click("Edit date");
+    assert_eq!(
+        shell.session_form().date,
+        original.date,
+        "Escape cancels Details"
+    );
+    shell.press("escape");
+    shell.click("Undo discard of details for Session 1: Mill");
+    shell.click("Save session");
+    assert_eq!(shell.session_named("Mill").unwrap().date, date);
+    assert!(
+        std::fs::read_to_string(&ford_file)
+            .unwrap()
+            .ends_with("Follow the river.")
+    );
     // Another session takes the page, and the form of Mill keeps its words.
     shell.open_session(mill);
     shell.click("Edit date");
@@ -2462,6 +2496,18 @@ fn resume_the_chosen_session_form() {
     assert_eq!(form(&mut shell), ("Mill".into(), "2026-05-01".into()));
     shell.open_draft("Towers · Session");
     assert_eq!(form(&mut shell).0, "Towers");
+
+    // Sync removes the note while its details are open. Escape keeps the draft.
+    shell.open_draft("Session 1: Mill · Details · Session");
+    std::fs::remove_file(original.path).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.check_files());
+    assert!(shell.session_named("Mill").is_none());
+    shell.click("Date");
+    shell.press("escape");
+    assert!(shell.read_app(|app| app.sessions.form.is_none()));
+    shell.open_draft("Session 1: Mill · Details · Session");
+    assert_eq!(shell.session_form().owner(), mill);
+    assert_eq!(shell.session_form().date, "2026-05-01");
 }
 
 fn choose_session_folder(shell: &mut Shell, folder: &str) {
@@ -2508,21 +2554,55 @@ fn a_synced_campaign_claims_the_sessions_parent() {
     shell.expect_contains("No session notes found");
     shell.expect_unclipped("Edit session folder");
     shell.capture("session-folder-owner__claimed__960x640");
+    shell.expect_no_target(
+        "New session",
+        "the whole destination belongs to another campaign",
+    );
+    shell.press("ctrl-n");
+    shell.expect_no_target("Create session", "the keyboard checks the same folder");
+    shell.click("DM screen");
+    shell.press("ctrl-n");
+    shell.expect_unclipped("Edit session folder");
+    shell.expect_no_target(
+        "Create session",
+        "start outside Session also checks the destination",
+    );
     shell.refresh_sessions();
     shell.expect_contains(reason);
-    std::fs::remove_file(manifest).unwrap();
+    std::fs::remove_file(&manifest).unwrap();
     shell.refresh_sessions();
     assert_eq!(shell.session_named(TITLE), Some(note));
     assert!(!shell.has_text(|words| words.contains(reason)));
     shell.press("ctrl-n");
     shell.expect_unclipped("Create session");
+    shell.type_text("Still mine");
+    std::fs::write(
+        &manifest,
+        crate::library::note_text("Other", "campaign", Some("other")),
+    )
+    .unwrap();
+    shell.refresh_sessions();
+    shell.expect_contains(reason);
+    shell.press("enter");
+    assert_eq!(shell.session_form().title, "Still mine");
+    assert!(shell.read_app(|app| app.sessions.form_ready(None).is_err()));
+    shell.press("escape ctrl-n");
+    assert_eq!(shell.session_form().title, "Still mine");
+    std::fs::remove_file(manifest).unwrap();
+    shell.refresh_sessions();
+    assert!(shell.read_app(|app| app.sessions.form_ready(None).is_ok()));
+}
 
-    // A separate folder changes hands before the first save sees the missing note.
+/// A separate folder changes hands before the first save sees the missing note.
+#[test]
+fn a_synced_campaign_claims_a_missing_notes_folder() {
     let mut shell = Shell::sized("session-external-owner", Seed::Campaign, SMALL.0, SMALL.1);
     let outside = shell.campaign().path.with_file_name("North Coast");
     choose_session_folder(&mut shell, outside.to_str().unwrap());
-    new_session_on_page(&mut shell, TITLE);
-    let note = shell.session_named(TITLE).unwrap();
+    // A wrapped title keeps the last line below the fold even with one warning.
+    let title = "Ash on the Road from the Northern Watch to the Last Bridge over the River of Glass and the Western Pass";
+    new_session_on_page(&mut shell, title);
+    let note = shell.session_named(title).unwrap();
     let manifest = outside.join("Campaign.md");
     let theirs = crate::library::note_text("Other", "campaign", Some("other"));
     shell.end_of_note();
@@ -2540,6 +2620,14 @@ fn a_synced_campaign_claims_the_sessions_parent() {
         caret.top() >= frame.top() && caret.bottom() <= frame.bottom(),
         "the first save keeps the typed line in view: {caret:?} in {frame:?}"
     );
+    let once = |shell: &mut Shell, words: &str| {
+        let count: usize = shell
+            .visible_words()
+            .map(|line| line.matches(words).count())
+            .sum();
+        assert_eq!(count, 1, "show {words} once");
+    };
+    once(&mut shell, "Campaign.md belongs to another campaign.");
     let mine = note_words(&mut shell);
     assert!(mine.ends_with("Beyond the pass."));
     shell.expect_unclipped("Discard");
@@ -2570,6 +2658,8 @@ fn a_synced_campaign_claims_the_sessions_parent() {
     shell.update_and_notify(|root| root.app.sessions.check_files());
     shell.expect_contains(gone);
     shell.capture("session-external-owner__gone__960x640");
+    once(&mut shell, "Restore");
+    shell.expect_contains("Saving a new file creates a new session");
     expect_folder_warning(&mut shell, &outside);
     shell.expect_no_target("Edit session folder", "the draft locks the folder");
     shell.expect_unclipped("View session folder settings");
@@ -2600,6 +2690,10 @@ fn a_synced_campaign_claims_the_sessions_parent() {
     std::fs::create_dir(&outside).unwrap();
     claim(&mut shell);
     shell.capture("session-external-owner__returned-claimed__960x640");
+    once(&mut shell, "Campaign.md belongs to another campaign.");
+    shell.expect_contains(&format!("creates a new session at “{file}”"));
+    let save = shell.expect_unclipped("Save my draft as a new file");
+    shell.hint_at(save.center(), "Cannot save a new file.");
     shell.expect_contains(&format!("{file}: Campaign.md belongs to another campaign."));
     assert!(!shell.has_text(|words| words.contains(gone)));
     shell.expect_note(&mine, "the folder came back under another campaign");
@@ -2637,7 +2731,10 @@ fn a_synced_campaign_claims_the_sessions_parent() {
     std::fs::rename(&aside, &outside).unwrap();
     shell.update_and_notify(|root| root.app.sessions.check_files());
     shell.expect_contains("North Coast: Campaign.md belongs to another campaign.");
+    let save = shell.expect_unclipped("Save my draft as a new file");
+    shell.hint_at(save.center(), "Cannot save a new file.");
     shell.expect_contains(&format!("{file}: Campaign.md belongs to another campaign."));
+    shell.click("Note text");
     repair(&mut shell);
     assert!(!shell.has_text(|words| words.contains(gone)));
     shell.expect_note(&mine, "the campaign folder was repaired");
@@ -2658,7 +2755,7 @@ fn a_synced_campaign_claims_the_sessions_parent() {
     shell.expect_contains("Disk is full.");
     assert!(!note.path.exists());
     shell.click("Save my draft as a new file");
-    assert_ne!(shell.session_named(TITLE).unwrap().id, note.id);
+    assert_ne!(shell.session_named(title).unwrap().id, note.id);
     assert!(
         std::fs::read_to_string(&note.path)
             .unwrap()
@@ -2748,6 +2845,74 @@ fn a_session_folder_can_move_while_typing() {
 }
 
 #[test]
+fn reconnect_a_folder_with_open_and_parked_session_forms() {
+    use std::fs;
+    let views = crate::gui::harness::layouts("session-offline-forms", Seed::Campaign, |shell| {
+        let folder = shell
+            .campaign()
+            .path
+            .with_file_name("NorthCoast".repeat(16));
+        let away = folder.with_file_name("Moved");
+        choose_session_folder(shell, folder.to_str().unwrap());
+        shell.click("Session");
+        fixture_session(shell, "Mill");
+        let mill = shell.selected_session();
+        let file = session_file(shell);
+        let before = fs::read(&file).unwrap();
+        shell.replace_in("Edit date", "2026-06-07");
+        shell.open_session(None);
+        shell.press("ctrl-n");
+        shell.fixture_text("Watchtower");
+        shell.update_and_notify(|root| root.checkpoint());
+        fs::rename(&folder, &away).unwrap();
+        shell.update_and_notify(|root| root.app.sessions.check_files());
+        shell.expect_unclipped("Session title");
+        let (_, warning) = expect_folder_warning(shell, &folder);
+        shell.capture_layout("session-offline-new");
+        shell.click("Session title");
+        shell.press("enter");
+        assert_eq!(shell.session_form().title, "Watchtower");
+        shell.open_draft("Session 1: Mill · Details · Session");
+        shell.expect_unclipped("Date");
+        shell.expect_no_target("Session template", "this is a saved session");
+        shell.capture_layout("session-offline-details");
+        shell.click("Date");
+        shell.press("enter");
+        assert_eq!(shell.session_form().date, "2026-06-07");
+        shell.open_draft("Watchtower · Session");
+        assert_eq!(shell.session_form().title, "Watchtower");
+        assert!(!folder.exists(), "neither Enter recreated the old folder");
+        let moved = away.join(file.file_name().unwrap());
+        assert_eq!(fs::read(&moved).unwrap(), before);
+        shell.click("Edit session folder");
+        shell.replace_in("id:session_folder", away.to_str().unwrap());
+        shell.press("ctrl-s");
+        assert!(shell.read_app(|app| app.sessions.note_folder() == Some(away.as_path())));
+        shell.click("Session");
+        assert_eq!(shell.session_form().title, "Watchtower");
+        assert!(shell.session_named("Watchtower").is_none());
+        shell.open_draft("Session 1: Mill · Details · Session");
+        assert_eq!(shell.selected_session(), mill);
+        assert_eq!(shell.session_form().date, "2026-06-07");
+        assert_eq!(fs::read(&moved).unwrap(), before);
+        shell.click("Save session");
+        assert_eq!(shell.session_named("Mill").unwrap().date, "2026-06-07");
+        shell.open_draft("Watchtower · Session");
+        shell.click("Create session");
+        assert!(
+            shell
+                .session_named("Watchtower")
+                .unwrap()
+                .path
+                .starts_with(&away)
+        );
+        warning.size
+    });
+    assert!(views.desktop.width > views.narrow.width);
+    assert!(views.desktop.height < views.narrow.height);
+}
+
+#[test]
 fn session_folder_warning_layout() {
     let views = crate::gui::harness::layouts("session-folder-warning", Seed::Campaign, |shell| {
         // One folder name wider than a line, with no spaces to break at.
@@ -2784,6 +2949,27 @@ fn session_folder_warning_layout() {
         shell.expect_unclipped(&warning);
         shell.expect_words(&warning);
         shell.capture_layout("session-folder-link");
+        shell.click("Session");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(
+            outside.join("Campaign.md"),
+            crate::library::note_text("Other", "campaign", Some("other")),
+        )
+        .unwrap();
+        shell.update_and_notify(|root| root.app.sessions.check_files());
+        shell.expect_unclipped("Copy my draft");
+        shell.expect_unclipped("Save my draft as a new file");
+        shell.expect_unclipped("Discard");
+        shell.expect_contains("creates a new session at");
+        shell.capture_layout("session-folder-claimed");
+        shell.click("Discard");
+        shell.open_session(None);
+        shell.expect_unclipped("Edit session folder");
+        shell.expect_no_target(
+            "New session",
+            "repair this destination before creating a note",
+        );
+        shell.capture_layout("session-folder-repair");
         (text.size, save.top() - edit.bottom())
     });
     let words = views.map(|(size, _)| *size);
@@ -5264,6 +5450,7 @@ fn session_delete_and_undo() {
     shell.expect_contains("No session notes found");
     shell.expect_contains("Give your user account permission to read it.");
     shell.capture("session-delete__04-folder-not-read__1200x800");
+    shell.expect_unclipped("New session");
     std::fs::remove_dir(&shut).unwrap();
     shell.refresh_sessions();
     shell.expect_contains("No session notes yet");

@@ -731,6 +731,20 @@ fn review_the_new_session_folder_before_moving_its_files() {
             );
         });
     };
+    // Keep the typed choice while the saved folder is still on its way.
+    shell.scroll_into_view("Save without moving");
+    shell.click("Save without moving");
+    shell.scroll_into_view("Review saved folder");
+    shell.click("Review saved folder");
+    shell.expect_contains("Cannot switch to Pending.");
+    shell.expect_target("Review saved folder", "retry without dropping Elsewhere");
+    shell.expect_no_target(
+        "Move files and save",
+        "Nights is no longer the saved folder",
+    );
+    shell.expect_no_target("Save without moving", "review Pending first");
+    assert!(shell.read_app(|app| app.sessions.typed_folder() == "Elsewhere"));
+    unchanged();
     shell.scroll_into_view("id:session-folder-discard");
     shell.click("id:session-folder-discard");
     assert!(shell.read_app(|app| app.blocked_switch().is_none()));

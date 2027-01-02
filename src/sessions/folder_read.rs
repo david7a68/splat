@@ -96,6 +96,16 @@ impl Known {
     }
 }
 
+/// Refusal of the destination itself blocks new sessions. A failed listing
+/// below it affects only the notes in that directory.
+#[derive(Default, PartialEq)]
+enum Unlisted {
+    #[default]
+    None,
+    Root(String),
+    Children(Vec<String>),
+}
+
 #[derive(Default)]
 pub struct SessionFolder {
     campaign: Option<Campaign>,
@@ -109,7 +119,7 @@ pub struct SessionFolder {
     notes: Vec<Note>,
     unreadable: Vec<Unreadable>,
     /// Why Splat could not list a folder in the session folder.
-    unlisted: Vec<String>,
+    unlisted: Unlisted,
     /// Splat could not read a note, here or in a folder below.
     any_unread: bool,
     old_notes: OldNotes,
@@ -213,10 +223,15 @@ impl SessionFolder {
             Err((folder, error)) => unlisted.push(FileFault::read(&folder, &error).message()),
         });
         // At the root the refusal names only the manifest.
-        unlisted.extend(refused.map(|why| match at_root {
-            true => format!("{}: {why}", splat_content::file_fault::shown(folder)),
-            false => why,
-        }));
+        let unlisted = match refused {
+            Some(why) if at_root => Unlisted::Root(format!(
+                "{}: {why}",
+                splat_content::file_fault::shown(folder)
+            )),
+            Some(why) => Unlisted::Root(why),
+            None if unlisted.is_empty() => Unlisted::None,
+            None => Unlisted::Children(unlisted),
+        };
         changed |= self.unlisted != unlisted;
         self.unlisted = unlisted;
         for path in paths {
@@ -363,7 +378,7 @@ impl SessionFolder {
         }
         self.unreadable.sort();
         let unread = |file: &Kept| file.found.broken || !file.found.text;
-        self.any_unread = !self.unlisted.is_empty() || self.files.values().any(unread);
+        self.any_unread = !self.unlisted().is_empty() || self.files.values().any(unread);
         let plain = self
             .files
             .iter()
@@ -470,7 +485,18 @@ impl SessionFolder {
     }
 
     pub fn unlisted(&self) -> &[String] {
-        &self.unlisted
+        match &self.unlisted {
+            Unlisted::None => &[],
+            Unlisted::Root(why) => std::slice::from_ref(why),
+            Unlisted::Children(folders) => folders,
+        }
+    }
+
+    pub(super) fn root_refusal(&self) -> Option<&str> {
+        match &self.unlisted {
+            Unlisted::Root(why) => Some(why),
+            _ => None,
+        }
     }
 
     pub fn any_unread(&self) -> bool {
