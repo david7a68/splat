@@ -2071,11 +2071,10 @@ impl Library {
                     return;
                 }
                 let open = campaigns.open_at();
-                let saved = choice.written_row();
-                let redo = design::acts::Redo::retry(saved.clone());
+                let redo = design::acts::Redo::retry(choice.written_row());
                 let swap = self.undoes(vec![choice.file()], move |library, campaigns| {
                     campaigns.still_open(&open)?;
-                    choice.swap_current(campaigns, chosen.as_ref(), &saved)?;
+                    choice.swap_current(campaigns)?;
                     library.wrote();
                     Ok(())
                 });

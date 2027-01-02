@@ -4153,6 +4153,84 @@ fn namesake_rules_and_packages_keep_their_places_in_history() {
 
 #[test]
 fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
+    // Undo of the whole package restores an individual choice. Sync can
+    // duplicate that file before the Library hears about it.
+    {
+        let mut bench = Bench::new(&["Ash Scout"]);
+        let wolf = "Ash Wolf.md";
+        let text = note_text("Ash Wolf", "creature", None);
+        let id = note_id(&text).unwrap();
+        bench.write(wolf, &text);
+        bench.watch();
+        bench.open(wolf);
+        bench.choose();
+        bench.frame();
+        let campaign = bench.campaign.path.join("Campaign.md");
+        let read = || fs::read_to_string(&campaign).unwrap();
+        let individual = read();
+        let signed = format!("[[Ash Wolf|Ash Wolf]] %% splat id={id} %%");
+        assert!(individual.contains(&format!("  - Only: {signed}\n")));
+        let loaded = bench.library.loaded.as_ref().unwrap();
+        assert!(loaded.chose(bench.at(wolf)));
+        assert!(!loaded.chose(bench.at("Ash Scout.md")));
+
+        bench.library.choose_scope(Scope::Package(bench.module.id));
+        bench.frame();
+        assert!(bench.library.open_about());
+        let about = bench.library.selected().unwrap();
+        assert_eq!(
+            bench.library.choose_label(about, &bench.campaigns),
+            Some("Use whole package now")
+        );
+        bench.choose();
+        bench.frame();
+        let whole = read();
+        assert_eq!(
+            whole,
+            individual.replace(&format!("  - Only: {signed}\n"), "")
+        );
+        let step = bench
+            .library
+            .acts
+            .next(false)
+            .expect("Undo whole package")
+            .id;
+        let undo = |bench: &mut Bench| {
+            design::acts::undo(bench as &mut World, |desk| &mut desk.library().0.acts, step)
+        };
+        let prose = "\nWe meet on Sunday.\n";
+        fs::write(&campaign, format!("{whole}{prose}")).unwrap();
+        let copy = "Ash Wolf (conflict).md";
+        bench.write(copy, &text);
+        let files = bench.files();
+        let refused = undo(&mut bench);
+        assert_eq!(
+            read(),
+            format!("{whole}{prose}"),
+            "Undo restored a disputed Wolf"
+        );
+        let why = refused.expect("Undo must check the individual choice");
+        assert!(why.contains(wolf), "{why}");
+        assert_eq!(bench.files(), files);
+
+        fs::remove_file(bench.file(copy)).unwrap();
+        assert_eq!(undo(&mut bench), None);
+        assert_eq!(read(), format!("{individual}{prose}"));
+        assert_eq!(bench.read(wolf), text);
+        bench.frame();
+        let loaded = bench.library.loaded.as_ref().unwrap();
+        assert!(loaded.chose(bench.at(wolf)));
+        assert!(!loaded.chose(bench.at("Ash Scout.md")));
+
+        // Redo removes the disputed link. Only restoring it needs a check.
+        bench.write(copy, &text);
+        assert_eq!(bench.history(true), None);
+        assert_eq!(read(), format!("{whole}{prose}"));
+        assert!(bench.history(false).is_some_and(|why| why.contains(wolf)));
+        assert_eq!(read(), format!("{whole}{prose}"));
+        assert_eq!(bench.files(), files);
+    }
+
     let mut bench = Bench::new(&["Ash"]);
     bench.write("Wolf.md", note_text("Wolf", "creature", None));
     let fight = bench.campaign.path.join("Bridge.md");

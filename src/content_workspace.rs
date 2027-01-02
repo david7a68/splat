@@ -1337,22 +1337,47 @@ impl Campaigns {
             .ok_or("This package is no longer in Splat.")?;
         if let Some(entry) = entry {
             let (document, catalogue) = entry.checked(&campaign, self.modules(), package)?;
-            return document.take(
+            let mut write = document.take(
                 (Some(package), &module.name),
                 Take::Also(entry.id),
                 catalogue.links(),
                 &catalogue.package_names(),
-            );
+            )?;
+            write.row[1]
+                .links
+                .push((EntryRef::id(entry.id), entry.clone()));
+            return Ok(write);
         }
         let document = CampaignDocument::load(&campaign)?;
         let folder = content::read_folder(&module.path)?;
         let entries = content::formats::Readable::new(&folder.entries);
-        document.take(
-            (Some(package), &module.name),
-            Take::All,
-            &entries,
-            &self.package_names(),
-        )
+        let names = self.package_names();
+        // Keep just the individual links displaced by this task. Other
+        // packages and dependencies are not choices this Undo can restore.
+        let mut displaced = Vec::new();
+        for task in document.choices(&names) {
+            if task.package.id == Some(package)
+                && let Selection::Selected { entries: links } = task.selection
+            {
+                for link in links {
+                    let id = match link.target() {
+                        (Some(id), _, _) => Some(id),
+                        (_, Some(key), _) => entries.identity(key),
+                        _ => link
+                            .link
+                            .as_deref()
+                            .and_then(|raw| entries.resolve(raw, |_| true).ok()),
+                    };
+                    if let Some(entry) = id.and_then(|id| entries.entry(id)) {
+                        displaced.push((link, PackageEntry::of(entry)));
+                    }
+                }
+            }
+        }
+        let mut write =
+            document.take((Some(package), &module.name), Take::All, &entries, &names)?;
+        write.row[0].links = displaced;
+        Ok(write)
     }
 
     /// The names of the packages for one act, from the package files as they are now.
@@ -1362,7 +1387,7 @@ impl Campaigns {
 }
 
 /// The identity of a single choice. Changes to the entry’s body do not move it.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct PackageEntry {
     pub id: Uuid,
     kind: String,
@@ -1384,14 +1409,22 @@ impl PackageEntry {
         modules: &[Module],
         package: Uuid,
     ) -> Result<(CampaignDocument, Arc<Catalogue>), String> {
+        let (document, catalogue) = Self::read_owner(campaign, modules, package)?;
+        self.check_in(&catalogue, package)?;
+        Ok((document, catalogue))
+    }
+
+    fn read_owner(
+        campaign: &Campaign,
+        modules: &[Module],
+        package: Uuid,
+    ) -> Result<(CampaignDocument, Arc<Catalogue>), String> {
         modules
             .iter()
             .find(|module| module.id == package)
             .ok_or("This package is no longer in Splat.")?
             .check_entry_owner()?;
-        let (document, catalogue) = Catalogue::load_with_document(modules, campaign)?;
-        self.check_in(&catalogue, package)?;
-        Ok((document, catalogue))
+        Catalogue::load_with_document(modules, campaign)
     }
 
     /// Check all entries of one choice against the same fresh catalogue.
@@ -3623,7 +3656,10 @@ impl CampaignDocument {
             package: (package.0, package.1.to_owned()),
             registered: names.registered.clone(),
             text,
-            row,
+            row: row.map(|text| ChoiceRow {
+                text,
+                links: Vec::new(),
+            }),
         };
         let mut files = Vec::new();
         if write.changed() {
@@ -4913,7 +4949,8 @@ impl Made {
         if let EntryUse::Active(_, Some(choice)) = &self.usage {
             let now = CampaignDocument::read(&choice.campaign, &choice.path)?;
             let [before, after] = &choice.row;
-            let edit = choice.replace_row(now, &campaigns.package_names(), [before, after])?;
+            let edit =
+                choice.replace_row(now, &campaigns.package_names(), [&before.text, &after.text])?;
             let pending = PendingEdits::new(vec![edit])?;
             files.extend(pending.changes.into_iter().map(|row| Change {
                 path: row.path,
@@ -4950,7 +4987,14 @@ pub struct ChoiceWrite {
     registered: Vec<Registered>,
     /// The file as the act left it.
     pub text: String,
-    row: [String; 2],
+    row: [ChoiceRow; 2],
+}
+
+/// A Library choice keeps the entries to check with the words that restore them.
+#[derive(Clone, Debug)]
+struct ChoiceRow {
+    text: String,
+    links: Vec<(EntryRef, PackageEntry)>,
 }
 
 impl ChoiceWrite {
@@ -4959,7 +5003,7 @@ impl ChoiceWrite {
     }
 
     pub fn changed(&self) -> bool {
-        self.row[0] != self.row[1]
+        self.row[0].text != self.row[1].text
     }
 
     /// Put the task of this one package back. Everything else in the file stays as it is now.
@@ -4970,7 +5014,7 @@ impl ChoiceWrite {
 
     fn undone_in(&self, now: CampaignDocument, names: &PackageNames) -> Result<FileEdit, String> {
         let [before, after] = &self.row;
-        self.replace_row(now, names, [after, before])
+        self.replace_row(now, names, [&after.text, &before.text])
     }
 
     fn replace_row(
@@ -4992,24 +5036,26 @@ impl ChoiceWrite {
 
     /// Only this package row belongs to the choice. Keep its words for a refused Redo.
     pub fn written_row(&self) -> Arc<str> {
-        Arc::from(self.row[1].as_str())
+        Arc::from(self.row[1].text.as_str())
     }
 
-    pub fn swap_current(
-        &mut self,
-        campaigns: &Campaigns,
-        chosen: Option<&PackageEntry>,
-        saved: &str,
-    ) -> Result<(), String> {
-        // The rows exchange places only after a successful write. Check a single
-        // entry when restoring its choice, never when removing the broken link.
-        if self.row[0] == saved
-            && let Some(entry) = chosen
-        {
+    pub fn swap_current(&mut self, campaigns: &Campaigns) -> Result<(), String> {
+        let links = &self.row[0].links;
+        if !links.is_empty() {
             let package = self.package.0.ok_or("This choice has no package ID.")?;
-            let (now, catalogue) = entry.checked(&self.campaign, campaigns.modules(), package)?;
+            let (now, catalogue) =
+                PackageEntry::read_owner(&self.campaign, campaigns.modules(), package)?;
             if self.path != now.path {
                 return Err("The campaign file moved. Check the package choice again.".into());
+            }
+            for (link, entry) in links {
+                entry.check_in(&catalogue, package)?;
+                if link.id.is_none() && catalogue.resolve_ref(link).ok() != Some(entry.id) {
+                    return Err(format!(
+                        "Check {} in Library. Its link changed.",
+                        entry.path
+                    ));
+                }
             }
             return self.swap(now, &catalogue.package_names());
         }
