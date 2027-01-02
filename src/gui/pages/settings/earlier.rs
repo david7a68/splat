@@ -55,10 +55,9 @@ pub(crate) struct State {
     answered: Option<Question>,
     finding: Option<(Question, Receiver<Found>)>,
     fault: Option<String>,
-    /// The key of the open place, and the version that the DM stepped to.
-    open: Option<SharedString>,
-    version: Option<Id>,
-    /// Where those two are in `places`. Each move and each answer finds them once.
+    /// What the DM reads: the key of its place, and its version. Only `go` and a new search set it.
+    open: Option<(SharedString, Id)>,
+    /// Where that is in `places`.
     at: (usize, usize),
     /// In a narrow page the reader has the place of the list.
     narrow: bool,
@@ -88,32 +87,33 @@ impl State {
             let keys = places.iter().map(|place| Some(place.key.clone()));
             keys.collect()
         });
-        self.find_open();
+        let (row, version) = self.find_open();
+        self.go(row, version);
     }
 
-    /// The DM can read what is open. It stays when Splat keeps a version of another file. A fault
-    /// shows no row, and the next answer can have the open one again.
-    fn hold(&mut self) {
+    /// The DM reads this version until a move, another search or its end. It stays when Splat keeps
+    /// a version of another file, and while a fault shows no row.
+    fn go(&mut self, row: usize, version: usize) {
+        self.at = (row, version);
         let open = self.place().zip(self.version());
         let open = open.map(|(place, (version, _))| (place.key.clone(), version.id));
-        if let Some((place, version)) = open {
-            (self.open, self.version) = (Some(place), Some(version));
-        }
+        self.open = open.or(self.open.take());
     }
 
-    /// The first row and the newest version are open until the DM chooses others or new rows come.
-    /// A file with a new name can have another row. Its versions keep their ids.
-    fn find_open(&mut self) {
-        let row = self.open.as_ref().and_then(|key| self.index.row_of(key));
+    /// A file with a new name can have another row. Its versions keep their ids. A version that went
+    /// gives its place to the newest one of its file, else of the first row.
+    fn find_open(&self) -> (usize, usize) {
+        let Some((key, open)) = &self.open else {
+            return (0, 0);
+        };
         let at = |row: usize| {
             let mut versions = self.places.get(row)?.versions.iter();
-            let version = versions.position(|version| Some(version.id) == self.version)?;
-            Some((row, version))
+            Some((row, versions.position(|version| version.id == *open)?))
         };
-        let rows = self.version.map_or(0, |_| self.places.len());
-        let moved = || (0..rows).find_map(at);
-        let found = row.and_then(at).or_else(moved);
-        self.at = found.unwrap_or((row.unwrap_or(0), 0));
+        let row = self.index.row_of(key);
+        let found = row.and_then(at);
+        let found = found.or_else(|| (0..self.places.len()).find_map(at));
+        found.unwrap_or((row.unwrap_or(0), 0))
     }
 
     /// The reader shows this place, and so the results of its file.
@@ -135,8 +135,7 @@ impl State {
     /// Another search starts at its newest version.
     fn search(&mut self, words: String) {
         self.search = words;
-        (self.open, self.version) = (None, None);
-        self.find_open();
+        (self.open, self.at) = (None, (0, 0));
     }
 
     /// The rows of another file, or of all files. The ones from before are not its rows.
@@ -164,18 +163,20 @@ impl State {
             && read == self.version().map(|(version, _)| version.id)
     }
 
-    fn show(&mut self, place: SharedString) {
-        if self.open.as_ref() != Some(&place) {
-            self.version = None;
+    /// The open place keeps its version.
+    fn show(&mut self, place: &SharedString) {
+        if let Some(row) = self.index.row_of(place) {
+            let version = if row == self.at.0 { self.at.1 } else { 0 };
+            self.go(row, version);
         }
-        self.open = Some(place);
         self.reads = true;
-        self.find_open();
     }
 
-    fn step(&mut self, version: Option<Id>) {
-        self.version = version;
-        self.find_open();
+    fn step(&mut self, to: Option<Id>) {
+        let versions = self.place().map(|place| place.versions.iter());
+        if let Some(at) = versions.and_then(|mut all| all.position(|own| Some(own.id) == to)) {
+            self.go(self.at.0, at);
+        }
     }
 }
 
@@ -208,10 +209,6 @@ pub(super) fn poll(root: &mut SplatRoot) {
         match found.try_recv() {
             Err(TryRecvError::Empty) => state.finding = Some((question, found)),
             answer => {
-                let (search, only, ..) = &question;
-                if matches!(&state.answered, Some((was, of, ..)) if (was, of) == (search, only)) {
-                    state.hold();
-                }
                 state.answered = Some(question);
                 let found = match answer {
                     Ok(found) => found.map_err(|fault| fault.message()),
@@ -370,7 +367,7 @@ fn list(root: &mut SplatRoot, narrow: bool, cx: &mut Context<SplatRoot>) -> AnyE
                 let Some(place) = places.get(at) else {
                     return false;
                 };
-                root.pages.settings.earlier.show(place.key.clone());
+                root.pages.settings.earlier.show(&place.key);
                 cx.notify();
                 true
             }
@@ -728,4 +725,131 @@ fn reader(root: &mut SplatRoot, narrow: bool, cx: &mut Context<SplatRoot>) -> An
         .children(back)
         .child(div().flex_1().min_h_0().child(pane.messages(results)))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the history has: each version's number and the name of its file, the newest one last.
+    /// No file has an id, so a new name gives it another row.
+    type Kept = Vec<(i64, &'static str)>;
+
+    fn answer(kept: &Kept) -> Vec<Place> {
+        let version = |&(at, name): &(i64, &str)| Version {
+            id: Id {
+                row: at,
+                print: [0; 32],
+            },
+            at,
+            path: Path::new("/").join(name),
+            draft: String::new(),
+            note: None,
+            why: Why::Replaced,
+            size: 1,
+            line: String::new(),
+            mark: 0..0,
+        };
+        data::places(kept.iter().rev().map(version).collect(), &Owners::default())
+    }
+
+    /// Every order of four events. Only the DM, or a version that goes, changes what is open.
+    #[test]
+    fn no_answer_changes_what_the_dm_reads() {
+        const EVENTS: usize = 10;
+        const STEPS: u32 = 4;
+        for order in 0..EVENTS.pow(STEPS) {
+            let mut kept: Kept = vec![(1, "A"), (2, "B"), (3, "A"), (4, "C"), (5, "B")];
+            let mut state = State::default();
+            state.set_places(answer(&kept));
+            // The version that the DM reads, and the last name of its file that the page showed.
+            // A new search has none until its answer.
+            let mut reads = Some((5, "B"));
+            for step in 0..STEPS {
+                let event = order / EVENTS.pow(step) % EVENTS;
+                let new = 10 + i64::from(step);
+                let mut fault = false;
+                let name_of =
+                    |kept: &Kept, id| kept.iter().find(|(at, _)| *at == id).map(|own| own.1);
+                let newest = kept[kept.len() - 1];
+                let (id, known) = reads.unwrap_or(newest);
+                let file = name_of(&kept, id).unwrap_or(known);
+                match event {
+                    0 => kept.push((new, "C")),
+                    // A save of the open file.
+                    1 => kept.push((new, file)),
+                    // The open file gets another name, or its old one. Another file can take the
+                    // name that it had.
+                    2 | 3 => {
+                        let to = if file == "D" { "A" } else { "D" };
+                        if kept.iter().all(|(_, name)| *name != to) {
+                            for (_, name) in kept.iter_mut().filter(|(_, name)| *name == file) {
+                                *name = to;
+                            }
+                            if event == 3 {
+                                kept.push((new, file));
+                            }
+                        }
+                    }
+                    4 => fault = true,
+                    // The oldest version has its 30 days.
+                    5 if kept.len() > 1 => {
+                        kept.remove(0);
+                    }
+                    // The open version goes.
+                    6 if kept.len() > 1 => kept.retain(|(at, _)| *at != id),
+                    7 => {
+                        // The DM opens the last row. The open one keeps its version.
+                        if let Some(last) = state.places.last().cloned() {
+                            let open = state.place().filter(|open| open.key == last.key);
+                            let open = open.and(state.version()).map(|(version, _)| version.id);
+                            reads = Some((open.unwrap_or(last.versions[0].id).row, ""));
+                            state.show(&last.key);
+                        }
+                    }
+                    8 => {
+                        // The DM goes to the older version.
+                        let at = state.version().map_or(0, |(_, at)| at + 1);
+                        let older = state.place().and_then(|open| open.versions.get(at));
+                        if let Some(older) = older.map(|version| version.id) {
+                            reads = Some((older.row, ""));
+                            state.step(Some(older));
+                        }
+                    }
+                    9 => {
+                        reads = None;
+                        state.search("Another".to_owned());
+                    }
+                    _ => {}
+                }
+                if event < 7 {
+                    state.set_places(if fault { Vec::new() } else { answer(&kept) });
+                }
+                let shown = state.version().map(|(version, _)| version.id.row);
+                if state.places.is_empty() {
+                    assert_eq!(shown, None);
+                    // The version can go while no row shows.
+                    continue;
+                }
+                // A new search starts at the first row. So does a file with no version.
+                let first = kept[kept.len() - 1];
+                let now = match reads {
+                    None => first,
+                    Some((id, known)) => match name_of(&kept, id) {
+                        Some(name) => (id, name),
+                        None => *kept
+                            .iter()
+                            .rev()
+                            .find(|(_, name)| *name == known)
+                            .unwrap_or(&first),
+                    },
+                };
+                // The rows from before the search stay until its answer.
+                if event != 9 {
+                    reads = reads.or((event < 7).then_some(now)).map(|_| now);
+                }
+                assert_eq!(shown, Some(now.0), "{order}: step {step}, {kept:?}");
+            }
+        }
+    }
 }
