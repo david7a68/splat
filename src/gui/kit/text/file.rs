@@ -186,6 +186,26 @@ mod tests {
 
     #[test]
     fn both_series_and_both_years_survive_the_cut() {
+        // A subfolder follows the year. Both parts must fit together.
+        check(
+            &[
+                "Items/bestiary-of-the-marches-2014/East/A.md",
+                "Items/bestiary-of-the-marches-2014/West/A.md",
+                "Items/bestiary-of-the-marches-2024/East/A.md",
+                "Items/bestiary-of-the-marches-2024/West/A.md",
+                "Items/monsters/East/A.md",
+                "Items/monsters/West/A.md",
+            ],
+            14,
+            &[
+                "2014/East/",
+                "2014/West/",
+                "2024/East/",
+                "2024/West/",
+                "monsters/East/",
+                "monsters/West/",
+            ],
+        );
         check(
             &[
                 "Items/bestiary-of-the-marches-2014/A.md",
