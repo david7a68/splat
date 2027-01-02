@@ -533,7 +533,9 @@ pub(super) fn render(
     let fresh = root.pages.screen.fresh.as_ref() == Some(&fresh);
     // In Arrange the keys move or resize the whole tile. Keep its edges in view.
     let moving = arranging && focus.is_focused(window) && window.last_input_was_keyboard();
-    let tile_box = tile_box.when(fresh || moving, |tile| tile.child(kit::results::keep_clear()));
+    let tile_box = tile_box.when(fresh || moving, |tile| {
+        tile.child(kit::results::keep_clear())
+    });
     let tile_box = match slot.titles {
         Some(titles) => {
             let layer = super::arrange::tile_layer(key, &titles[&key.tile], (width, height), cx);
