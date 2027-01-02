@@ -151,6 +151,8 @@ pub struct LinkChoices {
     words: String,
     files: Vec<NoteFile>,
     heading: Option<String>,
+    /// Copies can only be inspected by file. Lookup cannot resolve their shared ID.
+    pub copies: bool,
     pub rows: Vec<(String, Reading)>,
 }
 
@@ -165,7 +167,7 @@ pub struct EntryRow {
     pub at: usize,
     pub name: String,
     pub line: RowLine,
-    /// Which bytes of the final fact matched the search.
+    /// Which bytes of the line of facts matched the search, before its source.
     pub excerpt: Option<std::ops::Range<usize>>,
     /// The value of each column.
     pub cells: Vec<Option<String>>,
@@ -666,28 +668,33 @@ impl Library {
         let mut hover = format!("{}\n{}\n{}", note.name(), line.whole(), note.path);
         // A fault keeps its explanation. A folder has its own place after the excerpt.
         let fault = line.mark.is_some() || note.entry.is_none();
-        // What the search found takes the place of the facts that matter less.
+        // Keep the full facts in the hint. In the row, replace the less important
+        // facts with the match, and tell the renderer exactly which bytes to keep.
         let mut excerpt = None;
-        let words = if let Some((words, hit)) = found.excerpt(at, note) {
+        if let Some((words, hit)) = found.excerpt(at, note) {
             hover = format!("{hover}\n{words}");
-            Some((1, words, Some(hit)))
-        } else {
-            let kept = 1 + usize::from(self.view.section == Section::All);
-            let fact = found.matched_fact(loaded, at);
-            let fact =
-                fact.filter(|(_, value)| !line.parts.iter().any(|fact| fact.contains(value)));
-            fact.map(|(label, value)| (kept, format!("{label}: {value}"), None))
-        };
-        if let Some((kept, words, hit)) = words
-            && !fault
-            && (hit.is_some() || line.folder.is_none())
-        {
-            line.parts.truncate(kept);
-            line.parts.push(words);
-            line.rest.clear();
-            excerpt = hit;
-            if excerpt.is_some() && !line.shared && line.folder.is_none() && !note.has_own_page() {
-                line.source.clear();
+            if !fault {
+                line.parts.truncate(1);
+                excerpt = Some(line.push_match(words, hit));
+                if !line.shared && line.folder.is_none() && !note.has_own_page() {
+                    line.source.clear();
+                }
+            }
+        } else if let Some((label, value, hit)) = found.matched_fact(loaded, at) {
+            let words = format!("{label}: {value}");
+            let shown = line.facts().find(&value);
+            if shown.is_none() {
+                hover = format!("{hover}\n{words}");
+            }
+            if !fault {
+                excerpt = Some(if let Some(start) = shown {
+                    start + hit.start..start + hit.end
+                } else {
+                    line.parts
+                        .truncate(1 + usize::from(self.view.section == Section::All));
+                    let start = words.len() - value.len();
+                    line.push_match(words, start + hit.start..start + hit.end)
+                });
             }
         }
         Some(EntryRow {
@@ -748,15 +755,21 @@ impl Library {
             }
         }
         let notes: Vec<_> = found.into_iter().flatten().collect();
-        let id = |note: &&Note| note.entry.as_ref().map(|entry| entry.id);
-        if notes.windows(2).all(|pair| id(&pair[0]) == id(&pair[1])) {
+        if notes.len() < 2 {
             return;
         }
+        let id = |note: &&Note| note.entry.as_ref().map(|entry| entry.id);
+        let copies = notes.iter().all(|note| id(note) == id(&notes[0]));
         let named: Vec<_> = notes
             .iter()
             .map(|note| {
-                let path = note.owner.root().unwrap_or(Path::new("")).join(&note.path);
-                (format!("{} · {}", note.name(), note.owner.label()), path)
+                let root = note.owner.root().unwrap_or(Path::new(""));
+                let owner = note.owner.label();
+                if copies {
+                    (format!("Inspect {owner} · {}", note.path), root.to_owned())
+                } else {
+                    (format!("{} · {owner}", note.name()), root.join(&note.path))
+                }
             })
             .collect();
         let labels =
@@ -770,6 +783,7 @@ impl Library {
             words,
             files: by_file(files),
             heading,
+            copies,
             rows: rows.collect(),
             source,
         });
@@ -812,8 +826,17 @@ impl Library {
             .entry
             .as_ref()
             .is_some_and(|entry| entry.id == target.id);
-        (same && self.reading().as_ref() == Some(&choices.source) && self.open_link(at))
-            .then_some((target.id, choices.heading))
+        if !same || self.reading().as_ref() != Some(&choices.source) {
+            return None;
+        }
+        if choices.copies {
+            // Inspection needs this exact file and its repair controls in Library.
+            if self.leave_draft_or_refuse() {
+                self.open_beside_search(at);
+            }
+            return None;
+        }
+        self.open_link(at).then_some((target.id, choices.heading))
     }
 
     pub fn note_destination(&self, target: &str, index: &ContentIndex) -> Destination {

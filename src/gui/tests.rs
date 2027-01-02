@@ -1928,6 +1928,13 @@ fn a_side_panel_moves_no_list() {
             assert!(shell.lookup_open());
             let beside = first(shell, id);
             shell.capture_layout(&format!("gpui-list-{slug}-beside"));
+            if state == "Library close names" {
+                let name = shell.target_starting("Bugbear Stalker · ");
+                assert!(name.contains("Languages: Goblin"), "{name}");
+                let row = shell.expect_unclipped(&name);
+                let drawn = shell.drawn_in(row);
+                assert!(drawn.contains("Goblin"), "{drawn}");
+            }
             if state == "Library search" {
                 for item in [
                     "Ammunition of Slaying",

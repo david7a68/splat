@@ -225,6 +225,7 @@ pub fn entry_files<K: Eq + std::hash::Hash>(
 #[derive(Default)]
 struct SameName {
     count: usize,
+    needs_source: bool,
     /// How many can have a draft.
     editable: usize,
     /// The end of the folder of each note that is not the only one of its owner.
@@ -447,11 +448,25 @@ pub struct RowLine {
     pub folder: Option<FileClue>,
     /// Another entry has its name.
     pub shared: bool,
+    /// A folder by itself cannot distinguish namesakes in different sources.
+    pub needs_source: bool,
 }
 
 impl RowLine {
     pub fn facts(&self) -> String {
         self.parts.join(" · ")
+    }
+
+    /// Append a matching passage or fact. Its range is now relative to the whole line.
+    pub fn push_match(
+        &mut self,
+        words: String,
+        hit: std::ops::Range<usize>,
+    ) -> std::ops::Range<usize> {
+        let start: usize = self.parts.iter().map(|part| part.len() + " · ".len()).sum();
+        self.parts.push(words);
+        self.rest.clear();
+        start + hit.start..start + hit.end
     }
 
     pub fn whole(&self) -> String {
@@ -1044,6 +1059,12 @@ impl Loaded {
                 own.entry(note.owner.key()).or_default().push(at);
             }
         }
+        // Repeating one package title takes space from the folders that
+        // distinguish editions. Show the source when the titles differ.
+        let mut sources = own.values().map(|rows| self.notes[rows[0]].owner.source());
+        same.needs_source = sources
+            .next()
+            .is_some_and(|first| sources.any(|name| name != first));
         for notes in own.into_values().filter(|notes| notes.len() > 1) {
             let paths: Vec<_> = notes.iter().map(|&at| &*self.notes[at].path).collect();
             same.ends
@@ -1199,6 +1220,7 @@ impl Loaded {
             source: near.into_iter().chain(source).collect(),
             folder,
             shared: same.count > 1,
+            needs_source: same.needs_source,
         }
     }
 

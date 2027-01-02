@@ -501,6 +501,10 @@ fn duplicates(
     Some(section)
 }
 
+fn choice_id(words: &str) -> ElementId {
+    format!("library-link-choice-{words}").into()
+}
+
 /// The files that one link can mean.
 fn link_choices(
     library: &Library,
@@ -508,16 +512,28 @@ fn link_choices(
     cx: &mut Context<SplatRoot>,
 ) -> Option<impl IntoElement + use<>> {
     let choices = library.link_choices.as_ref()?;
-    let mut line = kit::flex_row().flex_wrap().gap(S);
+    let mut line = kit::v_flex();
+    if choices.copies {
+        line = line.child(kit::Message::new(
+            kit::Tone::Warning,
+            "These files share an ID. Inspect a file to repair the duplicate entry.",
+        ));
+    }
     for (words, target) in &choices.rows {
-        let to = index.map(|index| index.entry_link(target.id, &target.file.1));
-        let (id, target) = (format!("library-link-choice-{words}"), target.clone());
+        let to = index
+            .filter(|_| !choices.copies)
+            .map(|index| index.entry_link(target.id, &target.file.1));
+        let (id, target) = (choice_id(words), target.clone());
         let press = kit::clicked(cx, move |root| {
             if let Some((id, heading)) = root.app.library.choose_link(&target) {
                 land_link(root, id, heading);
             }
         });
-        line = line.child(kit::Link::object(id, words.clone(), to).on_click(press));
+        line = line.child(
+            kit::Link::object(id, words.clone(), to)
+                .wrap()
+                .on_click(press),
+        );
     }
     Some(line)
 }
@@ -652,7 +668,11 @@ fn entry(
     };
     let fixed = comparing.unwrap_or(source);
     let duplicates = duplicates(root, &file, cx);
-    let mut footer = corrections(root, index, cx);
+    let mut footer = Vec::new();
+    if let Some(choices) = link_choices(&root.app.library, index, cx) {
+        footer.push(choices.into_any_element());
+    }
+    footer.extend(corrections(root, index, cx));
     footer.extend(results(root, cx));
     let body = div()
         .w_full()
@@ -660,10 +680,7 @@ fn entry(
         .when_some(context, |view, context| view.key_context(context))
         .child(body);
     let id = format!("library-reader-{:?}-{}", file.0, file.1);
-    let mut pane = kit::Pane::new(id)
-        .header(head)
-        .children(link_choices(&root.app.library, index, cx))
-        .child(body);
+    let mut pane = kit::Pane::new(id).header(head).child(body);
     if let Some(section) = duplicates {
         pane = pane.review(section);
     }
@@ -977,7 +994,7 @@ pub(super) fn follow_note(
     cx: &mut Context<SplatRoot>,
 ) -> impl Fn(&str, &mut Window, &mut gpui::App) + 'static {
     let index = index.cloned();
-    cx.listener(move |root, note: &str, _, cx| {
+    cx.listener(move |root, note: &str, window, cx| {
         let Some(index) = index.as_deref() else {
             return;
         };
@@ -997,6 +1014,10 @@ pub(super) fn follow_note(
                 heading,
             } => {
                 library.offer_links(files, words, heading, index.generation());
+                if let Some((first, _)) = library.link_choices.as_ref().and_then(|c| c.rows.first())
+                {
+                    kit::pane_step::request(choice_id(first), window, cx);
+                }
             }
             Destination::Timeline(ref id) if root.app.timeline.position(id).is_some() => {
                 root.app.lookup.open_destination(&to);

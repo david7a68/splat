@@ -265,19 +265,53 @@ fn sections_list(
     keys.column("library-sections-keys", "Sections", root, rows, window, cx)
 }
 
-/// Keep the first warning in view and fit whole words after it, just as for a search hit.
+/// A hidden menu may cover words on hover, but never a file clue or the
+/// last digit of a value. A match can move as it is cut, unlike plain facts.
+fn words_at_edge(entry: &EntryRow, clear: Pixels, window: &Window) -> bool {
+    let line = &entry.line;
+    if !line.source.is_empty() || line.folder.is_some() || entry.name.contains(char::is_numeric) {
+        return false;
+    }
+    let Some(last) = line
+        .parts
+        .iter()
+        .rposition(|part| part.contains(char::is_numeric))
+    else {
+        return line.mark.is_none();
+    };
+    line.mark.is_none()
+        && entry.excerpt.is_none()
+        && kit::measure::width(window, Type::Small, &line.parts[..=last].join(" · ")) <= clear
+}
+
+/// Keep each warning ahead of the facts. A search hit only replaces facts on a sound entry.
 fn detail_line(entry: &EntryRow, rest: &str, color: gpui::Hsla) -> Div {
-    if entry.line.mark.is_some()
-        && let Some(end) = rest.find(" · ")
-    {
-        kit::text::match_line(Type::Small, color, "", rest, 0..end)
-    } else if let Some(hit) = &entry.excerpt
-        && let Some(words) = entry.line.parts.last()
-        && let Some(label) = rest.strip_suffix(words)
-    {
-        kit::text::match_line(Type::Small, color, label, words, hit.clone())
+    if let Some(mark) = &entry.line.mark {
+        let parts = mark
+            .split(" · ")
+            .chain(entry.line.parts.iter().map(String::as_str))
+            .collect::<Vec<_>>();
+        kit::text::fact_line(Type::Small, color, &parts)
+    } else if let Some(hit) = &entry.excerpt {
+        let label = entry
+            .line
+            .parts
+            .first()
+            .map_or(0, |part| part.len() + " · ".len());
+        let start = if label <= hit.start { label } else { 0 };
+        let (label, words) = rest.split_at(start);
+        kit::text::match_line(
+            Type::Small,
+            color,
+            label,
+            words,
+            hit.start - start..hit.end - start,
+        )
+    } else if entry.line.parts.len() == 1 {
+        // A file error has one cause. The list already drew its icon.
+        kit::text::fact_line(Type::Small, color, &[rest])
     } else {
-        kit::text::one_line(Type::Small, color, rest.to_owned())
+        kit::text::fact_line(Type::Small, color, &entry.line.parts)
     }
 }
 
@@ -314,7 +348,7 @@ fn named(title: Div, mark: Option<impl IntoElement>, entry: &EntryRow) -> Div {
     let line = &entry.line;
     let folder = line.folder.as_ref().filter(|_| line.shared);
     let source = line.source.trim_start_matches(" · ");
-    let sourced = line.shared && folder.is_none();
+    let sourced = line.needs_source || (line.shared && folder.is_none());
     let mut words = line.marked(if sourced { source } else { "" });
     let has_detail = folder.is_some() || !words.is_empty();
     // Without any values, keep the kind from the second line after any warning or source.
@@ -325,16 +359,23 @@ fn named(title: Div, mark: Option<impl IntoElement>, entry: &EntryRow) -> Div {
         words.push_str(&line.facts());
     }
     let beside = (!words.is_empty()).then(|| {
-        let detail = kit::list::detail(&words, |rest, color| detail_line(entry, rest, color));
+        // The table puts its facts in separate cells. Keep only the detail
+        // assembled above, including the source that distinguishes namesakes.
+        let detail = kit::list::detail(&words, |rest, color| {
+            let parts = rest.split(" · ").collect::<Vec<_>>();
+            kit::text::fact_line(Type::Small, color, &parts)
+        });
         if has_detail {
             detail.flex_1()
         } else {
             detail.flex_none()
         }
     });
-    let title = title.when(folder.is_none() && has_detail, |title| {
-        title.flex_none().max_w(relative(0.7))
-    });
+    let source_beside_folder = folder.is_some() && sourced && !source.is_empty();
+    let title = title.when(
+        (folder.is_none() && has_detail) || source_beside_folder,
+        |title| title.flex_none().max_w(relative(0.7)),
+    );
     // A lone kind belongs to the name. Keep the wider gap for a source or a warning.
     let gap = if !has_detail && beside.is_some() && mark.is_none() {
         XS
@@ -342,7 +383,9 @@ fn named(title: Div, mark: Option<impl IntoElement>, entry: &EntryRow) -> Div {
         S
     };
     let name = kit::h_flex().gap(gap).child(title).children(mark);
-    let name = name.children(beside);
+    let name = name
+        .children(beside)
+        .when(source_beside_folder, |name| name.flex_1());
     let Some(folder) = folder else { return name };
     kit::text::file_hint(colors().muted, folder, "", Some(name))
 }
@@ -370,24 +413,48 @@ impl Columns {
         }
     }
 
+    fn button(by: Option<Fact>, sort: Sort, saved_ac: bool) -> kit::Button {
+        let label = by.map_or("Name", |fact| Self::label(fact, saved_ac));
+        let sorted = sort.by == by;
+        let act = if sorted {
+            "Reverse the order of"
+        } else {
+            "Sort by"
+        };
+        let id = ElementId::Name(format!("library-sort-{label}").into());
+        let button = kit::Button::quiet(id, label)
+            .small()
+            .compact()
+            .density(Density::Read)
+            .name(format!("{act} {label}"));
+        match sort.down {
+            _ if !sorted => button,
+            true => button.icon_after(icons::MOVE_DOWN),
+            false => button.icon_after(icons::MOVE_UP),
+        }
+    }
+
     fn new(root: &SplatRoot, gutters: Pixels, width: Pixels, window: &Window) -> Self {
         let library = &root.app.library;
         let saved_ac = root.pages.party.has_fighters();
         let (all, sort) = (library.view.columns(), library.sort());
         let words = |words| kit::measure::width(window, Type::Small, words);
         let arrow = XS + kit::measure::icon_width(window, Type::Body, icons::MOVE_UP);
-        let room = kit::KeyList::menu_row_width(width - gutters) - S * 2.0;
+        let width = width - gutters;
+        let button = |by| Self::button(by, sort, saved_ac).width(window);
         // Item names often end in a price or a bonus.
         let name = match library.view.section {
             Section::Items => px(192.0),
+            // Leave room for the full Max HP heading beside the five usual facts.
+            Section::Creatures => px(112.0),
             _ => px(136.0),
         };
         let fit = |table: bool| {
             let column = |fact: Fact| {
-                let mut heading = words(Self::label(fact, table && saved_ac)) + XS;
                 if !table {
-                    return heading;
+                    return button(Some(fact));
                 }
+                let mut heading = words(Self::label(fact, saved_ac)) + XS;
                 if sort.by == Some(fact) {
                     heading += arrow;
                 }
@@ -397,12 +464,30 @@ impl Columns {
                 let pad = if fact.is_number() { XS } else { px(0.) };
                 heading.max(words(fact.widest()) + pad)
             };
-            let mut room = room - if table { name } else { words("Name") + arrow };
+            // Compact headings can use the space above the row menu and bar.
+            // The first button hangs its left padding in the gutter.
+            let mut room = if table {
+                kit::KeyList::menu_row_width(width) - S * 2.0 - name
+            } else {
+                width - S - FOCUS_WIDTH - (button(None) - XS)
+            };
+            // The compact row uses the same first facts, including the active sort.
+            // Put the others in More sorts until the table can show their values.
+            let count = if table { all.len() } else { facts::IN_LINE };
             let kept: Vec<_> = facts::kept(all, sort.by)
-                .take_while(|fact| {
+                .take(count)
+                .enumerate()
+                .take_while(|(i, fact)| {
                     room -= column(*fact) + S;
-                    room >= px(0.0)
+                    // The table has room beside Name. In a compact list, the
+                    // final heading can replace the menu when all sorts fit.
+                    if table || *i + 1 == all.len() {
+                        room >= Pixels::ZERO
+                    } else {
+                        room >= XS + kit::IconButton::SIZE
+                    }
                 })
+                .map(|(_, fact)| fact)
                 .collect();
             let shown = all.iter().copied().filter(|fact| kept.contains(fact));
             let mut columns: Vec<_> = shown.map(|fact| (fact, column(fact))).collect();
@@ -438,36 +523,32 @@ impl Columns {
     }
 
     /// The names of the columns. A press sorts the list, and one more turns it around.
-    fn headings(&self, cx: &mut Context<SplatRoot>) -> Div {
-        let sort = self.sort;
+    fn headings(&self, all: &[Fact], cx: &mut Context<SplatRoot>) -> Div {
         let heading = |by: Option<Fact>| {
-            let label = by.map_or("Name", |fact| {
-                Self::label(fact, self.table && self.saved_ac)
-            });
-            let sorted = sort.by == by;
-            let act = if sorted {
-                "Reverse the order of"
-            } else {
-                "Sort by"
-            };
-            let id = ElementId::Name(format!("library-sort-{label}").into());
-            let button = kit::Button::quiet(id, label)
-                .small()
-                .compact()
-                .density(Density::Read)
-                .name(format!("{act} {label}"))
-                .on_click(kit::clicked(cx, move |root| root.app.library.sort_by(by)));
-            match sort.down {
-                _ if !sorted => button,
-                true => button.icon_after(icons::MOVE_DOWN),
-                false => button.icon_after(icons::MOVE_UP),
-            }
+            Self::button(by, self.sort, self.saved_ac)
+                .on_click(kit::clicked(cx, move |root| root.app.library.sort_by(by)))
         };
         let name = heading(None);
         let facts = self.facts.iter().map(|&(fact, _)| heading(Some(fact)));
+        let more = (all.len() > self.facts.len()).then(|| {
+            let trigger = kit::IconButton::overflow("library-more-sorts", "More sorts");
+            let mut menu = kit::MenuButton::new("library-sort-menu", trigger);
+            for &fact in all {
+                if !self.facts.iter().any(|&(shown, _)| shown == fact) {
+                    menu = menu.item(heading(Some(fact)).into());
+                }
+            }
+            menu
+        });
         if !self.table {
-            return kit::button::line([name].into_iter().chain(facts)).px(S);
+            return kit::h_flex()
+                .pl(S)
+                .pr(FOCUS_WIDTH)
+                .gap(XS)
+                .child(kit::button::line([name].into_iter().chain(facts)))
+                .children(more);
         }
+        let name = kit::button::flush_line([name]).gap(S).children(more);
         let facts = facts.zip(&self.facts).map(|(button, &(fact, width))| {
             let last = self.facts.last().is_some_and(|&(end, _)| end == fact);
             let width = if last {
@@ -485,7 +566,7 @@ impl Columns {
             .gap(S)
             .pl(FOCUS_WIDTH + S)
             .pr(FOCUS_WIDTH)
-            .child(self.name(kit::button::flush_line([name])))
+            .child(self.name(name))
             .children(facts)
     }
 
@@ -583,6 +664,15 @@ fn hidden(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<kit::Link> {
     Some(show.on_click(kit::clicked(cx, |root| root.app.library.show_hidden())))
 }
 
+fn gutters(compact: bool) -> Pixels {
+    kit::ListDetail::LIST_GUTTER * if compact { 1.0 } else { 2.0 }
+}
+
+/// Leave room for CR, AC, Max HP, creature type and a pair of sizes when possible.
+pub(super) fn preferred_width(compact: bool) -> Pixels {
+    px(284.) + S * 2. + FOCUS_WIDTH * 2. + SCROLL_BAR_WIDTH + gutters(compact)
+}
+
 pub(super) fn entries_column(
     root: &mut SplatRoot,
     index: Option<&Arc<ContentIndex>>,
@@ -594,8 +684,7 @@ pub(super) fn entries_column(
     if root.app.library.take_entered() {
         find_after_open(root, window);
     }
-    let gutters = kit::ListDetail::LIST_GUTTER * if compact { 1.0 } else { 2.0 };
-    let columns = Columns::new(root, gutters, width, window);
+    let columns = Columns::new(root, gutters(compact), width, window);
     let found = root.app.library.found();
     let (count, entries) = found.map_or((0, 0), |found| (found.len(), found.entries()));
     let reveal = root.app.library.take_reveal();
@@ -675,8 +764,9 @@ pub(super) fn entries_column(
             .when(title.is_none(), |column| column.child(kit::gap(S)))
             .child(empty_list(root, cx));
     }
-    if !columns.facts.is_empty() && count > 0 {
-        column = column.child(columns.headings(cx));
+    let all = root.app.library.view.columns();
+    if !all.is_empty() && count > 0 {
+        column = column.child(columns.headings(all, cx));
     }
     let handle = root.pages.library.keys.scroll().clone();
     let library = &root.app.library;
@@ -709,7 +799,8 @@ pub(super) fn entries_column(
     }
     let index = index.cloned();
     let row_keys = keys.clone();
-    let rows = kit::virtual_list::visible_rows(cx, move |root, row, _, cx| {
+    let clear = kit::KeyList::menu_row_width(width - gutters(compact)) - S * 2.;
+    let rows = kit::virtual_list::visible_rows(cx, move |root, row, window, cx| {
         let library = &root.app.library;
         if let Some(words) = library.found()?.heading(row) {
             let heading = kit::text::group_label(words, 0).items_end();
@@ -732,14 +823,13 @@ pub(super) fn entries_column(
         } else {
             kit::list::two_lines(title, subtitle(&entry))
         };
+        let only_words = !columns.table && words_at_edge(&entry, clear, window);
         let line = kit::Row::new(id("row"), words)
             .bind(&row_keys, row, cx.weak_entity())
             .height(height)
             .selected(open)
             .unsaved(unsaved && !columns.table)
-            .only_words(
-                !columns.table && entry.line.source.is_empty() && entry.line.folder.is_none(),
-            )
+            .only_words(only_words)
             .child(content)
             .children(columns.cells(&entry))
             .drags(entry.file.map(ghost));
