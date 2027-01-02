@@ -2599,8 +2599,10 @@ fn a_synced_campaign_claims_a_missing_notes_folder() {
     let mut shell = Shell::sized("session-external-owner", Seed::Campaign, SMALL.0, SMALL.1);
     let outside = shell.campaign().path.with_file_name("North Coast");
     choose_session_folder(&mut shell, outside.to_str().unwrap());
-    new_session_on_page(&mut shell, TITLE);
-    let note = shell.session_named(TITLE).unwrap();
+    // A wrapped title keeps the last line below the fold even with one warning.
+    let title = "Ash on the Road from the Northern Watch to the Last Bridge over the River of Glass and the Western Pass";
+    new_session_on_page(&mut shell, title);
+    let note = shell.session_named(title).unwrap();
     let manifest = outside.join("Campaign.md");
     let theirs = crate::library::note_text("Other", "campaign", Some("other"));
     shell.end_of_note();
@@ -2753,7 +2755,7 @@ fn a_synced_campaign_claims_a_missing_notes_folder() {
     shell.expect_contains("Disk is full.");
     assert!(!note.path.exists());
     shell.click("Save my draft as a new file");
-    assert_ne!(shell.session_named(TITLE).unwrap().id, note.id);
+    assert_ne!(shell.session_named(title).unwrap().id, note.id);
     assert!(
         std::fs::read_to_string(&note.path)
             .unwrap()
