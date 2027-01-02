@@ -788,6 +788,12 @@ impl Sessions {
         self.scan_warnings(self.folder_read.unlisted())
     }
 
+    pub fn folder_refusal(&self) -> Option<&str> {
+        self.folder_read
+            .root_refusal()
+            .filter(|_| !self.folder_missing())
+    }
+
     /// Hide the last scan's plans on failure. An unchanged folder keeps that scan on retry.
     pub fn planned(&self) -> &design::memo::Revised<PlannedIn> {
         if self.folder_read_failed() {
@@ -1002,7 +1008,13 @@ impl Sessions {
         }
         self.view = View::Notes;
         self.gv_open_form();
-        self.asks.push(Ask::SessionForm);
+        // If sync claimed the destination, show its owner and the repair
+        // action. An existing draft can still open for review.
+        self.asks.push(if self.form.is_some() {
+            Ask::SessionForm
+        } else {
+            Ask::SessionsPage
+        });
         Ok(())
     }
 
@@ -4268,6 +4280,34 @@ mod tests {
     }
 
     #[test]
+    fn restoring_details_waits_for_the_other_notes_first_save() {
+        let (_dirs, [campaign, _]) = two_campaigns();
+        let (mut sessions, _) = opened(&campaign);
+        let first = sessions.gv_selected_note().unwrap().clone();
+        let other = note_in(sessions.note_folder().unwrap(), 2, "Mill", "");
+        sessions.refresh();
+        sessions.gv_edit_details();
+        sessions.gv_form_set(FormField::Title, "The ford");
+        sessions.gv_form_cancel();
+        let undo_title = "Undo discard of details for Session 1: One";
+        sessions.open(other.id);
+        let outside = format!("{}By hand.\n", fs::read_to_string(&other.path).unwrap());
+        typed(sessions.draft.as_mut().unwrap(), "At the mill.");
+        fs::write(&other.path, &outside).unwrap();
+        assert!(undo(&mut sessions, undo_title).is_some());
+        assert_eq!(sessions.gv_selected(), Some(other.id));
+        assert!(sessions.form.is_none());
+        let draft = sessions.draft.as_ref().unwrap();
+        assert!(draft.body.ends_with("At the mill."));
+        assert_eq!(draft.disk(), Some(outside.as_str()));
+        sessions.draft_act(false, draft.revision(), DraftAct::Reload);
+        assert_eq!(undo(&mut sessions, undo_title), None);
+        assert_eq!(sessions.gv_selected(), Some(first.id));
+        assert_eq!(sessions.form.as_ref().unwrap().title, "The ford");
+        assert_eq!(fs::read_to_string(other.path).unwrap(), outside);
+    }
+
+    #[test]
     fn the_new_session_form_reads_its_template_at_the_press_and_keeps_to_its_campaign() {
         let (_dirs, [a, b]) = two_campaigns();
         let templates = |campaign: &Campaign| {
@@ -4521,6 +4561,18 @@ mod tests {
                     .is_some_and(|why| { why.contains("Campaign.md") && why.contains("Archive") })
             );
             assert_eq!(sessions.note_folder(), Some(old.as_path()));
+            let archive = campaign.path.join("Archive");
+            fs::remove_dir(&archive).unwrap();
+            sessions.folder_act(&book, FolderAct::Review);
+            assert!(sessions.folder_changed_outside(), "Review can retry");
+            assert!(sessions.folder_question().is_none());
+            assert_eq!(sessions.note_folder(), Some(old.as_path()));
+            fs::create_dir(&archive).unwrap();
+            sessions.folder_act(&book, FolderAct::Review);
+            assert_eq!(sessions.note_folder(), Some(archive.as_path()));
+            assert_eq!(sessions.typed_folder(), " Nights ");
+            assert_eq!(fs::read(&file).unwrap(), outside);
+            assert!(!sessions.folder_changed_outside());
         }
     }
 
@@ -4766,6 +4818,61 @@ mod tests {
         assert_eq!(book.path().and_then(Path::parent), Some(archive.as_path()));
         assert!(!sessions.folder_unsaved());
         assert_eq!(fs::read(file).unwrap(), outside);
+    }
+
+    #[test]
+    fn reconnecting_an_offline_folder_follows_the_details_owner() {
+        for same in [true, false] {
+            let (_dirs, [campaign, _]) = two_campaigns();
+            let (mut sessions, book) = opened(&campaign);
+            let folder = sessions.note_folder().unwrap().to_owned();
+            let first = sessions.gv_selected_note().unwrap().clone();
+            let other = note_in(&folder, 2, "Mill", "");
+            sessions.gv_open_form();
+            sessions.gv_form_set(FormField::Title, "Unsent");
+            sessions.open(first.id);
+            sessions.gv_edit_date();
+            sessions.gv_form_set(FormField::Date, "2026-02-");
+            let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+            sessions.recover(&mut drafts);
+            let moved = campaign.path.join("Moved");
+            fs::rename(&folder, &moved).unwrap();
+            if !same {
+                fs::remove_file(moved.join(first.path.file_name().unwrap())).unwrap();
+            }
+            let other = moved.join(other.path.file_name().unwrap());
+            let before = fs::read(&other).unwrap();
+            if !same {
+                drafts.restart();
+                sessions = opened(&campaign).0;
+                sessions.recover(&mut drafts);
+            } else {
+                sessions.refresh();
+            }
+            assert_eq!(sessions.form.as_ref().unwrap().date, "2026-02-");
+            sessions.set_folder_text("Moved");
+            sessions.folder_act(&book, FolderAct::Save);
+            assert_eq!(sessions.note_folder(), Some(moved.as_path()));
+            assert_eq!(sessions.held_new().unwrap().title, "Unsent");
+            assert_eq!(sessions.gv_editing_details(), same);
+            sessions.keep_editing(CloseWork::Form(Some(first.id)));
+            assert_eq!(sessions.form.as_ref().unwrap().date, "2026-02-");
+            if !same {
+                sessions.gv_form_cancel();
+                assert!(sessions.form.is_none());
+                let discard = "Undo discard of details for Session 1: One";
+                assert_eq!(undo(&mut sessions, discard), None);
+                let restored = sessions.form.as_ref().unwrap();
+                assert_eq!(restored.owner(), Some(first.id));
+                assert_eq!(restored.date, "2026-02-");
+                assert_eq!(sessions.held_new().unwrap().title, "Unsent");
+            }
+            sessions.gv_form_set(FormField::Date, "2026-02-01");
+            sessions.gv_form_create(&book, None);
+            assert_eq!(sessions.form.is_none(), same);
+            assert_eq!(fs::read(other).unwrap(), before);
+            assert!(!folder.exists());
+        }
     }
 
     #[test]
@@ -5120,7 +5227,14 @@ mod tests {
             let found = offers.find(|(label, _)| label == "Use the rest as sessions");
             found.map(|(_, run)| run.clone())
         };
-        for action in ["repair", "remove", "change", "rename", "rename after retry"] {
+        for action in [
+            "repair",
+            "remove",
+            "change",
+            "rename before retry",
+            "rename",
+            "rename after retry",
+        ] {
             let (_dirs, [campaign, _]) = two_campaigns();
             if action.starts_with("rename") {
                 super::super::save_folder(&campaign, "Vault").unwrap();
@@ -5131,7 +5245,7 @@ mod tests {
             let left = folder.join("Session 2 - Mill.md");
             let bell = folder.join("Session 3 - Bell.md");
             let ford = folder.join("Session 1 - Ford.md");
-            let retry = action == "rename after retry";
+            let retry = action.ends_with("retry");
             if retry {
                 fs::write(&ford, "---\n- a list\n---\nWe crossed.\n").unwrap();
             }
@@ -5149,6 +5263,8 @@ mod tests {
                 fs::write(&other, "Rain all night.\n").unwrap();
                 if retry {
                     fs::write(&ford, "We crossed.\n").unwrap();
+                }
+                if action == "rename after retry" {
                     offer(&sessions).unwrap()(&mut sessions);
                     assert!(fs::read_to_string(&ford).unwrap().contains("session_id: "));
                 }
@@ -5157,9 +5273,13 @@ mod tests {
                 fs::write(&left, words).unwrap();
                 fs::rename(&left, &renamed).unwrap();
                 offer(&sessions).unwrap()(&mut sessions);
-                let why = sessions.acts.refusal().unwrap();
+                if action == "rename before retry" {
+                    assert!(fs::read_to_string(&ford).unwrap().contains("session_id: "));
+                }
+                let why = sessions.acts.refusal().expect("explain the skipped note");
                 assert!(why.contains("No reviewed note remains"), "{why}");
                 assert!(why.contains("Undo use as sessions"), "{why}");
+                assert!(why.contains("Session 4 - Mill.md"), "{why}");
                 if retry {
                     assert!(why.contains("undo each import"), "{why}");
                     assert!(why.contains("changes made between imports"), "{why}");

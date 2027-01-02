@@ -474,6 +474,14 @@ fn folder_fault(
     if !sessions.has_unsaved_words() || sessions.gv_selected_note().is_none() {
         message = message.action(edit_folder(root, cx));
     }
+    if sessions.gv_form_open() && !sessions.gv_templates_shown() {
+        let fields = form::fields(root, cx);
+        let measure = kit::FormLayout::new(width).groups_width();
+        let warning = div().max_w(measure).child(message);
+        let body = kit::v_flex().gap(theme::L).child(warning).child(fields);
+        let scroll = kit::scroll_column("session-form", body);
+        return (scroll.into_any_element(), Columns::single(width));
+    }
     if !sessions.notebook_visible() || !sessions.gv_has_draft() {
         return (message.into_any_element(), Columns::single(width));
     }
@@ -488,7 +496,8 @@ fn edit_folder(root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::Button {
     } else {
         "Edit session folder"
     };
-    let edit = kit::Button::secondary("session-choose-folder", label);
+    let repair = root.app.sessions.folder_refusal().is_some();
+    let edit = kit::Button::primary_when(repair, "session-choose-folder", label);
     edit.on_click(kit::clicked(cx, move |root| {
         root.pages.campaigns.focus_session_folder = !locked;
         root.app.open_campaign(crate::CampaignTab::Link);
@@ -514,6 +523,8 @@ pub(super) fn new_label(sessions: &Sessions) -> &'static str {
             || open.is_some_and(|form| form.owner().is_none() && form.changed()))
     {
         "Continue session draft"
+    } else if sessions.folder_refusal().is_some() {
+        "Check session folder"
     } else {
         "New session"
     }
@@ -680,7 +691,9 @@ fn notes_view(
         let content = if sessions.gv_none_yet() && !sessions.old_notes().rows.is_empty() {
             old_notes(root, window, cx)
         } else if sessions.gv_none_yet() {
-            let button = first_session(sessions, true, cx);
+            let repair = sessions.folder_refusal().is_some();
+            let button = (!repair || sessions.held_new().is_some())
+                .then(|| first_session(sessions, !repair, cx));
             let folder = sessions.saved_folder();
             let (title, detail) = match sessions.known_empty() {
                 true if sessions.held_new().is_some() => (
@@ -703,7 +716,7 @@ fn notes_view(
                 icons::SESSIONS,
                 title,
                 Some(&detail),
-                kit::button::line([button, edit_folder(root, cx)]),
+                kit::button::line(button.into_iter().chain([edit_folder(root, cx)])),
             )
             .into_any_element()
         } else {

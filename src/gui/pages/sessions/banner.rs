@@ -299,6 +299,13 @@ fn draft_warning(
     let missing_before =
         !template && sessions.gv_selected_note().is_none() && draft.state.is_missing();
     let offline = sessions.folder_missing();
+    let mut refused = if offline {
+        draft.problem()
+    } else if draft.state.is_missing() {
+        draft.problem().or_else(|| draft.recreate_wait.clone())
+    } else {
+        None
+    };
     let message = match &draft.state {
         DraftState::Conflict { seen_at, .. } => {
             let undo = "You can undo either choice.";
@@ -359,14 +366,25 @@ fn draft_warning(
                     .map(|why| format!("Cannot save a new file. {}.", why.trim_end_matches('.'))),
             );
             let advice = sessions.recreation_advice(draft);
-            let message = if folder_wait {
-                warning(format!(
-                    "{subject} is missing. Restore the session folder before saving a new file."
-                ))
-            } else if let Some(path) = moved_to {
+            let message = if let Some(path) = moved_to.as_ref().filter(|_| !folder_wait) {
                 let path = sessions.relative_file(path);
                 warning(format!("{subject} moved to {path}. {advice}"))
                     .action(act(format!("Save my draft to {path}"), DraftAct::SaveMoved))
+            } else if let Some(why) = refused.take() {
+                // Session already names the refused root above. Keep the
+                // file-specific reason on Save and any separate write error here.
+                let shared = sessions.notebook_visible()
+                    && sessions.folder_refusal().is_some()
+                    && draft.recreate_wait.as_deref() == Some(why.as_str());
+                if shared {
+                    warning(format!("The note is missing. {advice}"))
+                } else {
+                    kit::Message::new(Tone::Error, format!("The file is missing. {why} {advice}"))
+                }
+            } else if folder_wait {
+                warning(format!(
+                    "Restore the session folder before saving. {advice}"
+                ))
             } else {
                 warning(format!("{subject} is missing. {advice}"))
             };
@@ -384,13 +402,6 @@ fn draft_warning(
             kit::Message::new(Tone::Error, words).action(retry())
         }
         _ => return Vec::new(),
-    };
-    let refused = if offline {
-        draft.problem()
-    } else if draft.state.is_missing() {
-        draft.problem().or_else(|| draft.recreate_wait.clone())
-    } else {
-        None
     };
     let refused = refused.map(|why| kit::Message::new(Tone::Error, format!("{subject}: {why}")));
     refused.into_iter().chain([message]).collect()

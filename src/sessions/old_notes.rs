@@ -367,15 +367,26 @@ impl Sessions {
             next.reviewed.push(row.clone());
         }
         if next.reviewed.is_empty() && !current.is_empty() {
-            self.acts.refuse(format!(
-                "No reviewed note remains to import. To review new or renamed notes, \
-                 undo each import before editing the sessions. Start with “{UNDO}”. \
-                 Ctrl+Z also takes back changes made between imports."
-            ));
+            self.finish_review();
         } else if next.why.is_empty() {
             self.convert(next);
         } else {
             self.offer_rest(next);
+        }
+    }
+
+    /// A retry can exhaust the reviewed paths either before or after a write.
+    /// The latest scan still lists numbered files that the DM has not reviewed.
+    fn finish_review(&mut self) {
+        if !self.folder_missing()
+            && let Some(left) = self.old_notes().usable().first()
+        {
+            self.acts.refuse(format!(
+                "No reviewed note remains to import. Splat skipped {}. To review new or renamed notes, \
+                 undo each import before editing the sessions. Start with “{UNDO}”. \
+                 Ctrl+Z also takes back changes made between imports.",
+                left.file
+            ));
         }
     }
 
@@ -501,7 +512,9 @@ impl Sessions {
                     })
                 });
         }
-        if !press.why.is_empty() {
+        if press.why.is_empty() {
+            self.finish_review();
+        } else {
             self.offer_rest(press);
         }
         Ok(())

@@ -179,6 +179,15 @@ impl Sessions {
     }
 
     fn check_form(&self, form: &Form, index: Option<&ContentIndex>) -> Result<u32, &'static str> {
+        if self.folder_missing() {
+            return Err("The session folder is not available.");
+        }
+        if self.folder_refusal().is_some() {
+            return Err("Check the session folder in Campaign.");
+        }
+        if form.owner().is_some_and(|id| self.place_of(id).is_none()) {
+            return Err("This session is gone from the folder.");
+        }
         let number = form.number.trim().parse();
         let number = number.map_err(|_| "Enter the session number as a whole number.")?;
         if form.day(false).is_none() {
@@ -300,9 +309,15 @@ impl Sessions {
                 if typed || sessions.gv_locked() {
                     return Err("Finish the open form or note first.".to_owned());
                 }
-                if owner.is_some_and(|id| sessions.place_of(id).is_none()) {
-                    return Err("This session is gone from the folder.".to_owned());
+                if let Some(id) = owner {
+                    // Undo restores the form even without its note. Only saving needs the note.
+                    // Leaving the other note can discover a conflict on its first save.
+                    sessions.select(Some(id));
+                    if sessions.selected != owner || sessions.gv_locked() {
+                        return Err("Finish the open form or note first.".to_owned());
+                    }
                 }
+                sessions.view = View::Notes;
                 sessions.form = Some(form.clone());
                 sessions.focus_form = Some(FormFocus::Title);
                 Ok(())
@@ -316,7 +331,11 @@ impl Sessions {
             return;
         }
         self.flush();
-        self.refresh();
+        self.read_folder();
+        if self.folder_refusal().is_some() {
+            self.focus_form = None;
+            return;
+        }
         let number = self.notes.iter().map(|note| note.number).max();
         // The first session follows the notes that are not sessions yet.
         let number = number.unwrap_or_else(|| self.old_notes().last_number()) + 1;
@@ -551,12 +570,6 @@ impl Sessions {
                 self.resume_scene();
             }
         }
-        let Some(folder) = self.folder.clone() else {
-            // Review can read this campaign's scenes before the first scan.
-            // Leave the saved selection and every file-backed draft alone.
-            scenes.unchanged(drafts);
-            return;
-        };
         let (session, work) =
             drafts.claim::<(Option<Form>, Vec<Form>)>(&self.draft_editor, DraftKind::SESSION_FORM);
         if let Some((active, others)) = work {
@@ -564,21 +577,30 @@ impl Sessions {
             if let Some(mut form) = active {
                 form.recovered = true;
                 let owner = form.owner();
-                if let Some(id) = owner.filter(|id| self.place_of(*id).is_some()) {
+                if let Some(id) =
+                    owner.filter(|id| self.folder.is_none() || self.place_of(*id).is_some())
+                {
                     self.select(Some(id));
                 }
                 self.form = Some(form);
                 self.keep_editing(CloseWork::Form(owner));
             }
         }
-        self.recover_note(drafts, &folder);
-        self.recover_template(drafts, &folder.join(super::super::TEMPLATES));
+        // Forms belong to the campaign. File-backed drafts need its folder.
+        if let Some(folder) = self.folder.clone() {
+            self.recover_note(drafts, &folder);
+            self.recover_template(drafts, &folder.join(super::super::TEMPLATES));
+        }
         if before != (self.selected, self.form.is_some()) {
             self.show_play_that_waits();
         }
         let form = self.unsent_form();
         let any = form.is_some() || !self.other_forms.is_empty();
         session.changes(drafts, any, || (form, &self.other_forms));
+        if self.folder.is_none() {
+            scenes.unchanged(drafts);
+            return;
+        }
         let lines = self.scene_drafts.backup();
         scenes.changes(drafts, lines.is_some(), || lines);
     }
@@ -694,10 +716,12 @@ impl Sessions {
     }
 
     pub(super) fn has_unsent_forms(&self) -> bool {
-        self.unsent_form().is_some()
-            || self
-                .scene_field()
-                .is_some_and(|(_, words)| !words.is_empty())
+        self.unsent_form().is_some() || self.has_unsent_scene()
+    }
+
+    pub(super) fn has_unsent_scene(&self) -> bool {
+        self.scene_field()
+            .is_some_and(|(_, words)| !words.is_empty())
     }
 
     /// Each form and file that is not saved: its name, the words of the close prompt, and advice.

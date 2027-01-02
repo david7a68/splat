@@ -60,7 +60,11 @@ fn action_menu(
     no_folder: Option<&'static str>,
     cx: &mut Context<SplatRoot>,
 ) -> kit::MenuButton {
-    let blocked = no_folder.or_else(|| super::busy(root));
+    let sessions = &root.app.sessions;
+    let blocked = no_folder.or_else(|| super::busy(root)).or_else(|| {
+        (sessions.held_new().is_none() && sessions.folder_refusal().is_some())
+            .then_some("Check the session folder in Campaign.")
+    });
     let subject = open.map_or("the Session page", |_| "this session");
     let menu = kit::MenuButton::more(menu_id(root), "session-actions-button", subject)
         .item(

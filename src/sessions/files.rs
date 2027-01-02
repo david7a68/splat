@@ -114,6 +114,16 @@ pub(super) enum FolderDecision {
 }
 
 impl FolderDecision {
+    /// A failed review still belongs to the setting the DM saw. Keep the
+    /// choice pending so a retry checks that setting before opening it.
+    fn refused(&mut self, why: String) {
+        match self {
+            Self::Changed(_, reason) => *reason = why,
+            Self::Retry(_) => *self = Self::Discarded(why),
+            _ => *self = Self::Refused(why),
+        }
+    }
+
     fn files_changed(&mut self) {
         let notice = "The files in the current folder changed. Check them, then choose again.";
         match self {
@@ -132,6 +142,11 @@ fn check_location(folder: &Path) -> Result<(), String> {
     fs::read_dir(folder)
         .map(drop)
         .map_err(splat_content::file_fault::on_read(folder))
+}
+
+// A failed listing, a dangling link or a missing child is not a missing root.
+fn missing_root(folder: &Path) -> bool {
+    fs::symlink_metadata(folder).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// The owner of a result that each session's page shows: the DM can be on any of them next.
@@ -1460,7 +1475,10 @@ impl Sessions {
             Some("Wait for the session files to finish saving.")
         } else if self.busy_with_edit() || book.not_saved() || book.unsaved() {
             Some("Choose what to do with the unsaved file first.")
-        } else if !self.other_forms.is_empty() || self.has_unsent_forms() {
+        } else if (!self.other_forms.is_empty() || self.has_unsent_forms())
+            && (self.has_unsent_scene()
+                || !self.current_folder().as_deref().is_some_and(missing_root))
+        {
             Some("Finish or cancel the form on the Session page first.")
         } else {
             None
@@ -1473,25 +1491,33 @@ impl Sessions {
             .or_else(|| self.folder_files().as_ref().err().cloned().map(Into::into))
     }
 
-    fn folder_files(&mut self) -> &Result<Rc<StorageFiles>, String> {
-        self.folder_files.get_or_insert_with(|| {
-            let Some(campaign) = &self.campaign else {
-                return Ok(Rc::default());
-            };
-            let selected = crate::sessions::resolve(campaign, &self.saved_folder_text).ok();
-            let Some(folder) = self.folder.as_ref().or(selected.as_ref()) else {
-                return Ok(Rc::default());
-            };
-            // A failed listing, a dangling link or a missing child is not a missing root.
-            if fs::symlink_metadata(folder).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-            {
-                return Ok(Rc::new(StorageFiles {
-                    missing: true,
-                    ..Default::default()
-                }));
-            }
-            crate::sessions::storage_files(folder, self.campaign.as_ref()).map(Rc::new)
+    fn current_folder(&self) -> Option<Cow<'_, Path>> {
+        let campaign = self.campaign.as_ref()?;
+        self.folder.as_deref().map(Cow::Borrowed).or_else(|| {
+            crate::sessions::resolve(campaign, &self.saved_folder_text)
+                .ok()
+                .map(Cow::Owned)
         })
+    }
+
+    fn folder_files(&mut self) -> &Result<Rc<StorageFiles>, String> {
+        if self.folder_files.is_none() {
+            self.folder_files = Some(self.read_folder_files());
+        }
+        self.folder_files.as_ref().unwrap()
+    }
+
+    fn read_folder_files(&self) -> Result<Rc<StorageFiles>, String> {
+        let Some(folder) = self.current_folder() else {
+            return Ok(Rc::default());
+        };
+        if missing_root(&folder) {
+            return Ok(Rc::new(StorageFiles {
+                missing: true,
+                ..Default::default()
+            }));
+        }
+        crate::sessions::storage_files(&folder, self.campaign.as_ref()).map(Rc::new)
     }
 
     fn folder_keeps(&mut self) -> Option<Rc<StorageFiles>> {
@@ -1509,7 +1535,7 @@ impl Sessions {
             _ => self.change_folder(book, act),
         };
         if let Err(why) = result {
-            self.folder_decision = FolderDecision::Refused(why);
+            self.folder_decision.refused(why);
         }
     }
 
@@ -1542,6 +1568,7 @@ impl Sessions {
         let current = self.folder.as_ref().map(|_| self.saved_folder_text.clone());
         let using = |why: String| match &current {
             Some(name) => format!("Still using {name}. {why}"),
+            None if keep => format!("Cannot review the saved folder. {why}"),
             None => why,
         };
         let document = CampaignDocument::load(campaign).map_err(using)?;
@@ -1566,12 +1593,8 @@ impl Sessions {
             .to_owned();
         let reason = |why: String| using(format!("Cannot switch to {name}. {why}"));
         // A lock keeps the original choice available, even after the edit is gone.
-        let blocked: fn(String) -> FolderDecision = match self.folder_decision {
-            FolderDecision::Retry(_) => FolderDecision::Discarded,
-            _ => FolderDecision::Refused,
-        };
         if let Some(wait) = lock.or_else(|| self.folder_busy(book)) {
-            self.folder_decision = blocked(reason(wait.to_owned()));
+            self.folder_decision.refused(reason(wait.to_owned()));
             return Ok(());
         }
         let choice = setting.choice(campaign).map_err(reason)?;
@@ -1584,7 +1607,7 @@ impl Sessions {
             .map_err(reason)?;
         self.flush();
         if let Some(wait) = self.folder_busy(book) {
-            self.folder_decision = blocked(reason(wait.to_owned()));
+            self.folder_decision.refused(reason(wait.to_owned()));
             return Ok(());
         }
         if !keep {
@@ -1682,7 +1705,14 @@ impl Sessions {
         self.draft = None;
         self.template_draft = None;
         self.template = None;
+        // The old folder may have moved while Details was open. Reopen only
+        // the same session. A different folder leaves those words in Drafts.
+        let details = self.form.as_ref().and_then(Form::owner);
         self.refresh();
-        self.select(self.opens_with());
+        let found = details.filter(|id| self.place_of(*id).is_some());
+        if found != details {
+            self.leave_form();
+        }
+        self.select(found.or_else(|| self.opens_with()));
     }
 }

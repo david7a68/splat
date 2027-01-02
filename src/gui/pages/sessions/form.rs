@@ -1,5 +1,5 @@
-//! Create a note or edit its header in place. Enter submits the fields. Escape keeps a new session
-//! as a draft, and discards an edit of the header, with Undo.
+//! Create a note or edit its header in place. Enter submits the fields. Escape cancels edits to
+//! the open note's header with Undo. A new session or an unavailable note keeps its draft.
 use super::templates::current_types;
 use crate::gui::{SplatRoot, kit, theme};
 use crate::lookup::IndexRead;
@@ -81,7 +81,6 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let sessions = &mut root.app.sessions;
     let wanted = sessions.focus_form.take();
     let ready = sessions.form_ready(index.as_deref());
-    let details = sessions.gv_editing_details();
     let Some(form) = &sessions.form else {
         return div().into_any_element();
     };
@@ -131,7 +130,7 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         kit::button::inline_form_actions(cancel, commit.blocked(reason)).flex_none()
     } else {
         let no_folder = "Choose a session folder first.".to_owned();
-        let place = ready.map_err(str::to_owned);
+        let place = ready.map_err(|why| sessions.folder_refusal().unwrap_or(why).to_owned());
         let place = place.and_then(|place| place.ok_or(no_folder));
         let retry = matches!(root.app.lookup.index_read(), IndexRead::Failed(_))
             && chosen.is_some_and(|t| t.purpose(index.as_deref()) == TemplateUse::NeedsTypes);
@@ -147,7 +146,7 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             .pt(S)
             .child(kit::Message::new(kit::Tone::Error, words))
     });
-    if details {
+    if old {
         let title = title.placeholder("Title (optional)");
         let fields = kit::h_flex()
             .flex_1()
