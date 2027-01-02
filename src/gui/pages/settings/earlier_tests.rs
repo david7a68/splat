@@ -344,6 +344,8 @@ fn another_note_at_the_same_path_has_its_own_versions() {
     shell.click("Show all files");
     settled(&mut shell);
     shell.expect_contains("The wheel stands.");
+    shell.click_starting("Mill · today 01:00 · ");
+    settled(&mut shell);
     let dir = tempfile::tempdir().unwrap();
     let fault = broken(dir.path(), dir.path());
     let history = shell.update_app(|app| app.recovery.history.replace(fault));
@@ -357,6 +359,10 @@ fn another_note_at_the_same_path_has_its_own_versions() {
     shell.update_app(|app| app.recovery.history = history);
     settled(&mut shell);
     shell.expect_contains("The wheel stands.");
+    // The file that was open is open again. The other one has the first row.
+    shell.click("Copy this version");
+    let copied = shell.clipboard_text().unwrap();
+    assert!(copied.contains("The wheel stands."), "{copied}");
 }
 
 /// A copy of a campaign has the same ids. Splat puts a file back into the open campaign, its
@@ -474,6 +480,21 @@ fn each_campaign_has_its_own_earlier_versions() {
         shell.expect_contains(&format!("This note is now in {}.", other.display()));
         outside::rename(other, other.with_extension("old")).unwrap();
     }
+    // A sync brings the session folder after Splat read the campaign, and the session is in it.
+    versions(&archive, &[(3, &session("Fog.")), (2, &session("Hail."))]);
+    file_batch::remove_read(&archive, session("Hail.").as_bytes()).unwrap();
+    let parked = sessions.with_file_name("Parked");
+    outside::rename(&sessions, &parked).unwrap();
+    outside::create(parked.join("Night.md"), session("Sleet.")).unwrap();
+    shell.reload_index(None);
+    let folder = shell.read_app(|app| app.lookup.index().unwrap().timeline_folder.clone());
+    assert_eq!(folder, None, "the folder is not there yet");
+    of_file(&mut shell, &archive);
+    shell.expect_unclipped("Put the file back");
+    outside::rename(&parked, &sessions).unwrap();
+    shell.click("Put the file back");
+    assert!(!archive.exists(), "a second file of one session");
+    shell.expect_contains(&format!("This note is now in {}.", night.display()));
 
     // A package.
     let package = shell.read_app(|app| app.campaigns.modules()[0].path.clone());
