@@ -1787,6 +1787,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
 }
 
 struct FolderRead {
+    aliases: Mutex<Option<crate::watch::Watch>>,
     parsed: Mutex<Option<Arc<Folder>>>,
     paths: Mutex<Option<CampaignPaths>>,
 }
@@ -1937,6 +1938,7 @@ fn cached_slot(slots: &FolderCache, root: &Path, owner: Option<Uuid>) -> Arc<Fol
             .map(|i| cache.remove(i).1)
             .unwrap_or_else(|| {
                 Arc::new(FolderRead {
+                    aliases: Mutex::default(),
                     parsed: Mutex::default(),
                     paths: Mutex::new(owner.map(|_| CampaignPaths::cold(root))),
                 })

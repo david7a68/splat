@@ -2266,6 +2266,14 @@ fn task_of(
     tasks.retain(|task| {
         !named(task) || package.0.is_none() || names.known.package(&task.name) == package.0
     });
+    if let [task] = tasks.as_slice()
+        && named(task)
+        && let Some(id) = package.0
+    {
+        names
+            .check_alias(id, &task.name)
+            .map_err(|fault| no_owner(&task.name, &fault))?;
+    }
     match tasks.len() {
         0 | 1 => Ok(tasks.pop()),
         _ => Err(two_tasks(package.1)),

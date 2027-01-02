@@ -31,6 +31,44 @@ impl PackageNames {
         Self::read_with(registered, None)
     }
 
+    /// Only a single manifest can supply an alias. A second one may have
+    /// arrived under any filename since the page read the folder.
+    pub(super) fn check_alias(&self, id: Uuid, words: &str) -> Result<(), Unusable> {
+        let Some(package) = self.registered.iter().find(|p| p.id == id) else {
+            return Ok(());
+        };
+        if super::links::fold(Readable::bare(words)) == super::links::fold(&package.name) {
+            return Ok(());
+        }
+        let root = &package.path;
+        let slot = super::folder_slot(root, None);
+        let mut verified = slot.aliases.lock().unwrap_or_else(|e| e.into_inner());
+        // Keep a watch only after a successful check. A missed event, a
+        // changed file or an unsupported filesystem requires another read.
+        if let Some(watch) = verified.as_mut()
+            && watch.paths(root).is_some_and(|paths| paths.is_empty())
+        {
+            return Ok(());
+        }
+        *verified = None;
+        let watch = crate::watch::Watch::start(root);
+        let folder = super::read_folder(root).ok();
+        let mut files = folder.iter().flat_map(|folder| packages(&folder.entries));
+        if let Some(file) = files.next()
+            && files.next().is_none()
+            && file.id == id
+            && Readable::new([&file]).package(words) == Some(id)
+        {
+            *verified = Some(watch);
+            return Ok(());
+        }
+        Err(Unusable {
+            id,
+            name: package.name.clone(),
+            repair: "Check the package file in its folder",
+        })
+    }
+
     /// A copied package and the campaign choice that uses it will be saved together.
     pub fn with_copy(registered: Vec<Registered>, copy: &Entry) -> Self {
         Self::read_with(registered, Some(copy))
