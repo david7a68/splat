@@ -1316,18 +1316,18 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         "# Tide\n"
     );
     assert_eq!(missing.timeline_folder, None);
-    // A write must not use a reading that the folder came too late for.
-    let mut reads = 0;
-    let late = ContentIndex::with_sessions(|| {
-        let index = ContentIndex::load(&modules, Some(&campaign));
-        if reads == 0 {
-            std::fs::rename(&moved, away.path()).unwrap();
-        }
-        reads += 1;
-        index
-    });
-    let late = late.unwrap().timeline_folder;
-    assert_eq!((reads, late.as_deref()), (2, Some(away.path())));
+    // A write must not use a reading that the folder came too late for. The sync brings the settings
+    // first, and the folder during the reading that follows them.
+    put(dir.path(), "Campaign.md", &format!("{text}\nA new line.\n"));
+    let found = missing.changed_on_disk(None).0;
+    assert!(matches!(found, Changed::Notes(_)), "{found:?}");
+    let [from, to] = [moved.clone(), away.path().to_owned()];
+    load::WHILE_READING.set(Some(Box::new(move || std::fs::rename(from, to).unwrap())));
+    let late = Arc::new(missing).checked().unwrap();
+    assert_eq!(late.timeline_folder.as_deref(), Some(away.path()));
+    std::fs::rename(away.path(), &moved).unwrap();
+    let missing = load(&campaign);
+    std::fs::rename(&moved, away.path()).unwrap();
     // The folder can come in the middle of a reading, between its look for the folder and for the
     // templates.
     let mut between = missing.clone();

@@ -318,6 +318,13 @@ impl WatchedNote {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What another program does during the next reading, after its look for the session folder.
+    pub(super) static WHILE_READING: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
 impl ContentIndex {
     pub(crate) fn belongs_to(&self, campaign: &Campaign) -> bool {
         self.campaign.as_ref().map(Campaign::place) == Some(campaign.place())
@@ -328,6 +335,19 @@ impl ContentIndex {
     }
 
     pub(super) fn load_after(
+        modules: &[Module],
+        campaign: Option<&Campaign>,
+        before: Option<&Self>,
+    ) -> Result<Self, String> {
+        // The session folder can come during a long reading, after its look for the folder. A rename
+        // must not miss the links in there, so read once more.
+        match Self::read(modules, campaign, before)? {
+            index if index.session_folder_came() => Self::read(modules, campaign, before),
+            index => Ok(index),
+        }
+    }
+
+    fn read(
         modules: &[Module],
         campaign: Option<&Campaign>,
         before: Option<&Self>,
@@ -364,6 +384,10 @@ impl ContentIndex {
         });
         let builtin = catalogue.modules.first().map(|module| module.id);
         let timeline_folder = document.and_then(|doc| template_folder.current(&doc.campaign).ok());
+        #[cfg(test)]
+        if let Some(act) = WHILE_READING.take() {
+            act();
+        }
         let sessions_folder = timeline_folder.clone().or_else(|| {
             campaign.map(|campaign| campaign.path.join(crate::session_notes::DEFAULT_FOLDER))
         });
@@ -646,21 +670,9 @@ impl ContentIndex {
         match self.changed_on_disk(None).0 {
             Changed::Nothing => Ok(Arc::clone(self)),
             Changed::Notes(files) => self.follow_files(&files).map(Arc::new),
-            Changed::Everything => Self::with_sessions(|| {
-                Self::load_after(&self.modules, self.campaign.as_ref(), Some(self))
-            })
-            .map(Arc::new),
-        }
-    }
-
-    /// The session folder can come during a long reading, after its look for the folder. A rename
-    /// must not miss the links in there, so read once more.
-    pub(super) fn with_sessions(
-        mut read: impl FnMut() -> Result<Self, String>,
-    ) -> Result<Self, String> {
-        match read()? {
-            index if index.session_folder_came() => read(),
-            index => Ok(index),
+            Changed::Everything => {
+                Self::load_after(&self.modules, self.campaign.as_ref(), Some(self)).map(Arc::new)
+            }
         }
     }
 
