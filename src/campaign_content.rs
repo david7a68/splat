@@ -754,19 +754,23 @@ impl CampaignContent {
 
     fn read_again(
         &mut self,
-        package: Option<Uuid>,
+        package: (Option<Uuid>, &str),
         added: &[PackageEntry],
-    ) -> Result<CampaignDocument, String> {
+    ) -> Result<(CampaignDocument, PackageNames), String> {
         let now = self.current()?.file.again()?;
         self.compare(&now);
+        let names = self.current()?.catalogue.package_names();
         if !added.is_empty() {
-            let package = package.ok_or("This choice has no package ID.")?;
+            // Resolve the task first. If an alias lost its owner, the DM
+            // must fix the package before checking any entry inside it.
+            now.task(package, &names)?;
+            let package = package.0.ok_or("This choice has no package ID.")?;
             let catalogue = Catalogue::load(&self.modules, Some(&now.campaign))?;
             for entry in added {
                 entry.check_in(&catalogue, package)?;
             }
         }
-        Ok(now)
+        Ok((now, names))
     }
 
     /// Write one act on the choice of a package. The page then shows the file as written.
@@ -777,12 +781,11 @@ impl CampaignContent {
         tick: Option<(Uuid, bool)>,
         added: &[PackageEntry],
     ) -> Result<(ChoiceWrite, PackageNames), String> {
-        let now = self.read_again(package.0, added);
+        let now = self.read_again(package, added);
         let snapshot = self.current()?;
         // Resolve existing links as the page saw them. A newly arrived file must
         // not turn an unknown link into a choice that this act can clear.
         let catalogue = Arc::clone(&snapshot.catalogue);
-        let names = catalogue.package_names();
         let own = |id: Uuid| {
             let entry = catalogue.entries.get(&id);
             entry.is_some_and(|item| Some(item.owner) == package.0) && catalogue.selectable(id)
@@ -794,18 +797,21 @@ impl CampaignContent {
             Choose::Only(entries) => Take::Only { entries, own },
         };
         // The file can have other words since the page read it, but not about this package.
-        let same = now.as_ref().is_ok_and(|now| now.text == snapshot.file.text);
-        let written = now.and_then(|now| {
+        let same = now
+            .as_ref()
+            .is_ok_and(|(now, _)| now.text == snapshot.file.text);
+        let written = now.and_then(|(now, names)| {
             if !same && now.task(package, &names)? != snapshot.file.task(package, &names)? {
                 return Err(choice_changed(package.1));
             }
             now.take(package, take, catalogue.links(), &names)
+                .map(|write| (write, names))
         });
         match &written {
-            Ok(write) => self.wrote(&write.text, tick.filter(|_| same)),
+            Ok((write, _)) => self.wrote(&write.text, tick.filter(|_| same)),
             Err(_) => self.refresh_pending = true,
         }
-        written.map(|write| (write, names))
+        written
     }
 
     fn wrote(&mut self, text: &str, tick: Option<(Uuid, bool)>) {
@@ -848,9 +854,8 @@ impl CampaignContent {
             undo,
             Redo::NoWords,
             move |page| {
-                let read = page.read_again(package.0, &changes.removed);
-                let swapped = read.and_then(|now| {
-                    let names = page.current()?.catalogue.package_names();
+                let read = page.read_again((package.0, &package.1), &changes.removed);
+                let swapped = read.and_then(|(now, names)| {
                     write.swap(now, &names)?;
                     std::mem::swap(&mut changes.added, &mut changes.removed);
                     page.wrote(&write.text, None);
