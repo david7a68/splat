@@ -1,6 +1,7 @@
 //! A draft whose file changed on disk, for encounter, group and creature.
 
 use super::*;
+use splat_content_ui::note_draft::comparison::Aligned;
 
 /// The notes of the campaign by identity, those that do not parse too.
 pub(super) struct Files<'a> {
@@ -269,9 +270,9 @@ impl DiskView {
     }
 
     /// The two files side by side. Rows that name one creature in two forms match.
-    pub fn compare(text: [&str; 2]) -> design::Aligned {
+    pub fn compare(text: [&str; 2]) -> Aligned {
         let row_key = row_keys(text);
-        design::Aligned::by_line(text, |line| {
+        Aligned::note_by_line(text, |line| {
             if line.starts_with('|') && line.ends_with('|') {
                 format!("|{}|", row_key(line).join(" | "))
             } else {

@@ -12,7 +12,7 @@ use crate::world::{
 };
 use crate::{Page, Splat};
 use gpui::{App, Context, WeakEntity, Window};
-use kit::note_editor::{EntryName, NamePlace, NpcAction, NpcCard};
+use kit::note_editor::{EntryName, NamePlace, NoteRoll, NpcAction, NpcCard};
 use kit::picker::Detail;
 use kit::{Made, NewNote, NoteKey, NoteLink, PickerRow};
 use splat::content::links::{Inside, LinkText, RelativePath};
@@ -53,7 +53,7 @@ pub(crate) enum Host {
 
 enum Card {
     Held(NpcCard),
-    Discarded(Uuid, Rc<Generated>, ResultOrder),
+    Discarded(Uuid, Rc<NoteRoll>, ResultOrder),
 }
 
 pub(crate) type NameKey = (Host, WorldType, String);
@@ -107,7 +107,7 @@ impl EditorDrafts {
             let Card::Held(card) = card else { return None };
             Some(HeldDraft {
                 host: host.clone(),
-                label: format!("NPC · {}", card.draft.borrow().current().name),
+                label: format!("NPC · {}", card.draft.borrow().current().npc.name),
                 name: None,
             })
         });
@@ -176,7 +176,7 @@ impl Drafts {
                 ResultOrder::issue(),
             ),
             (Some(Card::Discarded(now, npc, _)), NpcAction::UndoDiscard(id)) if *now == id => {
-                let card = NpcCard::new((**npc).clone());
+                let card = NpcCard::from_roll((**npc).clone());
                 cards.insert(host.clone(), Card::Held(card.clone()));
                 return Some(card);
             }
@@ -267,13 +267,13 @@ impl SplatRoot {
             let Some(Card::Held(card)) = cards.get(&host) else {
                 return;
             };
-            (card.id, card.draft.borrow().current().clone())
+            (card.id, card.draft.borrow().current().npc.clone())
         };
         let words = format!("{}\n\n{}", npc.name, npc.details());
         let reason = "Restore the original note to edit this character.";
         self.review_draft(format!("{host:?}"), label, reason, words, move |root| {
             let same = matches!(local.cards.borrow().get(&host), Some(Card::Held(card))
-                if card.id == id && card.draft.borrow().current() == &npc);
+                if card.id == id && card.draft.borrow().current().npc == npc);
             if !same || host.name(&mut root.app).is_some() {
                 return None;
             }
@@ -1315,6 +1315,10 @@ impl CampaignLinks {
         matches!(self.names(), IndexRead::Current)
     }
 
+    pub fn new_index_since(&self, old: &Self) -> bool {
+        self.ready() && !self.index.ptr_eq(&old.index)
+    }
+
     pub fn read_again(&self, cx: &mut App) {
         let _ = self.in_root(cx, |root| {
             root.app.lookup.read_again();
@@ -1568,7 +1572,7 @@ impl CampaignLinks {
         }
     }
 
-    pub fn discarded_npc(&self) -> Option<(Uuid, Rc<Generated>, ResultOrder)> {
+    pub fn discarded_npc(&self) -> Option<(Uuid, Rc<NoteRoll>, ResultOrder)> {
         let (host, drafts) = self.owner.as_ref()?;
         match drafts.cards.borrow().get(host)? {
             Card::Held(_) => None,

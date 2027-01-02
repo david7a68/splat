@@ -376,10 +376,10 @@ impl Sessions {
             let name = name.unwrap_or_default();
             let undo = format!("Undo {undo} {name}");
             let owner = self.selected.filter(|_| !template);
-            let words = if owner.is_some() {
-                format!("{name} · {words}")
+            let words = if template {
+                format!("Template “{name}” · {words}")
             } else {
-                words.to_owned()
+                format!("{name} · {words}")
             };
             self.left_done(key, owner, words, undo, left);
         }
@@ -981,6 +981,14 @@ impl Sessions {
         {
             draft.follow_disk();
             return true;
+        }
+        // Only the departing draft holds the words for Undo reload or discard.
+        // An overwrite keeps its own copy and can be undone after reopening.
+        if let Some(key) = self.template.as_deref().map(template_key)
+            && matches!(self.left().get(&key), Some((Left::Dropped, _)))
+        {
+            self.left().remove(&key);
+            self.acts.changed(key);
         }
         self.template_draft = path
             .filter(|path| self.owns_note(path))

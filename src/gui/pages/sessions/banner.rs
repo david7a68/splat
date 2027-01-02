@@ -301,7 +301,7 @@ fn draft_warning(
     let offline = sessions.folder_missing();
     let message = match &draft.state {
         DraftState::Conflict { seen_at, .. } => {
-            let undo = kit::message::undo_choice(RELOAD_DRAFT);
+            let undo = "You can undo either choice.";
             let compared = root.pages.sessions.note.compared[usize::from(template)];
             let words = if compared == Comparison::ChangedAgain(*seen_at) {
                 let why = splat_content_ui::note_draft::CHANGED_AGAIN;

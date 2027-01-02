@@ -552,7 +552,9 @@ fn conflict(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         return message.into_any_element();
     };
     let id = ElementId::Name(format!("timeline-conflict-{}", path.display()).into());
-    let texts = kit::DraftComparison::new(id, draft.clone(), disk.clone()).source();
+    let texts = kit::DraftComparison::new(id, draft.clone(), disk.clone())
+        .note_file()
+        .source();
     let (draft, disk) = (draft.clone(), disk.clone());
     let message = kit::Message::new(
         kit::Tone::Warning,

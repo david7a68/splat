@@ -17,7 +17,7 @@ use crate::world::attach::SHOWN_FORMATS;
 use crate::world::{BUILTINS, WorldDefinition};
 use gpui::{App, AppContext as _, Entity, Window};
 use splat_content_ui::note_editor::history::{BodyRevision, LinkEdit};
-use splat_content_ui::npc_generator::{Generated, OpenCard};
+use splat_content_ui::npc_generator::OpenCard;
 use splat_note_editor::markdown_keys::MarkdownKey;
 use splat_note_editor::{
     InsertPlace, LinkContext, NoteByte, NoteModel, Selection, Stamped, Toward, slice,
@@ -264,7 +264,7 @@ impl NoteState {
 
     pub(super) fn change_npc(
         &mut self,
-        change: impl FnOnce(&mut OpenCard<Generated>, &mut Option<String>),
+        change: impl FnOnce(&mut OpenCard<super::NoteRoll>, &mut Option<String>),
     ) {
         if let Some(open) = &mut self.picker.open
             && let Stage::Npc(Ok(card)) = &open.stage
@@ -276,13 +276,20 @@ impl NoteState {
 
 impl Ed<'_, '_> {
     pub(super) fn links_given(&mut self, links: NoteLinks) {
-        if let Some(open) = &self.s.picker.open {
-            let (now, from) = (links.clone(), self.host.links.from.clone());
-            let ready = open.view.update(self.cx, |view, _| {
+        if let Some(open) = &mut self.s.picker.open {
+            let (now, from) = (links.clone(), self.s.host.links.from.clone());
+            let (ready, refreshed) = open.view.update(self.cx, |view, _| {
                 let read = !view.links.ready() && now.ready();
+                let refreshed = now.new_index_since(&view.links);
                 (view.links, view.from) = (now, from);
-                read
+                (read, refreshed)
             });
+            // Save can see a file before the index does. On the next read the
+            // destination preview owns this check, including when the file left.
+            if refreshed && open.card().is_some() {
+                open.error
+                    .take_if(|why| crate::world::occupied_entry(why).is_some());
+            }
             if ready {
                 self.links_near();
             }
@@ -751,8 +758,7 @@ impl Ed<'_, '_> {
                     return;
                 };
                 let rolled = || {
-                    let npc = splat_content_ui::npc_generator::roll(&links.npc_tables()?)?;
-                    let card = NpcCard::new(npc);
+                    let card = NpcCard::roll(links.npc_tables()?)?;
                     links.npc_action(NpcAction::Rolled(card.clone()));
                     Ok(card)
                 };
@@ -1150,7 +1156,7 @@ impl Ed<'_, '_> {
     pub(super) fn save_npc(&mut self) {
         self.links_check();
         if let Some(card) = self.picker.open.as_ref().and_then(Open::card) {
-            let npc = card.draft.borrow().current().clone();
+            let npc = card.draft.borrow().current().npc.clone();
             self.links_make(Made::Npc(npc));
         }
     }

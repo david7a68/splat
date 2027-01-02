@@ -174,9 +174,8 @@ impl Card for GeneratedCard {
         &mut self.npc
     }
 
-    fn set_tables(&mut self, tables: Tables) {
-        self.sources = tables.sources;
-        self.problems = tables.problems;
+    fn set_tables(&mut self, tables: Tables, action: Reroll) {
+        tables.update_sources(action, &mut self.sources, &mut self.problems);
     }
 }
 

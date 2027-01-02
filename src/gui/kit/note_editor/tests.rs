@@ -338,6 +338,54 @@ impl Bench {
     fn painted(&mut self, words: &str) -> bool {
         self.has_text(|drawn| drawn.contains(words))
     }
+
+    /// The editor keeps a fixed measure. At every window size the full hint
+    /// must fit outside the frame, even if a short window needs a different side.
+    fn check_and_pick_by_mouse(&mut self, capture: &str, words: &str) {
+        for (width, height) in [
+            (1200., 800.),
+            (960., 640.),
+            (960., 1080.),
+            (1920., 1080.),
+            (1920., 2160.),
+            (3840., 2160.),
+        ] {
+            self.resize(width, height);
+            self.capture_layout(capture);
+            let row = self.expect_unclipped(words);
+            assert!(self.drawn_in(row).contains('…'));
+            self.expect_picker_hint(words);
+        }
+        self.resize(1200., 800.);
+
+        // Move the keyboard off the choice so only a hover can show its hint.
+        self.press("up");
+        assert!(!self.shows_text(words));
+        let row = self.expect_unclipped(words);
+        let (_, cut) = self
+            .drawn_words()
+            .into_iter()
+            .find(|(text, at)| row.contains(&at.center()) && text.ends_with('…'))
+            .expect("a shortened label in the choice");
+        self.hint_at(cut.center(), words);
+        self.expect_picker_hint(words);
+        self.capture_step(&format!("{capture}-hover"));
+        self.click_at(cut.center());
+    }
+
+    fn expect_picker_hint(&mut self, words: &str) {
+        let picker = self.expect_unclipped("Link picker");
+        let hint = self.expect_text(words.into());
+        assert!(!picker.intersects(&hint), "{hint:?} covers {picker:?}");
+        let view = Bounds::new(Default::default(), self.shell.size());
+        assert_eq!(hint.intersect(&view), hint);
+        let (_, painted) = self
+            .drawn_words()
+            .into_iter()
+            .find(|(text, at)| text == words && at.intersects(&hint))
+            .expect("the complete hint over the cut choice");
+        assert_eq!(painted.intersect(&view), painted);
+    }
 }
 
 fn wavy(shell: &mut Shell) -> usize {
@@ -3084,6 +3132,15 @@ fn the_link_picker() {
     bench.capture_step("note-editor__link-end");
     bench.press("enter");
     bench.expect("Read [[Reports from the watch at East]]‸");
+
+    bench.set("«reports from»");
+    bench.press("ctrl-k down");
+    bench.expect_contains("Ctrl+K again searches everything in Lookup.");
+    bench.check_and_pick_by_mouse(
+        "note-editor-selection-hint",
+        &format!("{} · NPC", reports[1]),
+    );
+    bench.expect("[[Reports from the watch at West|reports from]]‸");
 }
 
 /// Undo of an addition takes out its file and its own link, and leaves a later one.
@@ -3398,6 +3455,21 @@ fn pictures_and_entries_go_where_they_are_dropped() {
 }
 
 #[test]
+fn a_scrolling_command_hint_leaves_the_next_command_visible() {
+    let mut bench = linked("note-command-hint", 1200., 800.);
+    bench.set("Met\n\n‸");
+    bench.type_text("/");
+    bench.press("up up");
+    let image = bench.target_starting("Image from a file");
+    bench.expect_unclipped(&image);
+    bench.check_and_pick_by_mouse(
+        "note-editor-command-hint",
+        "Generate NPC · Roll a new NPC and link it",
+    );
+    bench.expect_unclipped("NPC name");
+}
+
+#[test]
 fn slash_commands() {
     let mut bench = linked("note-commands", 1200., 800.);
     bench.set("Met ‸");
@@ -3499,6 +3571,19 @@ fn slash_commands() {
     bench.click("Resume NPC");
     bench.click("Discard");
     bench.click("Undo discard of Mey Thistle");
+    // Save finds a collision before the index does. A refresh must release
+    // the button when the other file leaves, without editing the name.
+    let file = root.join("NPCs/Mey Thistle.md");
+    std::fs::write(&file, "Another Mey").unwrap();
+    bench.click("NPC name");
+    bench.press("enter");
+    bench.expect_contains("already exists");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "Another Mey");
+    bench.reload_index(None);
+    bench.expect_contains("already exists");
+    std::fs::remove_file(&file).unwrap();
+    bench.reload_index(None);
+    bench.expect_contains("Will save NPCs/Mey Thistle.md");
     bench.click("Save NPC");
     bench.expect_words("Met [[Mey Thistle]]");
     assert!(bench.campaign().path.join("NPCs/Mey Thistle.md").is_file());

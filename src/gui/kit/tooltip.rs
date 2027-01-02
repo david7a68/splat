@@ -11,11 +11,26 @@ use std::rc::Rc;
 
 type Visible = Rc<Cell<Bounds<Pixels>>>;
 
+#[derive(Clone, Copy, Default)]
+struct PickerAnchor {
+    row: Bounds<Pixels>,
+    frame: Option<Bounds<Pixels>>,
+}
+
+fn measure_choice(at: Rc<Cell<PickerAnchor>>) -> impl IntoElement {
+    super::on_prepaint(move |bounds, window, cx| {
+        at.set(PickerAnchor {
+            row: bounds.intersect(&window.content_mask().bounds),
+            frame: super::layer::of(window, cx).line_frame,
+        });
+    })
+}
+
 #[derive(Clone)]
 enum Place {
     Pointer,
     Control(Visible),
-    Picker(Visible, Option<Pixels>),
+    Picker(Rc<Cell<PickerAnchor>>, Option<Pixels>),
     Above(Visible),
     Line(Bounds<Pixels>),
 }
@@ -27,9 +42,9 @@ impl Place {
             Self::Pointer => return tip,
             Self::Control(at) => at.get(),
             Self::Picker(at, after) => {
-                let row = at.get();
+                let PickerAnchor { row, frame } = at.get();
                 let (room, after) = (beside(row), *after);
-                if room.is_some() || after.is_some() {
+                if room.is_some() || after.is_some() || frame.is_some() {
                     // A hover can be on the cut label itself. Use the same place for its
                     // hint, the enclosing row's hint and the keyboard hint.
                     return div().child(
@@ -46,7 +61,13 @@ impl Place {
                                 let end = viewport.height - S - size.height;
                                 let down = row.bottom() + XS;
                                 let x = row.left().min(viewport.width - S - size.width).max(S);
-                                let position = if let Some(after) = after
+                                let outside =
+                                    frame.and_then(|frame| outside_picker(frame, size, x, window));
+                                let position = if room.is_none()
+                                    && let Some(point) = outside
+                                {
+                                    point
+                                } else if let Some(after) = after
                                     && down + after <= end
                                 {
                                     gpui::point(x, down + after)
@@ -81,6 +102,28 @@ impl Place {
             .pt(area.bottom() - y + XS)
             .pb(y - area.top() + XS)
             .child(tip.py_0())
+    }
+}
+
+/// The viewport can show only part of a long list. Clear its actual frame,
+/// including any instructions that follow the last visible choice.
+pub(super) fn outside_picker(
+    frame: Bounds<Pixels>,
+    size: gpui::Size<Pixels>,
+    x: Pixels,
+    window: &Window,
+) -> Option<gpui::Point<Pixels>> {
+    let down = frame.bottom() + XS;
+    let up = frame.top() - XS - size.height;
+    let view = window.viewport_size();
+    if down + size.height <= view.height - S {
+        Some(gpui::point(x.round(), down.round()))
+    } else if up >= S {
+        Some(gpui::point(x.round(), up.round()))
+    } else if frame.right() + L + size.width <= view.width - S {
+        Some(Beside::Right(frame).position(size, window))
+    } else {
+        None
     }
 }
 
@@ -253,7 +296,7 @@ pub fn forget_on_move() -> impl IntoElement {
 /// The rows of one list in this frame. A short list can leave room below
 /// its last match. A long list contributes only the part in view.
 #[derive(Default)]
-pub struct ChoiceBounds(Visible);
+pub struct ChoiceBounds(Rc<Cell<PickerAnchor>>);
 
 impl ChoiceBounds {
     pub fn row(&self, row: gpui::Div) -> gpui::Div {
@@ -262,12 +305,13 @@ impl ChoiceBounds {
             .child(super::on_prepaint(move |bounds, window, _| {
                 let visible = bounds.intersect(&window.content_mask().bounds);
                 if visible.size.height > Pixels::ZERO {
-                    let previous = area.get();
-                    area.set(if previous.size.height > Pixels::ZERO {
+                    let previous = area.get().row;
+                    let row = if previous.size.height > Pixels::ZERO {
                         previous.union(&visible)
                     } else {
                         visible
-                    });
+                    };
+                    area.set(PickerAnchor { row, frame: None });
                 }
             }))
     }
@@ -286,7 +330,7 @@ impl ChoiceBounds {
 /// layer runs after the labels, when we know whether any of them lost words.
 pub(super) struct ChoiceHint {
     words: SharedString,
-    row: Visible,
+    row: Rc<Cell<PickerAnchor>>,
     /// For a title above or beside facts, leave these other rows in view too.
     after: Option<Pixels>,
     cut: Cell<bool>,
@@ -296,7 +340,7 @@ impl ChoiceHint {
     pub(super) fn new(words: SharedString, after: Option<Pixels>) -> Rc<Self> {
         Rc::new(Self {
             words,
-            row: Visible::default(),
+            row: Rc::default(),
             after,
             cut: Cell::new(false),
         })
@@ -306,10 +350,7 @@ impl ChoiceHint {
         self: Rc<Self>,
         keyboard: Option<(gpui::ElementId, super::layer::Side)>,
     ) -> gpui::Div {
-        let row = self.row.clone();
-        let measure = super::on_prepaint(move |bounds, window, _| {
-            row.set(bounds.intersect(&window.content_mask().bounds));
-        });
+        let measure = measure_choice(self.row.clone());
         let hint = keyboard.map(|(id, side)| {
             super::layer::passive_at(&id, side, move |width, height| {
                 if self.cut.get() {
@@ -405,7 +446,8 @@ pub(super) fn on_control(element: Control, words: SharedString) -> Control {
 }
 
 pub(super) fn picker_row(element: Control, words: SharedString) -> Control {
-    let (element, at) = visible_part(element);
+    let at = Rc::<Cell<PickerAnchor>>::default();
+    let element = element.relative().child(measure_choice(at.clone()));
     hinted(element, words, Place::Picker(at, None))
 }
 

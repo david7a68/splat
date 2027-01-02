@@ -259,7 +259,8 @@ fn npc_fields(
     cx: &App,
 ) -> [AnyElement; 2] {
     let (picker, draft) = (&open.picker, card.draft.borrow());
-    let npc = draft.current();
+    let roll = draft.current();
+    let npc = &roll.npc;
     let named = open
         .error
         .take_if(|why| crate::world::entry_name_error(why));
@@ -282,7 +283,7 @@ fn npc_fields(
         &destination,
         picker.on(|ed, words: &str| {
             ed.change_npc(|draft, error| {
-                draft.edit().rename(words);
+                draft.edit().npc.rename(words);
                 Open::renamed(error);
             });
         }),
@@ -290,7 +291,7 @@ fn npc_fields(
         |at| {
             Box::new(picker.on(move |ed, words: &str| {
                 ed.change_npc(|draft, _| {
-                    draft.edit().edit_attribute(at, words);
+                    draft.edit().npc.edit_attribute(at, words);
                 });
             }))
         },
@@ -313,7 +314,24 @@ fn npc_fields(
             })
         }),
     );
-    let fields = kit::v_flex().gap(theme::M).children(parts);
+    let sources = npc_card::source_rows(
+        ("note-npc-source", "note-npc-problem"),
+        &roll.sources,
+        &roll.problems,
+        |path| {
+            let path = path.to_owned();
+            picker.on(move |ed, _: &ClickEvent| {
+                if let Some(host) = kit::markdown::host(ed.cx) {
+                    ed.links_close();
+                    crate::markdown_view::send_note_link(&host, path.clone(), None);
+                }
+            })
+        },
+    );
+    let fields = kit::v_flex()
+        .gap(theme::M)
+        .children(sources)
+        .children(parts);
     let fields = kit::scroll_column(child(id, "npc-fields"), fields).fit();
     let controls = npc_card::controls(&destination, actions, None);
     [fields.into_any_element(), controls.into_any_element()]
