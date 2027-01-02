@@ -5931,20 +5931,36 @@ fn loot_file_layouts(cases: &[(&str, &str, &[LootFile])]) {
         let target = |(folder, file, _): LootFile| {
             let folder = if folders { folder } else { "Northern coast" };
             let file = if file.is_empty() { "Glimmer" } else { file };
+            if tail.is_empty() {
+                return format!("Items/{folder}/{file}");
+            }
             format!("Items/{folder}/{tail}/{file}")
         };
         let hint = |(folder, file, _): LootFile| match (folder, file) {
             ("", _) => format!("{file}.md"),
+            (_, "") if tail.is_empty() && !folder.contains('/') => format!("{folder}/"),
+            (_, "") if tail.is_empty() => format!("…/{folder}/"),
             (_, "") => format!("…/{folder}/{tail}/"),
             _ => format!("…/{folder}/{tail}/{file}.md"),
         };
         let visible = |drawn: String, (folder, file, cue): LootFile, library: bool| {
+            if tail.is_empty() {
+                assert!(drawn.contains(cue), "{cue} missing in {drawn} for {folder}");
+                return;
+            }
             if folders {
-                let expected = if library || folder.ends_with(cue) {
-                    cue
-                } else {
-                    folder
-                };
+                if let Some((first, _)) = folder.split_once('/') {
+                    assert!(
+                        drawn.contains(first),
+                        "{first} missing in {drawn} for {folder}"
+                    );
+                }
+                let expected =
+                    if library || folder.ends_with(cue) || folder.contains(&format!(" {cue} ")) {
+                        cue
+                    } else {
+                        folder
+                    };
                 assert!(
                     drawn.contains(expected),
                     "{expected} missing in {drawn} for {folder}"
@@ -5978,7 +5994,7 @@ fn loot_file_layouts(cases: &[(&str, &str, &[LootFile])]) {
         let panel = shell.expect_unclipped("Loot items");
         let title = |item| format!("Glimmer · Campaign · {}", hint(item));
         let link = |item| format!("[[{}|Glimmer]]", target(item));
-        let buttons = |shell: &mut Shell, item| {
+        let buttons = |shell: &mut Shell, item, paths: &mut std::collections::HashSet<String>| {
             let label = title(item);
             let file = hint(item);
             let end = format!(" · {file}");
@@ -6006,15 +6022,23 @@ fn loot_file_layouts(cases: &[(&str, &str, &[LootFile])]) {
                     "cut through a fact before the file: {drawn} in {whole}"
                 );
             }
+            if tail.is_empty() {
+                let path = drawn
+                    .split(" · ")
+                    .find(|part| part.contains('/'))
+                    .expect("visible path");
+                assert!(paths.insert(path.to_owned()), "repeated {path} for {label}");
+            }
             visible(drawn, item, false);
             button
         };
         shell.capture_layout(capture);
-        let first = buttons(shell, files[0]);
-        let second = buttons(shell, files[1]);
+        let mut paths = std::collections::HashSet::new();
+        let first = buttons(shell, files[0], &mut paths);
+        let second = buttons(shell, files[1], &mut paths);
         assert!(first.bottom() <= second.top() && panel.contains(&second.center()));
         for &item in &files[2..] {
-            buttons(shell, item);
+            buttons(shell, item, &mut paths);
         }
         if folders && shell.size().height == px(640.) {
             let path = hint(files[0]);
@@ -6035,7 +6059,11 @@ fn loot_file_layouts(cases: &[(&str, &str, &[LootFile])]) {
                 let add = shell.expect_unclipped(&format!("Add {label} to loot"));
                 let file = hint(item);
                 let (_, line) = shell
-                    .unique_text(|words, at| words.starts_with(&file) && at != tip)
+                    .unique_text(|words, at| {
+                        at != tip
+                            && (words.starts_with(&file)
+                                || tail.is_empty() && words.ends_with(&format!(" · {file}")))
+                    })
                     .expect("the detail under this title");
                 let choice = open.union(&add).union(&line);
                 assert!(
@@ -6091,12 +6119,14 @@ fn loot_file_layouts(cases: &[(&str, &str, &[LootFile])]) {
             }
             shell.type_in(FIELD, "Glimmer");
             shell.scroll_into_view(&format!("Add {} to loot", title(*files.last().unwrap())));
+            paths.clear();
             for &item in files {
-                buttons(shell, item);
+                buttons(shell, item, &mut paths);
             }
             shell.capture_step(&format!("{capture}__quick"));
-            shell.click(&format!("Add {added} to loot"));
-            assert_eq!(loot(shell).last(), Some(&link(files[1])));
+            let choice = if tail.is_empty() { files[2] } else { files[1] };
+            shell.click(&format!("Add {} to loot", title(choice)));
+            assert_eq!(loot(shell).last(), Some(&link(choice)));
             if folders {
                 shell.click("Dismiss this message");
                 shell.show_page(Page::Library);
@@ -6105,6 +6135,7 @@ fn loot_file_layouts(cases: &[(&str, &str, &[LootFile])]) {
                     root.app.library.choose_section(Section::Items);
                 });
                 shell.capture_layout(&format!("library-{capture}"));
+                paths.clear();
                 for &name in files {
                     let row = crate::gui::kit::probe::unique_name(|words| {
                         words.starts_with("Glimmer · ") && words.ends_with(&hint(name))
@@ -6114,6 +6145,15 @@ fn loot_file_layouts(cases: &[(&str, &str, &[LootFile])]) {
                     let words = shell.drawn_in(row);
                     let facts = words.strip_prefix("Glimmer").expect("the item title");
                     assert!(!facts.trim_start().starts_with('·'), "{words}");
+                    if tail.is_empty() {
+                        let path = shell
+                            .drawn_words()
+                            .into_iter()
+                            .find(|(text, at)| row.contains(&at.center()) && text.contains('/'))
+                            .expect("visible Library path")
+                            .0;
+                        assert!(paths.insert(path.clone()), "repeated {path} for {name:?}");
+                    }
                     visible(words, name, true);
                 }
             }
@@ -6177,6 +6217,72 @@ fn same_named_loot_keeps_its_file_in_the_choice_and_after_enter() {
                     "Treasures gathered from the shores of the distant Eastport",
                     "",
                     "Eastport",
+                ),
+                ("Coast", "", "Coast"),
+            ],
+        ),
+        // Watch occurs twice, so its parent must distinguish the two subfolders.
+        // The parent also has its own Glimmer, selected with Enter before the child.
+        (
+            "loot-parent-and-child",
+            "",
+            &[
+                ("Mountain/Watch", "", "Mou"),
+                ("Treasures gathered from the shores of Westport", "", "Tre"),
+                (
+                    "Treasures gathered from the shores of Westport/Watch",
+                    "",
+                    "Watch",
+                ),
+            ],
+        ),
+    ]);
+}
+
+#[test]
+fn same_named_loot_keeps_the_different_middle_folders_and_words() {
+    // Both North and South have both adventures. Neither the first folder nor
+    // the last word of the adventure identifies a choice on its own.
+    loot_file_layouts(&[
+        (
+            "loot-four-coasts",
+            "Watch",
+            &[
+                (
+                    "North/Relics from the far reaches of the Eastern coast",
+                    "",
+                    "Eastern",
+                ),
+                (
+                    "South/Relics from the far reaches of the Western coast",
+                    "",
+                    "Western",
+                ),
+                (
+                    "South/Relics from the far reaches of the Eastern coast",
+                    "",
+                    "Eastern",
+                ),
+                (
+                    "North/Relics from the far reaches of the Western coast",
+                    "",
+                    "Western",
+                ),
+            ],
+        ),
+        (
+            "loot-coast-words",
+            "Watch",
+            &[
+                (
+                    "The long voyage along the distant Eastern coast",
+                    "",
+                    "Eastern",
+                ),
+                (
+                    "The long voyage along the distant Western coast",
+                    "",
+                    "Western",
                 ),
             ],
         ),

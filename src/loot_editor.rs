@@ -57,7 +57,7 @@ struct Items {
     by_name: Arc<HashMap<String, Option<usize>>>,
     by_link: Arc<HashMap<String, usize>>,
     /// A file or folder distinguishes equal names from the same source.
-    files: Arc<HashMap<usize, String>>,
+    files: Arc<HashMap<usize, crate::library::FileClue>>,
     shelf: Shelf,
     order: Arc<Vec<usize>>,
 }
@@ -141,7 +141,11 @@ impl Items {
                 .iter()
                 .map(|&slot| items[order[slot]].path.as_str())
                 .collect();
-            files.extend(slots.into_iter().zip(crate::library::path_ends(&paths)));
+            files.extend(
+                slots
+                    .into_iter()
+                    .zip(crate::library::FileClue::for_paths(&paths)),
+            );
         }
         for (title, hit) in aliases {
             by_name.entry(title).or_insert(hit);
@@ -225,9 +229,9 @@ impl Catalogue {
     }
 
     /// A filter can hide the other item. Keep the same name even then, and after Add.
-    pub fn file(&self, item: &Item) -> Option<&str> {
+    pub fn file(&self, item: &Item) -> Option<&crate::library::FileClue> {
         let slot = self.items.by_link.get(&item.link)?;
-        self.items.files.get(slot).map(String::as_str)
+        self.items.files.get(slot)
     }
 
     pub fn place(&self, item: &Item) -> Option<String> {
@@ -909,7 +913,7 @@ mod tests {
                     let item = rows.get(&catalog, row).unwrap();
                     assert_eq!(item.link, expected.link);
                     assert_eq!(
-                        catalog.file(item),
+                        catalog.file(item).map(crate::library::FileClue::full),
                         Some(format!("Book {place}.md").as_str())
                     );
                     assert_eq!(catalog.item(&item.link), Some(expected));

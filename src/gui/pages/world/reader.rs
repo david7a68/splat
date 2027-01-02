@@ -1222,7 +1222,7 @@ pub(crate) fn lookup_header(
     let find = find.then(|| host.jump(root).find.clone());
     let detail = changes
         .then(|| type_words(item))
-        .or_else(|| item.creature_file.clone());
+        .or_else(|| item.creature_file.as_deref().map(str::to_owned));
     let name = entry::name_line(&title, detail);
     let sections = changes.then(|| sections::menu(root, host, campaign.id, id, cx));
     let mut first = reader_items(root, host, at, index, cx);
@@ -1246,7 +1246,8 @@ pub(crate) fn lookup_header(
         let action = kit::MenuItem::new(placement::PIN_MENU).blocked(blocked);
         let action = item
             .creature_file
-            .clone()
+            .as_deref()
+            .map(str::to_owned)
             .into_iter()
             .fold(action, kit::MenuItem::detail);
         first.push((Order::Pin, action.on_click(pin)));

@@ -599,7 +599,10 @@ fn command(
 
 pub(crate) fn file_clue(root: &SplatRoot, id: uuid::Uuid) -> Option<String> {
     let index = root.app.lookup.index()?;
-    index.items[index.position(id)?].creature_file.clone()
+    index.items[index.position(id)?]
+        .creature_file
+        .as_deref()
+        .map(str::to_owned)
 }
 
 /// The command to pin a row, in its place in the menu.

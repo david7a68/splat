@@ -716,7 +716,7 @@ pub fn catalogue_subtitles(catalogue: &Catalogue) -> HashMap<Uuid, CatalogueSubt
             let end = &same.ends[&at];
             let label = labels.get_mut(&id).unwrap();
             label.words += &format!(" · {end}");
-            label.distinction = Some(end.to_owned());
+            label.distinction = Some(end.to_string());
         }
     }
     labels

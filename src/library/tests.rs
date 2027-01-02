@@ -5181,7 +5181,7 @@ fn a_row_names_the_end_of_its_folder_that_no_other_file_has() {
         let folder = |loaded: &Loaded, at| {
             let place = (Scope::Uses, Section::Rules);
             let line = loaded.row_line(at, (place, None), None);
-            line.folder.unwrap_or_default()
+            line.folder.as_deref().unwrap_or_default().to_owned()
         };
         for (at, (path, end)) in case.iter().enumerate() {
             assert_eq!(folder(&loaded, at), *end, "{path}");
@@ -5202,22 +5202,90 @@ fn a_row_names_the_end_of_its_folder_that_no_other_file_has() {
         assert_ne!(folder(&loaded, 0), end);
     }
 
-    let packages = ["Book One", "Book Two"].map(|folder| {
-        Owner::Package(Module {
-            id: Uuid::new_v4(),
-            name: "Bestiary".into(),
-            path: folder.into(),
-        })
+    let marked = |clue: &FileClue, word: &str| {
+        let at = clue.full().find(word).unwrap();
+        assert!(
+            clue.differences().contains(&at),
+            "missing mark for {word} at byte {at} in {clue:?}"
+        );
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let modules = [("Book One", "one"), ("Book Two", "two")].map(|(folder, namespace)| {
+        create_module(&dir.path().join(folder), "Bestiary", namespace).unwrap()
     });
-    let notes = ["East/Ada.md", "West/Ada.md"]
-        .map(|path| Note::read(packages[0].clone(), path, rule("Ada")));
-    let mut loaded = Loaded::fixture(notes.into());
+    let packages = modules.clone().map(Owner::Package);
+    let notes = packages.iter().flat_map(|owner| {
+        ["East/Ada.md", "West/Ada.md"].map(|path| Note::read(owner.clone(), path, rule("Ada")))
+    });
+    let mut loaded = Loaded::fixture(notes.collect());
     loaded.owners = packages.into();
-    for (at, folder) in ["Book One/East/", "Book One/West/"].into_iter().enumerate() {
-        let place = (Scope::Uses, Section::Rules);
+    let place = (Scope::Uses, Section::Rules);
+    for (at, (book, side)) in [
+        ("One", "East"),
+        ("One", "West"),
+        ("Two", "East"),
+        ("Two", "West"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let folder = format!("Book {book}/{side}/");
         let line = loaded.row_line(at, (place, None), None);
-        assert_eq!(line.folder.as_deref(), Some(folder));
-        assert!(loaded.name_with_source(at).contains(folder));
+        let clue = line.folder.as_ref().unwrap();
+        assert_eq!(clue.full(), folder);
+        marked(clue, book);
+        marked(clue, side);
+        assert!(loaded.name_with_source(at).contains(&folder));
+        // A run draft stores just the label. Loading it must preserve the
+        // input that a later Redo compares with the picked creature.
+        let saved = serde_yaml_ng::to_value(&line.folder).unwrap();
+        assert_eq!(saved, serde_yaml_ng::Value::String(folder));
+        let restored: Option<FileClue> = serde_yaml_ng::from_value(saved).unwrap();
+        assert_eq!(restored, line.folder);
+    }
+
+    loaded.rename_package(modules[1].id, "Other");
+    let east = loaded.row_line(0, (place, None), None).folder.unwrap();
+    assert_eq!(east.full(), "East/");
+    marked(&east, "East");
+    loaded.rename_package(modules[1].id, "Bestiary");
+    let east = loaded.row_line(0, (place, None), None).folder.unwrap();
+    assert_eq!(east.full(), "Book One/East/");
+    marked(&east, "One");
+    marked(&east, "East");
+
+    // Creature choices show the package label even when only one file
+    // in each book has that name.
+    let mut rows = Vec::new();
+    for module in &modules {
+        for (name, lower, path) in [
+            ("Ada", "ada", "Far/East/Old/Ada.md"),
+            ("Ada", "ada", "Far/West/Old/Ada.md"),
+            ("Bo", "bo", "Bo.md"),
+        ] {
+            let file = module.path.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let text = note_text(name, "creature", None);
+            rows.push((rows.len(), lower, note_id(&text).unwrap()));
+            fs::write(file, text).unwrap();
+        }
+    }
+    let catalogue = Catalogue::load(&modules, None).unwrap();
+    let files: BTreeMap<_, _> = creature_files(&catalogue, rows.into_iter())
+        .into_iter()
+        .collect();
+    assert_eq!(files.len(), 6);
+    for (first, book) in [(0, "One"), (3, "Two")] {
+        let source = format!("Bestiary · Book {book}");
+        for (at, side) in [(first, "East"), (first + 1, "West")] {
+            let clue = &files[&at];
+            assert_eq!(clue.full(), format!("{source} · …/{side}/Old/"));
+            marked(clue, book);
+            marked(clue, side);
+        }
+        let bo = &files[&(first + 2)];
+        assert_eq!(bo.full(), source);
+        marked(bo, book);
     }
 }
 

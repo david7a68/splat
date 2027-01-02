@@ -24,7 +24,7 @@ pub struct Creature {
     pub(super) lower: String,
     pub detail: String,
     pub source: Option<String>,
-    pub file: Option<String>,
+    pub file: Option<crate::library::FileClue>,
     pub party: bool,
     pub(super) origin: crate::lookup::Origin,
     /// A character with a sheet, or a copy from elsewhere: it joins once.

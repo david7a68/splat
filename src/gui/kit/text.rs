@@ -4,6 +4,7 @@ use super::markdown::select::CutHint;
 use crate::gui::kit::flex_row;
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{HAIRLINE_WIDTH, L, S, Type, TypeExt, XL, XS, colors};
+use crate::library::FileClue;
 use gpui::{Div, Hsla, ParentElement, Pixels, SharedString, Styled, div, px};
 
 pub fn text(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
@@ -308,16 +309,16 @@ pub fn path_line(ty: Type, color: Hsla, path: impl Into<SharedString>) -> Div {
         .text_ellipsis_start()
 }
 
-/// For equal names, give the shortest end of each path that tells them apart.
-/// Its first folder and the file name can both be needed.
-pub fn file_hint(color: Hsla, file: &str, detail: &str, name: Option<Div>) -> Div {
+/// A short name leaves room for the file. The index has marked the words
+/// that distinguish it, even if no other namesake is currently visible.
+pub fn file_hint(color: Hsla, file: &FileClue, detail: &str, name: Option<Div>) -> Div {
     file_line(color, file, detail, name, None)
 }
 
 /// The hover hint must leave the other visible choices clear.
 pub fn file_choice(
     color: Hsla,
-    file: &str,
+    file: &FileClue,
     detail: &str,
     choices: &super::tooltip::ChoiceBounds,
 ) -> Div {
@@ -326,29 +327,26 @@ pub fn file_choice(
 
 fn file_line(
     color: Hsla,
-    file: &str,
+    file: &FileClue,
     detail: &str,
     name: Option<Div>,
     choices: Option<&super::tooltip::ChoiceBounds>,
 ) -> Div {
     let nested = file.trim_end_matches('/').contains('/');
     let words = match (detail, nested) {
-        ("", _) => file.to_owned(),
+        ("", _) => file.to_string(),
         (_, true) => format!("{file} · {detail}"),
         (_, false) => format!("{detail} · {file}"),
     };
-    let start = if nested { 0 } else { words.len() - file.len() };
-    let file = start..start + file.len();
     let words = SharedString::from(words);
     let hint = choices.map(|choices| choices.hint(words.clone()));
-    let line = hinted_line(Type::Small, color, words, CutHint::File(file, hint));
+    let line = hinted_line(Type::Small, color, words, CutHint::File(file.clone(), hint));
     let line = if nested {
         line
     } else {
         line.text_ellipsis_start()
     };
     let Some(name) = name else { return line };
-    // A long chain of folders can use the space a short name leaves free.
     let (name, line) = if nested {
         (name.flex_none().max_w_1_2(), line.min_w_0())
     } else {
@@ -360,18 +358,20 @@ fn file_line(
 /// Keep whole facts next to the file. Only look for separators outside the file name.
 pub(super) fn file_with_facts(
     words: &str,
-    file: std::ops::Range<usize>,
-    drawn: &str,
+    clue: &FileClue,
     room: Pixels,
     window: &gpui::Window,
 ) -> Option<String> {
-    let path = &words[file.clone()];
+    let path = clue.full();
+    let start = if path.trim_end_matches('/').contains('/') {
+        0
+    } else {
+        words.len() - path.len()
+    };
+    let file = start..start + path.len();
     let fits = |text: &str| super::measure::width(window, Type::Small, text) <= room;
     if path.len() == words.len() || !fits(path) {
-        if path.trim_end_matches('/').contains('/') {
-            return short_file(path, drawn, room, window);
-        }
-        return None;
+        return file::shorten(clue, fits);
     }
     let mut shown = path.to_owned();
     if file.start == 0 {
@@ -394,48 +394,4 @@ pub(super) fn file_with_facts(
         }
     }
     Some(shown)
-}
-
-/// Omit the folders between the two clues before shortening either clue.
-pub(super) fn short_file(
-    path: &str,
-    drawn: &str,
-    room: Pixels,
-    window: &gpui::Window,
-) -> Option<String> {
-    let (first, rest) = path.strip_prefix("…/").unwrap_or(path).split_once('/')?;
-    let file = rest.rsplit('/').next()?;
-    if drawn.starts_with(path) || (file.is_empty() && drawn.contains(first)) {
-        return None;
-    }
-    let small = Type::Small;
-    let width = |words: &str| super::measure::width(window, small, words);
-    if !file.is_empty() {
-        let short = format!("{}…/{file}", path.strip_suffix(rest)?);
-        if width(&short) <= room {
-            return Some(short);
-        }
-    }
-    let mut line = window
-        .text_system()
-        .line_wrapper(small.font(), small.size_px());
-    let mut fit = |words: &str, room: Pixels| {
-        // A shared opening can leave just the last word to tell two folders apart.
-        // Keep that word whole if at least a third of the space remains for the start.
-        let tail = words.rsplit_once(' ').map(|(_, last)| format!("…{last}"));
-        let tail = tail.filter(|last| width(last) <= room * (2. / 3.));
-        let (ellipsis, from) = match tail.as_deref() {
-            Some(tail) => (tail, gpui::TruncateFrom::End),
-            None => ("…", gpui::TruncateFrom::Middle),
-        };
-        let mut shown = words.to_owned();
-        if let Some(range) = line.truncation_range(words, room, ellipsis, from) {
-            shown.replace_range(range, ellipsis);
-        }
-        shown
-    };
-    let room = room - width("/");
-    let file = fit(file, (room / 2.).max(room - width(first)));
-    let folder = fit(first, room - width(&file));
-    Some(format!("{folder}/{file}"))
 }
