@@ -199,6 +199,21 @@ pub fn suffix_line(
         .text_overflow(gpui::TextOverflow::Truncate(cut.into()))
 }
 
+/// Fit whole facts, even when a single fact contains spaces or its own separator.
+/// If the first fact itself is too long, show its beginning as in `one_line`.
+pub fn fact_line(ty: Type, color: Hsla, parts: &[impl AsRef<str>]) -> Div {
+    let mut words = String::new();
+    let mut ends = Vec::with_capacity(parts.len());
+    for part in parts {
+        if !words.is_empty() {
+            ends.push(words.len());
+            words.push_str(" · ");
+        }
+        words.push_str(part.as_ref());
+    }
+    hinted_line(ty, color, words.into(), CutHint::Facts(ends))
+}
+
 /// A search result. Keep the label (a day or a kind) with the match in `words`.
 pub fn match_line(
     ty: Type,
@@ -223,7 +238,10 @@ pub(super) fn short_match(
 ) -> String {
     let width = |text: &str| super::measure::width(window, ty, text);
     let matched = &words[hit.clone()];
-    let label = if width(label) + width(matched) <= room {
+    // A leading or trailing ellipsis must not take the last letters of the match.
+    let dots = width("…");
+    let ends = usize::from(hit.start > 0) + usize::from(hit.end < words.len());
+    let label = if width(label) + width(matched) + dots * ends as f32 <= room {
         label
     } else {
         ""
@@ -233,7 +251,6 @@ pub(super) fn short_match(
     let in_word = |c: char| !c.is_whitespace();
     let start = words[..hit.start].trim_end_matches(in_word).len();
     let end = words.len() - words[hit.end..].trim_start_matches(in_word).len();
-    let dots = width("…");
     let whole = &words[start..end];
     let whole_width = width(whole);
     if whole_width > room {

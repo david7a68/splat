@@ -448,6 +448,21 @@ fn library_browse_layout() {
             }
         }
         let rows = shell.whole_rows("library-row-");
+        if table {
+            let first = shell.expect_unclipped("Entries").top();
+            if !shell.has_target("Sort by Habitat") {
+                shell.expect_unclipped("More sorts");
+                shell.click("More sorts");
+                shell.expect_unclipped(Query::menu("Habitat"));
+                shell.capture_step("library-browse-layout__more-sorts");
+                shell.click(Query::menu("Habitat"));
+            } else {
+                shell.click("Sort by Habitat");
+            }
+            shell.expect_unclipped("Reverse the order of Habitat");
+            assert_eq!(shell.expect_unclipped("Entries").top(), first);
+            shell.click("Sort by CR");
+        }
         // Rows of another height keep the row at the top: in another kind, and in a narrower list.
         shell.update_and_notify(|root| {
             let scroll = root.pages.library.keys.scroll().clone();
@@ -503,6 +518,36 @@ fn library_browse_layout() {
                 armor.contains("Studded Leather Armor") && armor.contains("Equipment"),
                 "{armor}"
             );
+        }
+        // Lookup can leave too little room even for Max HP. Every kind
+        // still offers its sorts, and the chosen heading stays on one line.
+        shell.press("ctrl-k");
+        for (section, fact) in [
+            (Section::Creatures, "Max HP"),
+            (Section::Spells, "Class"),
+            (Section::Items, "Attunement"),
+        ] {
+            shell.update_and_notify(|root| {
+                let library = &mut root.app.library;
+                library.choose_scope(crate::library::Scope::Uses);
+                library.choose_section(section);
+                library.sort_by(None);
+            });
+            assert!(shell.lookup_open());
+            let top = shell.expect_unclipped("Entries").top();
+            let direct = format!("Sort by {fact}");
+            if shell.has_target(&direct) {
+                shell.expect_unclipped(&direct);
+                shell.click(&direct);
+            } else {
+                shell.expect_unclipped("More sorts");
+                shell.click("More sorts");
+                shell.expect_unclipped(Query::menu(fact));
+                shell.capture_step(&format!("library-browse-layout__lookup-sorts-{section:?}"));
+                shell.click(Query::menu(fact));
+            }
+            shell.expect_unclipped(&format!("Reverse the order of {fact}"));
+            assert_eq!(shell.expect_unclipped("Entries").top(), top);
         }
         List {
             grouped,
@@ -574,10 +619,11 @@ fn library_uses_the_party_members_current_numbers() {
             );
             assert!(!shell.has_text(|text| text.contains("HP: 58;")));
             let armor = "Fight AC 11 · Saved AC 19";
-            let row = shell.target_starting("Brannoch Vale · ");
-            assert!(row.contains(armor), "{row}");
-            let row = shell.expect_unclipped(&row);
-            assert!(shell.drawn_in(row).contains(armor));
+            let grouped = shell.target_starting("Brannoch Vale · ");
+            assert!(grouped.contains(armor), "{grouped}");
+            let row = shell.expect_unclipped(&grouped);
+            let drawn = shell.drawn_in(row);
+            assert!(drawn.contains(armor));
             assert!(shell.drawn_in(line).contains("AC 11"));
             shell.expect_contains(&format!("Creature · {armor}"));
             let bottom = shell.size().height;
@@ -602,9 +648,13 @@ fn library_uses_the_party_members_current_numbers() {
                 row.top() > shell.expect_unclipped(&iselle).top(),
                 "19 sorts after 13"
             );
-            let table = shell.has_target("Reverse the order of Saved AC");
+            shell.expect_unclipped("Reverse the order of Saved AC");
+            assert!(grouped.contains("Max HP 62"), "{grouped}");
+            assert!(drawn.contains("Max HP 62"), "{drawn}");
+            shell.expect_unclipped("Sort by Max HP");
+            let table = row.size.height == crate::gui::theme::Density::Read.row();
             if table {
-                shell.expect_unclipped("Reverse the order of Saved AC");
+                assert!(shell.drawn_in(row).contains("62"));
                 assert!(shell.drawn_in(row).contains("19"));
             } else {
                 assert!(shell.drawn_in(row).contains(armor));
@@ -631,6 +681,7 @@ fn library_uses_the_party_members_current_numbers() {
             assert!(shell.drawn_words().iter().any(|(words, _)| {
                 words.contains("Brannoch Vale.md")
                     && words.contains(armor)
+                    && words.contains("Max HP 62")
                     && words.contains("Inspiration")
             }));
             shell.click("id:library-search-clear");
@@ -932,9 +983,10 @@ fn library_browse() {
     let matched = shell.read(|root| {
         (0..root.app.library.found().map_or(0, |found| found.len()))
             .filter_map(|row| root.app.library.entry_row(row, None, &[]))
-            .any(|row| row.name == "Acid Arrow" && row.line.facts().contains("Class: Wizard"))
+            .find(|row| row.name == "Acid Arrow" && row.line.facts().contains("Class: Wizard"))
     });
-    assert!(matched, "a class hit explains why the spell matched");
+    let matched = matched.expect("a class hit explains why the spell matched");
+    assert!(matched.hover.contains("Class: Wizard"), "{}", matched.hover);
     open_row(&mut shell, "Wizard · Class");
     shell.expect_library_entry("Wizard");
     shell.capture("library-browse__05-class-traits-and-features__1200x800");
@@ -1517,6 +1569,17 @@ fn a_waiting_entry_keeps_its_mark_beside_lookup() {
         &mut shell,
         "02-and-a-fault",
         &["1 file needs fixing", waits],
+    );
+    let name = shell.target_starting("Torn.md");
+    let row = shell.expect_unclipped(&name);
+    // The list paints the icon separately. The words must not repeat it.
+    let drawn = shell.drawn_words();
+    assert!(
+        drawn
+            .iter()
+            .any(|(text, at)| row.contains(&at.center()) && text == "Not a text file"),
+        "expected the cause alone beside the icon: {}",
+        shell.drawn_in(row)
     );
     shell.click_starting("Unsaved entry");
     shell.expect_unclipped("Discard “Ember cat”");
@@ -2383,6 +2446,50 @@ fn check_package_editions(shell: &mut Shell) {
             );
         }
     }
+}
+
+#[test]
+fn library_names_the_source_and_folder_of_table_twins() {
+    let views = crate::gui::harness::layouts("library-table-twins", Seed::Campaign, |shell| {
+        for name in ["Sun", "Fog"] {
+            let module =
+                crate::library::create_module(&shell.home().join(name), name, &name.to_lowercase())
+                    .unwrap();
+            for folder in ["East", "West"] {
+                let guard = crate::library::note_text("Abe", "creature", None);
+                outside::create(module.path.join(folder).join("Abe.md"), guard).unwrap();
+            }
+            shell.update_app(|app| app.campaigns.register_module(module).unwrap());
+        }
+        library(shell);
+        shell.update_and_notify(|root| {
+            root.app.library.choose_scope(crate::library::Scope::All);
+            root.app
+                .library
+                .choose_section(crate::library::Section::Creatures);
+        });
+        shell.capture_layout("library-table-twins");
+        for source in ["Sun", "Fog"] {
+            for folder in ["East/", "West/"] {
+                let suffix = format!("{source} · {folder}");
+                let name = names_starting("Abe · ")
+                    .into_iter()
+                    .find(|row| row.ends_with(&suffix))
+                    .expect("the full row names both");
+                let row = shell.expect_unclipped(&name);
+                let text = shell.drawn_in(row);
+                assert!(
+                    text.contains(source) && text.contains(folder),
+                    "{name} drew {text}"
+                );
+            }
+        }
+        shell.whole_rows("library-row-")
+    });
+    assert!(
+        views.narrow > views.minimum && views.desktop > views.narrow && views.tall > views.desktop,
+        "{views:?}"
+    );
 }
 
 #[test]
@@ -4356,7 +4463,7 @@ fn all_kinds_come_in_groups() {
         let words = shell.target_starting(&name);
         words[name.len()..].to_owned()
     };
-    let varra = "Creature · AC 16 · HP 52 · Humanoid · Medium";
+    let varra = "Creature · AC 16 · Max HP 52 · Humanoid · Medium";
     assert_eq!(line(&mut shell, "Captain Varra"), varra);
 
     // The arrow keys pass a heading.
@@ -4605,8 +4712,8 @@ fn library_order() {
     assert_eq!(open_name(&mut shell), last, "the reader keeps its entry");
     let (row, name) = at(&mut shell, 0);
     assert_eq!(top_row(&mut shell), row);
-    // Tab passes the headings after CR, which are all but Name.
-    let tabs = names_starting("Sort by ").len();
+    // Tab passes the headings after CR, the overflow menu if present, then enters the list.
+    let tabs = names_starting("Sort by ").len() + usize::from(shell.has_target("More sorts"));
     shell.press(&vec!["tab"; tabs].join(" "));
     let ring = shell.expect_unclipped("Keyboard row");
     assert!(ring.contains(&shell.expect_unclipped(&row).center()));
@@ -4623,12 +4730,12 @@ fn library_order() {
     // Back gives a kind the order that it had, and leaves the order of another kind.
     let (row, _) = at(&mut shell, 1);
     shell.click(&row);
-    shell.click("Sort by HP");
+    shell.click("Sort by Max HP");
     let (row, _) = at(&mut shell, 0);
     shell.click(&row);
     shell.click_through(&["Spells", "Sort by Level"]);
     shell.press("alt-left");
-    shell.expect_target("Reverse the order of HP", "the order of the place");
+    shell.expect_target("Reverse the order of Max HP", "the order of the place");
     shell.press("alt-left alt-left");
     assert_eq!(open_name(&mut shell), name);
     shell.expect_target("Reverse the order of CR", "the order of a place before");
@@ -4950,7 +5057,10 @@ fn creature_filter() {
     assert_eq!(list_heading(&mut shell), (Some("Matches"), 9));
     shell.capture("creature-filter__01-underdark-aberrations__1200x800");
 
-    open_row(&mut shell, "Aboleth · CR 10 · AC 17 · HP 150 · Aberration");
+    open_row(
+        &mut shell,
+        "Aboleth · CR 10 · AC 17 · Max HP 150 · Aberration",
+    );
     let before = shell.read_app(|app| app.library.view.filter());
     shell.press("ctrl-k");
     shell.expect_index();
@@ -5995,6 +6105,23 @@ fn duplicate_repair_layout() {
             }
             shell.expect_unclipped("Replace with a basic Package.md");
             shell.expect_contains("It removes “license”.");
+            let name = shell.target_starting("Cinder Wolf · ");
+            let row = shell.expect_unclipped(&name);
+            crate::gui::pages::reader::tests::rest_pointer(shell, row.center());
+            let menu = shell.expect_unclipped(&format!("More actions for {name}"));
+            let (shown, bounds) = shell
+                .drawn_words()
+                .into_iter()
+                .find(|(words, at)| row.contains(&at.center()) && words.starts_with("Same entry"))
+                .expect("the duplicate warning and the facts that fit");
+            assert!(bounds.right() <= menu.left(), "menu covers {shown}");
+            let complete = shown.trim_end_matches('…');
+            let facts =
+                "Same entry in two files · Creature · CR 1 · AC 13 · Max HP 22 · Beast · Medium";
+            let rest = facts
+                .strip_prefix(complete)
+                .expect("the same facts in order");
+            assert!(rest.is_empty() || rest.starts_with(" · "), "{shown}");
             shell.capture_layout("package-about__05-manifest-cannot-be-read");
             editor.size
         },
@@ -6303,6 +6430,11 @@ fn library_navigation() {
     let link = shell.expect_bounds(Query::link("Watch by id"), "the wiki link by id");
     shell.click_at(link.center());
     shell.expect_entry_after("Ash Exposure", "an id two files claim opens neither");
+    let private = "Inspect Campaign · Spells/Ashfall.md";
+    let book = "Inspect Package · Ashen Marches · Spells/Ashfall.md";
+    shell.expect_unclipped(Query::link(private));
+    shell.expect_unclipped(Query::link(book));
+    shell.capture_step("library-navigation__duplicate-link");
     let (offset, room) = shell.read(|root| {
         let scroll = &root.pages.library.scroll;
         (scroll.offset().y, scroll.max_offset().y)
@@ -6318,6 +6450,14 @@ fn library_navigation() {
         shell.read(|root| root.pages.library.scroll.offset().y),
         offset
     );
+    shell.click(Query::link(private));
+    assert_eq!(
+        shell.read_app(|app| app.library.open_file()),
+        Some(copy_path.clone())
+    );
+    shell.expect_contains("These two files claim to be the same entry.");
+    shell.press("alt-left");
+    shell.expect_library_entry("Ash Exposure");
     open_row(&mut shell, "Ashfall · ");
     shell.expect_library_entry("Ashfall");
     let position = |shell: &mut Shell| shell.read(|root| root.pages.library.scroll.offset().y);
@@ -6869,6 +7009,62 @@ fn lookup_links_open_each_library_heading_at_its_own_place() {
     shell.click("id:nav-forward");
     shell.expect_words("Recovery");
     assert_eq!(position(&mut shell), recovery);
+}
+
+#[test]
+fn library_link_choices_keep_the_passage() {
+    let views = crate::gui::harness::layouts("library-deep-link", Seed::World, |shell| {
+        let root = shell.campaign().path;
+        for side in ["North", "South"] {
+            let rule = crate::library::note_text("Crossing", "rule", None);
+            std::fs::write(root.join(format!("{side}.md")), rule).unwrap();
+        }
+        let guide = crate::library::note_text("Routes", "rule", None);
+        // Keep the link deep in the first column when the rule splits in two or three.
+        let road = "The road winds up the hill.\n\n";
+        let before = road.repeat(120);
+        let after = road.repeat(300);
+        let text = format!("{guide}\n{before}[[Crossing|Choose crossing]]\n\n{after}");
+        std::fs::write(root.join("Routes.md"), text).unwrap();
+        shell.reload_index(None);
+        library(shell);
+        search(shell, "Routes");
+        open_row(shell, "Routes · ");
+        crate::gui::pages::reader::tests::tab_to(shell, "Choose crossing");
+        let position = |shell: &mut Shell| shell.read(|root| root.pages.library.scroll.offset().y);
+        let passage = position(shell);
+        assert!(
+            passage < px(-500.),
+            "the link is deep in the rule at {:?}: {passage:?}",
+            shell.size()
+        );
+        shell.press("enter");
+        let first =
+            shell.read_app(|app| app.library.link_choices.as_ref().unwrap().rows[0].0.clone());
+        shell.expect_focus(Query::link(&first));
+        for side in ["North", "South"] {
+            shell.expect_unclipped(Query::link(&format!("Crossing · Campaign · {side}.md")));
+        }
+        assert_eq!(position(shell), passage);
+        shell.capture_layout("library-deep-link");
+        let room = shell.read(|root| root.pages.library.scroll.bounds().size);
+        shell.press("escape");
+        shell.expect_target("Focus: Choose crossing", "Escape returns to the link");
+        assert_eq!(position(shell), passage);
+        shell.press("enter enter");
+        shell.expect_library_entry("Crossing");
+        shell.press("alt-left");
+        shell.expect_library_entry("Routes");
+        assert_eq!(position(shell), passage, "Back returns to the passage");
+        room
+    });
+    assert!(
+        views.narrow.height > views.minimum.height
+            && views.desktop.height > views.compact.height
+            && views.tall.height > views.desktop.height
+            && views.desktop.width > views.narrow.width,
+        "{views:?}"
+    );
 }
 
 #[test]
@@ -8933,6 +9129,20 @@ fn the_form_uses_the_window() {
             shell.click("Edit");
         },
         |shell| {
+            let wolf = shell.target_starting("Cinder Wolf · ");
+            let row = shell.expect_unclipped(&wolf);
+            let facts = shell
+                .drawn_words()
+                .into_iter()
+                .find(|(words, at)| row.contains(&at.center()) && words.starts_with("Creature · "))
+                .expect("the creature facts")
+                .0;
+            assert!(shell.drawn_in(row).contains("Ashen Marches"));
+            if shell.size().width <= px(1200.) {
+                assert_eq!(facts, "Creature · CR 1 · AC 13…");
+            } else {
+                assert!(facts.contains("Max HP 22"), "{facts}");
+            }
             let name = shell.expect_unclipped("id:library-field-Name");
             let size = shell.expect_unclipped("id:library-field-Size");
             let kind = shell.expect_unclipped("id:library-field-Type");

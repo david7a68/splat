@@ -417,6 +417,7 @@ fn link_plan(loaded: &Loaded, at: usize, names: [&str; 2]) -> PlannedEdits {
 /// The source and the filename behind one repair in the open package entry.
 pub(super) struct CampaignLink {
     source: EntryFile,
+    place: String,
     stem: Result<String, String>,
     words: String,
     label: String,
@@ -2115,6 +2116,20 @@ impl Library {
                     .map_or(item.entry.id, |group| group[0].id());
                 seen.insert(id).then_some((id, &item.entry))
             });
+        // Use the same package names as the scope menu, from the catalogue that
+        // owns this offer. Its result and Undo keep the name the DM agreed to.
+        let packages = loaded.owners.iter().filter_map(|owner| match owner {
+            Owner::Package(module) => Some(module),
+            _ => None,
+        });
+        let labels = crate::campaigns::folder_labels(
+            packages
+                .clone()
+                .map(|m| (m.name.as_str(), m.path.as_path())),
+        );
+        let Some((_, place)) = packages.zip(labels).find(|(m, _)| m.id == package.id) else {
+            return Vec::new();
+        };
         let links: Vec<_> = found
             .map(|(id, linked)| {
                 let source = EntryFile {
@@ -2124,7 +2139,6 @@ impl Library {
                     heading: None,
                 };
                 let stem = CopyPlan::free_stem(&package.path, &linked.name);
-                let place = &package.name;
                 let effect = match &stem {
                     Ok(file) => format!("Copy to {place}/{file}.md and update the link."),
                     Err(why) => why.clone(),
@@ -2136,6 +2150,7 @@ impl Library {
                 let label = format!("Copy {} to {place}", linked.path);
                 CampaignLink {
                     source,
+                    place: place.clone(),
                     stem,
                     words,
                     label,
@@ -2227,7 +2242,7 @@ impl Library {
         let made =
             Rc::new(plan.save_linked(&source.entry, &path, &note.text, &catalogue, &index)?);
         let receipt = Rc::downgrade(&made);
-        let target = format!("{}/{}", package.name, plan.relative);
+        let target = format!("{}/{}", link.place, plan.relative);
         let from = &source.entry.path;
         self.wrote();
         let ids = made.new_ids();

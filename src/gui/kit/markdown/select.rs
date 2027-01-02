@@ -494,6 +494,8 @@ pub(in crate::gui::kit) enum CutHint {
     ),
     /// The button supplies the full hint and accessible name.
     Pair(crate::gui::theme::Type, Rc<crate::design::acts::NamePair>),
+    /// Byte positions where the next fact starts to need a separator.
+    Facts(Vec<usize>),
     /// Keep a search hit and the label before its excerpt.
     Match(crate::gui::theme::Type, usize, Range<usize>),
     Silent,
@@ -736,6 +738,15 @@ impl Element for Label {
             }
             CutHint::Pair(ty, pair) if self.cut(window).is_some() => {
                 Some(kit::measure::fit_pair(window, *ty, pair, bounds.size.width))
+            }
+            CutHint::Facts(ends) if self.cut(window).is_some() => {
+                // GPUI already fitted the ellipsis. Back up to the last complete fact.
+                let drawn = self.text.layout().text();
+                let prefix = drawn.trim_end_matches('…').len();
+                ends.iter()
+                    .rev()
+                    .find(|&&end| end <= prefix)
+                    .map(|&end| format!("{}…", &self.words[..end]))
             }
             CutHint::Match(ty, prefix, hit) if self.cut(window).is_some() => {
                 let (label, words) = self.words.split_at(*prefix);

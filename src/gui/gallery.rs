@@ -1011,13 +1011,15 @@ fn controls<V: Host>(
         );
     let lead = "Harbour · Ferry landing · Old stone ";
     let check = format!("{lead}bridge (closed) · Toll house · North gate");
-    let passage = kit::text::match_line(
-        theme::Type::Body,
-        theme::colors().text,
-        "Day 3 · ",
-        &check,
-        lead.len()..lead.len() + "bridge".len(),
-    );
+    let passage = |label| {
+        kit::text::match_line(
+            theme::Type::Body,
+            theme::colors().text,
+            label,
+            &check,
+            lead.len()..lead.len() + "bridge".len(),
+        )
+    };
     let session =
         "Session 12 · The old ferry across the river below the ruined walls of North Gate";
     let page = v_flex().gap(L).child(fields).child(choices).child(
@@ -1036,7 +1038,20 @@ fn controls<V: Host>(
                         "The same section in Arrange while the session is in play",
                     ))
                     .child(still)
-                    .child(passage)
+                    .child(passage("Day 3 · "))
+                    .child(passage("Adventuring Gear · ").w(px(170.)))
+                    .child(kit::text::fact_line(
+                        theme::Type::Small,
+                        theme::colors().muted,
+                        &[
+                            "Creature",
+                            "CR 3",
+                            "Fight AC 11 · Saved AC 19",
+                            "Max HP 62",
+                            "Humanoid",
+                            "Medium",
+                        ],
+                    ))
                     .child(kit::text::suffix_line(
                         theme::Type::Small,
                         theme::colors().muted,
