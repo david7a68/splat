@@ -6892,7 +6892,6 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "proc-macro2",
- "similar",
  "syn 2.0.119",
  "uuid",
 ]

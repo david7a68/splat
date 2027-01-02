@@ -1,6 +1,7 @@
 use crate::roll_table::Table;
 use splat::dice::Random;
 pub const ATTRIBUTES: [&str; 3] = ["Look", "Manner", "Want"];
+const MARKERS: [&str; 4] = ["npc-name", "npc-look", "npc-manner", "npc-want"];
 const NAMES: &[&str] = &[
     "Abra Quell",
     "Aldous Venn",
@@ -112,14 +113,37 @@ pub struct Tables {
     pub sources: Vec<String>,
 }
 impl Tables {
+    /// A reroll of one field changes only that field's source and warning.
+    pub fn update_sources(
+        mut self,
+        action: Reroll,
+        sources: &mut Vec<String>,
+        problems: &mut Vec<TableProblem>,
+    ) {
+        if let Reroll::Part(part) = action {
+            let marker = MARKERS[part.index()];
+            let changed = |source: &str| {
+                source
+                    .split_once(": ")
+                    .is_some_and(|(key, _)| key == marker)
+            };
+            sources.retain(|source| !changed(source));
+            problems.retain(|problem| problem.marker != marker);
+            self.sources.retain(|source| changed(source));
+            self.problems.retain(|problem| problem.marker == marker);
+            sources.extend(self.sources);
+            problems.extend(self.problems);
+        } else {
+            *sources = self.sources;
+            *problems = self.problems;
+        }
+    }
+
     pub fn read<'a>(notes: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
         let mut tables = Self::default();
         for table in crate::roll_table::tables_in(notes) {
             let key = &table.key;
-            let Some(at) = ["npc-name", "npc-look", "npc-manner", "npc-want"]
-                .iter()
-                .position(|k| k == key)
-            else {
+            let Some(at) = MARKERS.iter().position(|k| k == key) else {
                 continue;
             };
             let path = &table.path;
@@ -172,6 +196,13 @@ impl Attribute {
     }
 }
 impl Part {
+    fn index(self) -> usize {
+        match self {
+            Self::Name => 0,
+            Self::Attribute(attribute) => 1 + attribute as usize,
+        }
+    }
+
     pub const ALL: [Self; 4] = [
         Self::Name,
         Self::Attribute(Attribute::Look),
@@ -187,9 +218,10 @@ impl Part {
 }
 impl Generated {
     fn reroll(&mut self, part: Part, tables: &Tables, random: &mut Random) -> Result<(), String> {
-        let (at, field) = match part {
-            Part::Name => (0, &mut self.name),
-            Part::Attribute(a) => (1 + a as usize, &mut self.attributes[a as usize]),
+        let at = part.index();
+        let field = match part {
+            Part::Name => &mut self.name,
+            Part::Attribute(a) => &mut self.attributes[a as usize],
         };
         *field = if let Some(table) = &tables.parts[at] {
             table.roll(None)?.draw(random)?.1
@@ -214,13 +246,15 @@ pub enum Reroll {
 }
 pub trait Card: Clone {
     fn npc_mut(&mut self) -> &mut Generated;
-    fn set_tables(&mut self, tables: Tables);
+    fn set_tables(&mut self, tables: Tables, action: Reroll);
 }
+// A live card must keep its sources. Only the isolated dice test uses bare words.
+#[cfg(test)]
 impl Card for Generated {
     fn npc_mut(&mut self) -> &mut Generated {
         self
     }
-    fn set_tables(&mut self, _: Tables) {}
+    fn set_tables(&mut self, _: Tables, _: Reroll) {}
 }
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(transparent)]
@@ -260,7 +294,7 @@ impl<T: Card> OpenCard<T> {
             Reroll::All => *next.npc_mut() = generate(&tables, random)?,
             Reroll::Part(part) => next.npc_mut().reroll(part, &tables, random)?,
         }
-        next.set_tables(tables);
+        next.set_tables(tables, action);
         self.before = Some(Box::new(std::mem::replace(&mut self.current, next)));
         Ok(())
     }

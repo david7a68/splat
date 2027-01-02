@@ -36,6 +36,7 @@ mod state;
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub(crate) use link_source::NoteRoll;
 pub use link_source::{
     Attached, EntryName, Made, MadeFile, MadeKind, MadeStep, NamePlace, NewImage, NewNote, NoteKey,
     NoteLink, NoteLinks, NpcAction, NpcCard,

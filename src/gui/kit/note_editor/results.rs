@@ -156,9 +156,9 @@ pub(super) fn made_lines(
         hide.hint("Hide this reminder. Type / to show it again.")
     };
     let mut lines = Vec::new();
-    if let Some((held, npc, order)) = source.discarded_npc() {
+    if let Some((held, roll, order)) = source.discarded_npc() {
         kit::results::addition(window, cx, order, || {
-            let name = Some(npc.name.trim()).filter(|name| !name.is_empty());
+            let name = Some(roll.npc.name.trim()).filter(|name| !name.is_empty());
             let name = name.unwrap_or("NPC");
             let undoes = state.clone();
             let act = move |window: &mut Window, cx: &mut App| {

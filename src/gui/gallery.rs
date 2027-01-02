@@ -118,6 +118,8 @@ fn fight(key: u32) -> (String, Option<kit::picker::Detail>) {
             )
         }
         // In Add fight, type “Fight” and use Down to reach these two in a full list.
+        // The menu reserves a line for the hint. A picker at a note's caret
+        // uses the space outside its measured frame instead.
         14 | 15 => {
             let side = if key == 14 { "north" } else { "south" };
             (
@@ -746,6 +748,10 @@ fn controls<V: Host>(
     let undo_save = kit::on_act(cx, |root| {
         root.gallery_mut().record("Undo save Bridge Ambush");
     });
+    let names = splat_content_ui::npc_generator::Tables::read([(
+        "Names.md",
+        "<!-- splat:rolls key=npc-name dice=1d6 -->\n\n| d6 | Name |\n|---|---|\n| 1 | Tally |\n",
+    )]);
     let messages = saved
         .column()
         .gap(theme::S)
@@ -808,6 +814,7 @@ fn controls<V: Host>(
                     ),
             ),
         )
+        .children(names.problems.iter().map(kit::npc_card::table_warning))
         .child(
             kit::Message::new(kit::Tone::Warning, "The entry moved to Watch/Ash.md.")
                 .copy_named_draft("g-copy-ash", "Ash stands watch.", "Copy my draft of Watch/Ash.md")
@@ -990,9 +997,10 @@ fn controls<V: Host>(
             div().h(px(160.)).child(
                 kit::DraftComparison::new(
                     "g-players",
-                    "Players: 4",
-                    format!("Players: {players}"),
+                    "---\nsplat_name: Ford\n---\n## Party\n#npc\nPlayers: 4",
+                    format!("---\nsplat_name: Ford\n---\n## Party\n#npc\nPlayers: {players}"),
                 )
+                .note_file()
                 .file_first(),
             ),
         )

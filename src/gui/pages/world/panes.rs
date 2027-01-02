@@ -432,7 +432,9 @@ fn repair(
                 }),
             );
         let compare = SharedString::from(format!("{key}-compare"));
-        let compare = kit::DraftComparison::new(compare, text, disk.to_owned()).source();
+        let compare = kit::DraftComparison::new(compare, text, disk.to_owned())
+            .note_file()
+            .source();
         let height = window.viewport_size().height * 0.52;
         let column = head.child(message).child(div().h(height).child(compare));
         return pane("world-repair", footer, form.child(column));

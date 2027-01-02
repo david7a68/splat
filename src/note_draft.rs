@@ -2,6 +2,8 @@
 //! Splat last read or wrote. Other bytes stop the save, and the DM's words stay in the draft.
 #[path = "note_draft/body.rs"]
 pub mod body;
+#[path = "note_draft/comparison.rs"]
+pub mod comparison;
 #[path = "note_draft/headings.rs"]
 pub mod headings;
 

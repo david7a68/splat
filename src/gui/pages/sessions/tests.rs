@@ -1048,6 +1048,53 @@ fn expect_draft_picker(shell: &mut Shell) -> gpui::Size<gpui::Pixels> {
     picker.size
 }
 
+#[test]
+fn a_name_table_warning_follows_the_roll() {
+    let views = crate::gui::harness::layouts("session-npc-table", Seed::Campaign, |shell| {
+        let file = shell.campaign().path.join("Names.md");
+        let broken = "# Names\n\n<!-- splat:rolls key=npc-name dice=1d6 -->\n\n| d6 | Name |\n|---|---|\n| 1 | Tally |\n";
+        std::fs::write(&file, broken).unwrap();
+        shell.reload_index(None);
+        new_session_on_page(shell, "The crossing");
+        set_note(shell, "At dusk.");
+        shell.end_of_note();
+        shell.type_text(" /gen");
+        shell.press("enter");
+        let warning = "Names.md: The name table stops at 1, but 1d6 rolls up to 6. Built-in names stand in until it is fixed.";
+        shell.expect_unclipped(warning);
+        shell.expect_unclipped("Open Names.md");
+        shell.expect_unclipped("Save NPC");
+        shell.capture_layout("session-npc-table");
+        let card = expect_draft_picker(shell);
+        shell.click("Reroll name");
+        shell.expect_unclipped(warning);
+        shell.press("escape");
+        std::fs::write(&file, broken.replace("| 1 |", "| 1-6 |")).unwrap();
+        shell.reload_index(None);
+        shell.click("Resume NPC");
+        shell.expect_unclipped(warning);
+        shell.click("Reroll look");
+        shell.scroll_into_view(warning);
+        shell.expect_contains("Built-in names stand in");
+        shell.click("Reroll all");
+        shell.expect_contains("Will save NPCs/Tally.md");
+        shell.scroll_into_view("Names.md");
+        shell.expect_unclipped("Names.md");
+        shell.expect_no_target(warning, "the repaired table supplied this name");
+        shell.click("Undo reroll");
+        shell.scroll_into_view(warning);
+        shell.expect_unclipped(warning);
+        shell.click("Open Names.md");
+        assert_eq!(shell.lookup_entry_name().as_deref(), Some("Names"));
+        shell.click("Close Lookup");
+        shell.expect_unclipped("Resume NPC");
+        card
+    });
+    assert!(views.minimum.height <= views.narrow.height);
+    assert!(views.compact.width <= views.desktop.width);
+    assert_eq!(views.desktop.width, views.full_4k.width);
+}
+
 /// The NPC card and the command menu in a split draft; a discarded NPC and its Undo.
 #[test]
 fn discarded_npc_layout() {
@@ -1873,6 +1920,7 @@ fn compare_tides(shell: &mut Shell, id: uuid::Uuid) -> gpui::Size<gpui::Pixels> 
     }
     shell.expect_unclipped("Use disk version");
     shell.expect_unclipped("Overwrite with my draft");
+    shell.expect_contains("You can undo either choice.");
     shell.expect_unclipped("Note text").size
 }
 
@@ -1993,6 +2041,7 @@ fn a_conflict_keeps_both_versions() {
         shell.click("Use disk version");
         shell.settle();
         shell.expect_contains("The file changed again. Nothing was written.");
+        shell.expect_contains("You can undo either choice.");
         shell.expect_note(&draft, "a second sync must not discard the draft");
         assert_eq!(std::fs::read(&path).unwrap(), later);
         shell.expect_unclipped("Session note comparison");
@@ -2093,6 +2142,7 @@ fn a_template_conflict_is_its_own() {
     shell.click("Compare changes");
     shell.expect_unclipped("Template comparison");
     shell.expect_contains("Template “Journey” changed on disk.");
+    shell.expect_contains("You can undo either choice.");
     // A narrow page can show the list alone. The comparison opens the template there.
     shell.click_through(&["Hide comparison", "Lookup"]);
     shell.resize(960., 640.);
@@ -2135,6 +2185,34 @@ fn a_template_conflict_is_its_own() {
         shell.settle();
         shell.expect_unclipped("Undo reload Journey");
         assert_eq!(shell.read_app(words), disk);
+        if !narrow {
+            let [normal, small, narrow_tall, wide, tall, full] = [
+                crate::gui::WINDOW_SIZE,
+                SMALL,
+                (960., 1080.),
+                (1920., 1080.),
+                (1920., 2160.),
+                (3840., 2160.),
+            ]
+            .map(|(width, height)| {
+                shell.resize(width, height);
+                let split = shell.expect_unclipped("Resize templates column");
+                let result = shell.expect_unclipped("Window results");
+                assert!(
+                    result.left() >= split.right(),
+                    "{result:?} crosses {split:?}"
+                );
+                shell.expect_unclipped("Undo reload Journey");
+                shell.capture_layout("template-reload-result");
+                result
+            });
+            // A wider editor saves a line. A taller one leaves more text above the result.
+            assert!(normal.size.height < small.size.height);
+            assert!(wide.size.height < narrow_tall.size.height);
+            assert!(wide.top() > normal.top() && tall.top() > wide.top());
+            assert_eq!(full.size, tall.size);
+            shell.resize(1200., 800.);
+        }
         let size = if narrow { "960x640" } else { "1200x800" };
         shell.capture(&format!("template-conflict__reselected__{size}"));
         shell.click("Undo reload Journey");
