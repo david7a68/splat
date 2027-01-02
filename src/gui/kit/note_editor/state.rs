@@ -1047,6 +1047,15 @@ impl Ed<'_, '_> {
             self.scroll = scroll.clone();
         }
         let page = given.above.is_some();
+        // Changing from a plan to the full note can move the typed line
+        // below the view even when the editor gets taller.
+        if self.page.is_some()
+            && !page
+            && self.visible_caret(self.cx).is_some()
+            && self.owns_keys(self.window, self.cx)
+        {
+            self.reveal.get_or_insert(Reveal::Nearest);
+        }
         self.page = page.then(|| self.page.take().unwrap_or_default());
         self.s.page_scrolled(self.window, self.cx);
         if !self.cx.has_active_drag() {
