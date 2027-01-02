@@ -113,6 +113,12 @@ impl TileProse {
         Self(self.0.find(handle))
     }
 
+    /// Report only complete checkboxes in the tile's current viewport.
+    pub fn on_task_visible(mut self, report: impl Fn(usize) + 'static) -> Self {
+        self.0.on_task_visible = Some(std::rc::Rc::new(report));
+        self
+    }
+
     pub fn on_task_press(
         mut self,
         hint: Option<&'static str>,

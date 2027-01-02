@@ -303,6 +303,7 @@ pub struct Sessions {
     travel: journey::Travel,
     scenes: plan::Scenes,
     scene_drafts: plan::SceneDrafts,
+    task_targets: HashMap<design::ResultOrder, std::rc::Weak<note::SceneTask>>,
     rewards: rewards::Rewards,
     reads: plan::Reads,
     add_names: Option<Arc<plan::AddNames>>,
@@ -518,6 +519,7 @@ impl Sessions {
         self.other_forms.clear();
         self.scenes = Default::default();
         self.scene_drafts = Default::default();
+        self.task_targets.clear();
         self.rewards = Default::default();
         self.reads = Default::default();
         self.travel = Default::default();

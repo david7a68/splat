@@ -573,6 +573,14 @@ Compare the six `empty-event-note` captures with `event-note-end`. The hint wrap
 bar. A longer note scrolls to its last line. To try it, expand Travel in a Session with Outline
 and Lookup open. Click below the hint in **Notes**. Type four lines and use Ctrl+Home and Ctrl+End.
 
+For the same editor under a result, run
+`devenv shell -- gui-test undo_of_a_split_keeps_the_recording`.
+Compare the six `session-copy-recording` pictures. At 960 × 640 the final heading fits.
+The blank area for typing leaves the right edge clear of a scroll bar.
+The result stays above **Note state** and **Markdown** when the pointer moves onto it.
+At desktop width, the refusal reaches the bottom of **Compare**, closing the result.
+Reopen **Recent actions**. The result stays beside the draft and clear of both tools.
+
 For the scrolling sample on a plane, run
 `devenv shell -- gui-test the_wheel_over_a_card_leaves_the_card_that_it_covers`.
 The wheel in the gutter before the words scrolls the note. Over a second card, the covered note stays put.

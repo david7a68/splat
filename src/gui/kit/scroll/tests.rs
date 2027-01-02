@@ -10,6 +10,7 @@ use std::{cell::Cell, rc::Rc};
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Column,
+    Writing,
     Fit,
     Uniform,
     Measured,
@@ -42,8 +43,17 @@ fn empty_space_alone_shows_no_bar() {
         let count = (f32::from(words) / ROW) as usize;
         let row = || div().h(px(ROW)).into_any_element();
         let list = match kind {
-            Kind::Column | Kind::Fit | Kind::Results | Kind::InDialog | Kind::Behind => {
-                let column = scroll_column("foot", div().h(words)).foot(FOOT);
+            Kind::Column
+            | Kind::Writing
+            | Kind::Fit
+            | Kind::Results
+            | Kind::InDialog
+            | Kind::Behind => {
+                let column = if kind == Kind::Writing {
+                    scroll_column("foot", div().h(words + FOOT)).writing_room(|| FOOT)
+                } else {
+                    scroll_column("foot", div().h(words)).foot(FOOT)
+                };
                 let column = column.tracked(&handle).reading().ruled(true);
                 let column = column.when(kind == Kind::Results, ScrollColumn::results);
                 let column = column.when(kind == Kind::Fit, ScrollColumn::fit);
@@ -129,7 +139,7 @@ fn empty_space_alone_shows_no_bar() {
             picture.get_pixel(whole(place.left()) + 50, foot) != empty,
         )
     };
-    for kind in [Kind::Column, Kind::Fit] {
+    for kind in [Kind::Column, Kind::Writing, Kind::Fit] {
         for (words, shows) in [(150., false), (200., false), (202., false), (203., true)] {
             let (bar, line) = look(&mut shell, kind, words, 200., false);
             let said = format!("{words} px in {kind:?}");
@@ -141,12 +151,12 @@ fn empty_space_alone_shows_no_bar() {
         }
     }
     // The room for a result is empty space too.
-    for kind in [Kind::Column, Kind::Uniform, Kind::Measured] {
+    for kind in [Kind::Column, Kind::Writing, Kind::Uniform, Kind::Measured] {
         for (words, shows) in [(740., false), (760., false), (780., true)] {
             for result in [false, true] {
                 let (bar, _) = look(&mut shell, kind, words, 760., result);
                 assert_eq!(bar, shows, "{words} px in {kind:?}, a result: {result}");
-                if kind == Kind::Column {
+                if matches!(kind, Kind::Column | Kind::Writing) {
                     // The words end above the result only when they are much shorter.
                     let stop = shell.has_target("Reading area");
                     assert_eq!(stop, shows || result, "Tab: {words} px, {result}");
@@ -175,7 +185,7 @@ fn empty_space_alone_shows_no_bar() {
         }
     }
     // The DM scrolls into the room. The result goes, and the first rows stay out of view.
-    for kind in [Kind::Column, Kind::Uniform, Kind::Measured] {
+    for kind in [Kind::Column, Kind::Writing, Kind::Uniform, Kind::Measured] {
         look(&mut shell, kind, 740., 760., true);
         for (down, shows) in [(true, true), (false, false)] {
             let by = if down { px(-500.) } else { px(500.) };
@@ -185,7 +195,7 @@ fn empty_space_alone_shows_no_bar() {
             shell.scroll(at, by, gpui::Modifiers::default());
             let (bar, _) = look(&mut shell, kind, 740., 760., false);
             assert_eq!(bar, shows, "{kind:?} scrolled down: {down}");
-            if kind == Kind::Column {
+            if matches!(kind, Kind::Column | Kind::Writing) {
                 let stop = shell.has_target("Reading area");
                 assert_eq!(stop, shows, "Tab, scrolled down: {down}");
             }

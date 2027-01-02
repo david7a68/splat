@@ -1158,6 +1158,8 @@ impl FindBar {
     }
 
     pub fn editable(mut self) -> Self {
+        // The editor puts Find below the text and supplies the gap above it.
+        self.gap_below = px(0.);
         self.editable = true;
         self
     }

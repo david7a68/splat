@@ -6,7 +6,7 @@ use super::{
 };
 use crate::sessions::folder_read::relative_to;
 use crate::{
-    design::{Tone, acts::Redo, memo::Revision, resolved::Resolved},
+    design::{ResultOrder, Tone, acts::Redo, memo::Revision, resolved::Resolved},
     encounter_run::{DeletedRun, FightSummary, FindRunFault, PlanPlace, RunTarget, SavedRunInfo},
     encounters::{DraftFight, PlanFight},
     lookup::{ContentIndex, card::Destination},
@@ -1127,6 +1127,15 @@ impl Reads {
 pub(super) struct SceneDrafts {
     open: Option<Uuid>,
     words: BTreeMap<Uuid, String>,
+    // Both histories use the ticket of Add. Only a successful Undo of Create
+    // invalidates the link. A new file of the same name cannot inherit it.
+    created: HashMap<String, CreatedLink>,
+    removed: HashMap<ResultOrder, (String, Arc<str>)>,
+}
+
+struct CreatedLink {
+    file: Uuid,
+    submissions: HashMap<ResultOrder, Arc<str>>,
 }
 
 pub(super) type SceneBackup<'a> = (Option<(Uuid, &'a str)>, &'a BTreeMap<Uuid, String>);
@@ -1214,7 +1223,6 @@ pub enum Reveal {
 pub struct Scenes {
     pub show_changes: bool,
     pub show_log: bool,
-    pub link_error: Option<String>,
     /// The Scene field takes the keyboard on its next draw.
     pub focus_now: bool,
     /// The open event or item link, identified by RowId::key.
@@ -1606,7 +1614,6 @@ impl Sessions {
     pub fn open_scene_field(&mut self) {
         if let Some(id) = self.selected {
             self.scene_drafts.open(id);
-            self.scenes.link_error = None;
             self.scenes.focus_now = true;
         }
     }
@@ -1614,17 +1621,45 @@ impl Sessions {
     pub fn type_scene(&mut self, session: Uuid, words: String) {
         if self.scene_drafts.open == Some(session) {
             self.scene_drafts.set_words(words);
-            self.scenes.link_error = None;
         }
     }
 
     pub fn close_scene_field(&mut self) {
         self.scene_drafts.park();
-        self.scenes.link_error = None;
+    }
+
+    pub fn created_scene_link(&mut self, file: Uuid, link: &str) {
+        for (_, target) in crate::world::links_in(link) {
+            self.scene_drafts.created.insert(
+                target,
+                CreatedLink {
+                    file,
+                    submissions: HashMap::new(),
+                },
+            );
+        }
+    }
+
+    pub(super) fn check_scene_redo(&self, order: ResultOrder) -> Result<(), (String, Arc<str>)> {
+        if let Some((name, text)) = self.scene_drafts.removed.get(&order) {
+            return Err((
+                format!(
+                    "Undo removed “{name}”. Copy the scene and repair the link before adding it again."
+                ),
+                text.clone(),
+            ));
+        }
+        Ok(())
     }
 
     /// The scene can be parked while the DM takes back the note that its picker created.
-    pub fn undo_scene_link(&mut self, scene: &crate::world::files::SceneLink) {
+    pub fn undo_scene_link(&mut self, file: Uuid, scene: &crate::world::files::SceneLink) {
+        let drafts = &mut self.scene_drafts;
+        for (target, made) in drafts.created.extract_if(|_, made| made.file == file) {
+            for (ticket, words) in made.submissions {
+                drafts.removed.insert(ticket, (target.clone(), words));
+            }
+        }
         if let Some((id, words)) = self.scene_drafts.words.get_key_value(&scene.session)
             && scene.matches(*id, words)
         {
@@ -1674,6 +1709,16 @@ impl Sessions {
         if let Err(why) = &added {
             self.acts.refuse(format!("“{name}” was not added. {why}"));
             return false;
+        }
+        let text: Arc<str> = words.into();
+        if let Some(session) = self.selected
+            && let Some(step) = self.acts.of(session)
+        {
+            for (_, target) in crate::world::links_in(words) {
+                if let Some(link) = self.scene_drafts.created.get_mut(&target) {
+                    link.submissions.insert(step.id, text.clone());
+                }
+            }
         }
         true
     }

@@ -20,7 +20,7 @@ pub(super) fn render(
     let row = Density::Read.row();
     let band = kit::h_flex()
         .relative()
-        .child(kit::results::keep_clear())
+        .child(kit::results::keep_tools_clear())
         .gap(S)
         .flex_none()
         .h(row)

@@ -716,8 +716,8 @@ impl Splat {
                     self.library.follow_moved(from.0, to.0, &to.1);
                     self.sessions.follow_moved([from, to].map(Clone::clone));
                 }
-                Went::Gone(_, Some(SavedCard::Scene(scene))) => {
-                    self.sessions.undo_scene_link(scene)
+                Went::Gone(id, Some(SavedCard::Scene(scene))) => {
+                    self.sessions.undo_scene_link(*id, scene)
                 }
                 Went::Gone(..) => {}
             }

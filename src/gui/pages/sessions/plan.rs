@@ -1426,7 +1426,7 @@ fn scene_field(
     let (session, words) = sessions.scene_field()?;
     let words = words.to_owned();
     let view = sessions.plan_view();
-    let (focus, error) = (std::mem::take(&mut view.focus_now), view.link_error.clone());
+    let focus = std::mem::take(&mut view.focus_now);
     let blocked = words.trim().is_empty().then_some("Type the scene first.");
     let notes = crate::gui::links::Notes(session);
     let link = kit::Picker::new("plan-scene-link", "Link a note", notes, cx)
@@ -1442,7 +1442,7 @@ fn scene_field(
             match crate::gui::links::picked_scene(root, pick, session, typed) {
                 Ok(words) => root.app.sessions.type_scene(session, words),
                 Err(why) if !why.is_empty() => {
-                    root.app.sessions.plan_view().link_error = Some(why);
+                    return kit::Answer::Refused(why.into());
                 }
                 Err(_) => {}
             }
@@ -1494,7 +1494,6 @@ fn scene_field(
         .gap(XS)
         .pt(S)
         .child(line)
-        .children(error.map(|error| kit::Message::new(kit::Tone::Error, error).small()))
         .child(kit::button::toolbar(close).children(blocked.map(small)));
     Some(column.into_any_element())
 }

@@ -487,7 +487,7 @@ fn repair(
     });
     let controls = kit::v_flex()
         .relative()
-        .child(kit::results::keep_clear())
+        .child(kit::results::keep_tools_clear())
         .pl(theme::S)
         .gap(theme::S)
         .child(bar)

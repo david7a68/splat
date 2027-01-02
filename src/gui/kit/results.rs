@@ -48,14 +48,12 @@ pub(super) struct Results {
     undone: bool,
     /// An Undo gave its reason in a pane in this frame.
     refused: bool,
-    /// What the bar stays off in this frame.
-    clear: Vec<Bounds<Pixels>>,
+    /// What the bar stays off in this frame, in layout order.
+    clear: Vec<(Obstacle, Bounds<Pixels>)>,
     /// A row can ask for a reveal before the result has its final size.
     // Use the page discriminant. Two pages can have the same label.
     requested: Option<(usize, String)>,
     follow: Option<(usize, String)>,
-    /// Where a pane shows its messages in this frame.
-    messages: Vec<Bounds<Pixels>>,
     place: Option<Place>,
     /// Where the pointer pressed a thing over the page: a menu row, which goes with its menu, or the
     /// bar.
@@ -65,6 +63,15 @@ pub(super) struct Results {
     /// How many results the last frame had, and whether this frame has fewer.
     count: usize,
     fewer: bool,
+}
+
+/// Scrolling content can pass under the bar once the pointer moves. A fixed
+/// row stays clear. Only a new pane message can close a standing result.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Obstacle {
+    Content,
+    Tools,
+    Messages,
 }
 
 /// What the DM did last in the window.
@@ -117,7 +124,6 @@ pub fn begin<V: 'static>(window: &Window, cx: &mut Context<V>) {
     layers.results.column = None;
     layers.results.tiles.clear();
     layers.results.clear.clear();
-    layers.results.messages.clear();
     let results = &mut layers.results;
     results.follow = results.requested.take().filter(|_| results.place.is_some());
 }
@@ -318,24 +324,26 @@ pub(super) fn room(
     kept.get()
 }
 
-/// Put this on the thing that a result is about, such as a new tile, and on the row of controls at
-/// the foot of a page. The bar goes above it, if the page has the room there.
-pub fn keep_clear() -> impl IntoElement {
-    super::on_prepaint(|thing, window, cx| {
+fn avoid(kind: Obstacle) -> impl IntoElement {
+    super::on_prepaint(move |thing, window, cx| {
         let seen = thing.intersect(&window.content_mask().bounds);
-        layer::of(window, cx).results.clear.push(seen);
+        layer::of(window, cx).results.clear.push((kind, seen));
     })
 }
 
-/// Put this on the messages at the foot of a pane. A bar that comes goes above them. When a new
-/// message comes under a bar that stands, the bar closes, or goes above the reason of its Undo.
+/// A thing that can scroll under a standing result, such as a new tile.
+pub fn keep_clear() -> impl IntoElement {
+    avoid(Obstacle::Content)
+}
+
+/// A fixed row of status or controls. A reason below it can change its position.
+pub fn keep_tools_clear() -> impl IntoElement {
+    avoid(Obstacle::Tools)
+}
+
+/// A new message under a standing bar closes it, except for the reason of its Undo.
 pub fn keep_messages_clear() -> impl IntoElement {
-    super::on_prepaint(|messages, window, cx| {
-        let seen = messages.intersect(&window.content_mask().bounds);
-        let results = &mut layer::of(window, cx).results;
-        results.clear.push(seen);
-        results.messages.push(seen);
-    })
+    avoid(Obstacle::Messages)
 }
 
 /// The bar stays off the control that a key reached. A tile or a page is no such control.
@@ -345,7 +353,7 @@ pub(super) fn keep_clear_of_keyboard(due: bool) -> impl IntoElement {
         let small = control.size.height <= Density::Read.row() * 2.;
         let covers = |place: &Place| place.bar.intersects(&control);
         if small && !due {
-            results.clear.push(control);
+            results.clear.push((Obstacle::Content, control));
         } else if small && results.place.as_ref().is_some_and(covers) {
             // Its column scrolls it clear first, if it can.
             super::refresh_next_frame(window);
@@ -647,8 +655,10 @@ fn settle(
         .take()
         .filter(|last| last.page == page && last.foot == area.bottom());
     if let Some(stands) = last.as_mut().filter(|last| last.came.is_some()) {
-        let mut messages = results.messages.iter();
-        let covers = messages.any(|messages| meets(messages, &stands.bar));
+        let covers = results
+            .clear
+            .iter()
+            .any(|(kind, row)| *kind == Obstacle::Messages && meets(row, &stands.bar));
         if results.refused || covers && results.undone {
             results.undone = false;
             stands.came = Some(Came {
@@ -666,7 +676,6 @@ fn settle(
     }
     // The Undo has its answer. A later message is of another act.
     results.undone &= !results.fewer;
-    let mut clear = std::mem::take(&mut results.clear);
     let open = results.shown.as_ref().is_some_and(|shown| shown.open);
     let over_page = results.over_page == Some(pointer);
     let came = last.as_ref().and_then(|last| last.came);
@@ -676,10 +685,14 @@ fn settle(
         at: pointer,
         pressed: !by_key && !over_page,
     });
-    if moved {
-        // The pointer can be on the bar or on its way to it.
-        clear = std::mem::take(&mut results.messages);
-    } else if came.pressed {
+    // Do not chase a scrolling target while the DM reaches for the bar.
+    // The fixed tools still need their gap, even when a refusal wraps.
+    let mut clear: Vec<_> = results
+        .clear
+        .drain(..)
+        .filter_map(|(kind, row)| (!moved || kind != Obstacle::Content).then_some(row))
+        .collect();
+    if !moved && came.pressed {
         clear.push(Bounds::centered_at(came.at, size(px(0.), px(0.))).dilate(MIN_TARGET));
     }
     let foot = last.as_ref().filter(|p| !p.in_header);

@@ -353,7 +353,8 @@ fn undo_names_a_hidden_event_before_taking_its_saved_words() {
     assert!(!path.exists(), "Redo must not start a new timeline");
     shell.expect_contains("copy the text from Recent actions");
     shell.capture("timeline-refused-redo__missing-file__1200x800");
-    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.click("Recent actions");
+    shell.click_starting("Copy text · Redo failed · ");
     let story = crate::timeline::formats::read(std::str::from_utf8(&saved).unwrap(), None).story;
     let piece = story.pieces.iter().find(|p| p.event.id == travel).unwrap();
     shell.expect_clipboard(&piece.words, "all the original event Markdown");

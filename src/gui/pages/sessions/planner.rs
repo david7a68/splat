@@ -746,7 +746,7 @@ fn cursor_actions(base: BodyRevision, cx: &Context<SplatRoot>) -> gpui::Div {
     kit::v_flex()
         .relative()
         .flex_none()
-        .child(kit::results::keep_clear())
+        .child(kit::results::keep_tools_clear())
         .child(kit::group_heading("At the cursor", 0, true))
         .child(kit::button::flush_line([link, story]))
 }
@@ -780,7 +780,7 @@ fn section_actions(
         div()
             .relative()
             .flex_none()
-            .child(kit::results::keep_clear())
+            .child(kit::results::keep_tools_clear())
             .child(kit::button::flush_line(actions))
     })
 }

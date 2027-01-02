@@ -70,6 +70,33 @@ fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
     })
 }
 
+pub(super) struct SceneTask {
+    session: Uuid,
+    scene: String,
+    before: String,
+    after: String,
+}
+
+impl SceneTask {
+    fn change(&self, undo: bool) -> (&str, &str) {
+        if undo {
+            (&self.after, &self.before)
+        } else {
+            (&self.before, &self.after)
+        }
+    }
+
+    /// The line number for a write and the byte of its checkbox for the reader.
+    fn locate(
+        &self,
+        headings: &crate::sessions::Headings<'_>,
+        undo: bool,
+    ) -> Option<(usize, usize)> {
+        let (expected, other) = self.change(undo);
+        scene_task_line(headings, &self.scene, expected, other)
+    }
+}
+
 /// Find the same task even if earlier lines moved. Neither a repeated heading nor a
 /// second copy of the task (checked or unchecked) identifies one line.
 fn scene_task_line(
@@ -77,7 +104,7 @@ fn scene_task_line(
     scene: &str,
     expected: &str,
     other: &str,
-) -> Option<usize> {
+) -> Option<(usize, usize)> {
     use crate::sessions::Kind;
     let mut sections = headings.sections(scene);
     let section = sections.next()?;
@@ -91,7 +118,8 @@ fn scene_task_line(
             |block| matches!(block.kind, Kind::Words(line) if line == expected || line == other),
         );
     let task = tasks.next()?;
-    (task.kind == Kind::Words(expected) && tasks.next().is_none()).then_some(task.number)
+    let byte = task.lines.start + expected.find('[')?;
+    (task.kind == Kind::Words(expected) && tasks.next().is_none()).then_some((task.number, byte))
 }
 
 impl Sessions {
@@ -196,28 +224,51 @@ impl Sessions {
         ) else {
             return;
         };
-        let (mut back, mut expected) = (back.to_owned(), expected.to_owned());
-        let task = plain_links(crate::sessions::bare(&expected));
-        let unique = scene_task_line(&headings, &scene, &back, &expected) == Some(number);
-        self.acts.swap(
+        let task = plain_links(crate::sessions::bare(expected));
+        let target = Rc::new(SceneTask {
+            session,
+            scene: scene.clone(),
+            before: back.to_owned(),
+            after: expected.to_owned(),
+        });
+        let unique = target.locate(&headings, false) == Some((number, at));
+        let order = design::ResultOrder::step(design::HasUndo::Now);
+        self.task_targets.retain(|_, task| task.strong_count() > 0);
+        self.task_targets.insert(order, Rc::downgrade(&target));
+        self.acts.swap_at(
+            order,
             format!("scene-task:{session}"),
             format!("Changed task “{task}” in “{scene}”."),
             format!("Undo task “{task}” in “{scene}”"),
             Redo::NoWords,
             move |sessions| {
+                let undo = sessions.acts.applied(order) == Some(true);
                 sessions.with_note(session, |draft| {
                     draft.apply(session, |body| {
-                        let line = scene_task_line(&crate::sessions::headings(body), &scene, &expected, &back);
+                        let (expected, back) = target.change(undo);
+                        let line = target.locate(&crate::sessions::headings(body), undo);
                         line.filter(|_| unique)
-                            .and_then(|line| crate::sessions::change_line(body, line, &expected, &back))
+                            .and_then(|(line, _)| crate::sessions::change_line(body, line, expected, back))
                             .ok_or_else(|| ActFault::Why("The scene or task changed or has a copy. Check the note first.".into()))
                     })
                 }).map_err(|fault| fault.words().to_owned())?;
-                std::mem::swap(&mut back, &mut expected);
                 Ok(())
             },
         );
         self.pair_step(session, format!("scene-task:{session}"));
+    }
+
+    /// Resolve the current position only on a history key. A later edit may
+    /// have moved the task without changing its heading or words.
+    pub fn task_position(
+        &mut self,
+        order: design::ResultOrder,
+    ) -> Option<(Uuid, BodyRevision, usize)> {
+        let task = self.task_targets.get(&order)?.upgrade()?;
+        let undo = self.acts.applied(order)?;
+        let note = self.gv_shown_snapshot(task.session)?;
+        let (_, at) = task.locate(&note.headings(), undo)?;
+        Some((task.session, note.revision, at))
     }
 
     /// The words of the session on the DM screen: its open draft, also while that waits for the
@@ -362,6 +413,21 @@ impl Sessions {
     }
 
     pub fn gv_note_step(&mut self, back: bool) {
+        if !back
+            && let Some(order) = self
+                .draft
+                .as_ref()
+                .and_then(|draft| draft.body.redo_result())
+            && let Err((why, text)) = self.check_scene_redo(order)
+        {
+            self.acts.refuse(why);
+            let refusal = self.acts.newest_first().next().map(|act| act.id);
+            if let Some(act) = refusal.and_then(|id| self.acts.show_result(id)) {
+                act.refusal_copies
+                    .push(("Copy scene".to_owned(), text.to_string()));
+            }
+            return;
+        }
         if let Some(draft) = &mut self.draft
             && draft
                 .body

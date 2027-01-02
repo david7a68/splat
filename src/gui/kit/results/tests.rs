@@ -1,19 +1,47 @@
-use super::{addition, keep_clear, keep_messages_clear};
+use super::{addition, keep_clear, keep_messages_clear, keep_tools_clear, report};
 use crate::design::ResultOrder;
 use crate::gui::SplatRoot;
 use crate::gui::kit::{Button, Message};
-use crate::gui::theme::S;
+use crate::gui::theme::{HAIRLINE_WIDTH, S};
 use gpui::{App, IntoElement, Pixels, Window, div, point, prelude::*, px};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
-/// Things of a page that go past under a bar, and messages that come under it.
-#[derive(Clone, Copy, Default)]
-struct Under {
-    tile: Option<Pixels>,
-    message: Option<Pixels>,
+#[test]
+fn each_failed_redo_names_and_copies_its_own_text() {
+    use crate::design::acts::RedoPreview;
+    use crate::fixtures::Seed;
+    use crate::gui::{harness::Shell, kit};
+
+    let mut shell = Shell::new("redo-copy-names", Seed::Campaign);
+    let cards = ["Watch the ford.", "Guard the gate."].map(|text| (ResultOrder::issue(), text));
+    shell.show_preview(Rc::new(move |_, _, cx| {
+        for (order, text) in cards {
+            let row = || {
+                kit::acts::redo_copy(order, "Added text card.", text.into(), RedoPreview::Excerpt)
+            };
+            report(cx, order, row, true);
+        }
+        div().into_any_element()
+    }));
+    shell.settle();
+    shell.click("Recent actions");
+    for (_, text) in cards {
+        let name = format!("Copy text · Redo failed · Added text card. {text}");
+        shell.expect_target(&name, "the button identifies its card without the row");
+        shell.click(&name);
+        shell.expect_clipboard(text, "the card named by this button");
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Under {
+    Empty,
+    Tile(Pixels),
+    Tools(Pixels),
+    Message(Pixels),
 }
 
 #[test]
@@ -21,7 +49,7 @@ fn the_bar_stands_still_until_a_message_comes_under_it() {
     use crate::fixtures::Seed;
     use crate::gui::harness::{Shell, pointer};
     use crate::gui::kit;
-    let under = Rc::new(Cell::new(Under::default()));
+    let under = Rc::new(Cell::new(Under::Empty));
     // Each act, and whether it has an Undo.
     let acts = Rc::new(RefCell::new(Vec::<(ResultOrder, bool)>::new()));
     let (now, done) = (under.clone(), acts.clone());
@@ -47,23 +75,26 @@ fn the_bar_stands_still_until_a_message_comes_under_it() {
             window.refresh();
         });
         let thing = |top: Pixels| div().absolute().left_0().top(top).w_full().h(px(40.));
-        let Under { tile, message } = now.get();
+        let row = match now.get() {
+            Under::Empty => None,
+            Under::Tile(top) => Some(thing(top).child(keep_clear())),
+            Under::Tools(top) => Some(kit::target(
+                thing(top).child(keep_tools_clear()),
+                "Fixed tools",
+            )),
+            Under::Message(top) => Some(thing(top).child(keep_messages_clear())),
+        };
         div()
             .relative()
             .size_full()
             .child(act)
-            .children(tile.map(|top| thing(top).child(keep_clear())))
-            .children(message.map(|top| thing(top).child(keep_messages_clear())))
+            .children(row)
             .into_any_element()
     }));
     let put = |shell: &mut Shell, now| {
         under.set(now);
         shell.update_and_notify(|_| {});
         shell.settle();
-    };
-    let at = |top| Under {
-        tile: Some(top),
-        message: None,
     };
     let top = shell.expect_unclipped("Act").top();
     // The wheel turns where the pointer pressed, and moves the foot of a tile past under the bar.
@@ -73,16 +104,16 @@ fn the_bar_stands_still_until_a_message_comes_under_it() {
     let step = gpui::ScrollDelta::Pixels(point(px(0.), px(-20.)));
     for up in [30., 0., -30.] {
         shell.scroll(page, step, Default::default());
-        put(&mut shell, at(bar.top() - top + px(up)));
+        put(&mut shell, Under::Tile(bar.top() - top + px(up)));
         assert_eq!(shell.expect_unclipped("Window results"), bar, "{up}");
     }
     // A key can bring a control under it, so then it goes above the tile.
-    put(&mut shell, at(bar.top() - top));
+    put(&mut shell, Under::Tile(bar.top() - top));
     shell.press("f15");
-    put(&mut shell, at(bar.top() - top));
+    put(&mut shell, Under::Tile(bar.top() - top));
     let above = shell.expect_unclipped("Window results");
     assert!(above.bottom() <= bar.top(), "{above:?} over {bar:?}");
-    put(&mut shell, Under::default());
+    put(&mut shell, Under::Empty);
     // The pointer rests on the bar. A message comes close below it, or under it after the Undo
     // of an older result: the bar closes, and does not go away from the pointer.
     for older in [false, true] {
@@ -99,17 +130,14 @@ fn the_bar_stands_still_until_a_message_comes_under_it() {
         let bar = shell.expect_unclipped("Window results");
         shell.pointer_batch(vec![pointer::hover(bar.center())]);
         let below = if older { px(-10.) } else { px(4.) };
-        let message = Under {
-            tile: None,
-            message: Some(bar.bottom() - top + below),
-        };
+        let message = Under::Message(bar.bottom() - top + below);
         put(&mut shell, message);
         if older {
             shell.expect_no_target("Window results", "a message after the Undo");
         } else {
             shell.expect_no_target("Window results", "a message in its gap");
         }
-        put(&mut shell, Under::default());
+        put(&mut shell, Under::Empty);
     }
     // An Undo by key takes the keyboard away, and the next older result still comes.
     acts.borrow_mut().push((ResultOrder::issue(), true));
@@ -125,7 +153,20 @@ fn the_bar_stands_still_until_a_message_comes_under_it() {
         acts.borrow().iter().all(|(_, undo)| !undo),
         "the Undo by key"
     );
-    shell.expect_unclipped("Window results");
+    let bar = shell.expect_unclipped("Window results");
+
+    // After a wheel turn, a fixed tool row can still rise with its footer.
+    shell.scroll(page, step, Default::default());
+    let tools = bar.bottom() - S;
+    put(&mut shell, Under::Tools(tools - top));
+    let clear = shell.expect_unclipped("Window results");
+    // The target fills the inside of the floating bar’s border.
+    let edge = clear.bottom() + HAIRLINE_WIDTH;
+    let row = shell.expect_unclipped("Fixed tools");
+    assert_eq!(edge + S, row.top(), "leave the fixed row clear");
+    shell.pointer_batch(vec![pointer::hover(clear.center())]);
+    put(&mut shell, Under::Tile(clear.top() - top));
+    assert_eq!(shell.expect_unclipped("Window results"), clear);
 }
 
 #[test]

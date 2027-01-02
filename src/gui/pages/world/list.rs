@@ -994,7 +994,7 @@ fn checks(page: &crate::world::page::WorldPage, cx: &mut Context<SplatRoot>) -> 
                 cx.notify();
             }))
     });
-    let line = line.relative().child(kit::results::keep_clear());
+    let line = line.relative().child(kit::results::keep_tools_clear());
     Some(line.pt(theme::XS).gap(theme::XS).children(buttons))
 }
 

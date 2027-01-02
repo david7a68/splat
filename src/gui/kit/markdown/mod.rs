@@ -143,6 +143,7 @@ pub struct Options {
     on_press_source: Option<OnPressSource>,
     on_missing_link: Option<super::field::RepairLink>,
     on_task_press: Option<OnTaskPress>,
+    on_task_visible: Option<Rc<dyn Fn(usize)>>,
     task_hint: Option<&'static str>,
     on_table: Option<OnTable>,
     heading_folds: Option<HeadingFolds>,
@@ -283,6 +284,11 @@ impl SourceProbe {
 
     pub fn apart(&self, open: &Range<usize>) -> Option<Pixels> {
         self.ask(|presses| presses.apart(open))
+    }
+
+    pub fn blank_end(&self) -> Pixels {
+        self.ask(|presses| Some(presses.blank_end.get()))
+            .unwrap_or_default()
     }
 
     pub fn row_top(&self, at: usize) -> Option<Pixels> {

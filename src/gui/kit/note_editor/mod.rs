@@ -83,7 +83,14 @@ pub struct NoteHandle(Entity<NoteState>);
 enum Height {
     Content,
     Fill,
+    Card,
     Rows(usize),
+}
+
+impl Height {
+    fn fills(self) -> bool {
+        matches!(self, Self::Fill | Self::Card)
+    }
 }
 
 #[derive(Clone, Default)]
@@ -186,6 +193,12 @@ impl NoteEditor {
     pub fn fill(mut self) -> Self {
         self.height = Height::Fill;
         self
+    }
+
+    /// A card marks the active editor itself. Its Find row moves when the DM pans.
+    pub(crate) fn fill_card(mut self) -> Self {
+        self.height = Height::Card;
+        self.marked_by_caller()
     }
 
     /// Ctrl+Enter opens the link at the caret. With no link there, and after a link that the DM
@@ -604,7 +617,7 @@ impl NoteEditor {
     }
 
     fn with_search(&self, frame: Div, find: &find::FindHandle) -> Div {
-        let (fill, scrolls) = (self.height == Height::Fill, self.height != Height::Content);
+        let (fill, scrolls) = (self.height.fills(), self.height != Height::Content);
         let frame = frame.when(fill, |frame| frame.flex_1().min_h_0());
         let column = super::v_flex()
             .w_full()
@@ -621,18 +634,17 @@ impl NoteEditor {
             super::layer::scroll_room_start(frame_inset()),
             super::layer::room_end(),
         );
+        let row = div().relative().w_full().pt(S).child(bar);
+        let row = match self.height {
+            Height::Fill => row.child(super::results::keep_tools_clear()),
+            Height::Card => row.child(super::results::keep_clear()),
+            // The page scrolls the whole field clear.
+            Height::Content | Height::Rows(_) => row,
+        };
         column
             .relative()
             .when(scrolls, |column| column.child(start))
-            .child(
-                div()
-                    .relative()
-                    // With another height the page scrolls the field clear.
-                    .when(fill, |row| row.child(super::results::keep_clear()))
-                    .w_full()
-                    .pt(S)
-                    .child(bar),
-            )
+            .child(row)
             .when(scrolls, |column| column.child(end))
     }
 }
@@ -772,7 +784,7 @@ impl RenderOnce for NoteEditor {
                 NoteState::new(SharedString::default(), NoteModel::new(""), window, cx)
             }),
         };
-        let (fill, scrolls) = (self.height == Height::Fill, self.height != Height::Content);
+        let (fill, scrolls) = (self.height.fills(), self.height != Height::Content);
         let (frame, room, find) = state.update(cx, |s, cx| {
             let mut editor = Ed { s, window, cx };
             let find = self.find.clone().unwrap_or(editor.search.clone());
@@ -864,7 +876,11 @@ impl RenderOnce for NoteEditor {
         };
         let mut column = if scrolls {
             let id = self.part("column");
+            let probe = (!empty).then(|| state.read(cx).probe.clone());
             super::scroll_column(id, content)
+                .writing_room(move || {
+                    room + probe.as_ref().map_or(px(0.), |probe| probe.blank_end())
+                })
                 .tracked(&scroll)
                 .into_any_element()
         } else {
@@ -913,7 +929,7 @@ impl RenderOnce for NoteEditor {
         };
         let frame = match self.height {
             Height::Content => frame,
-            Height::Fill => frame.h_full(),
+            Height::Fill | Height::Card => frame.h_full(),
             Height::Rows(rows) => frame.h(line * rows as f32 + S).flex_none(),
         };
         let frame = frame.items_start().w_full().child(column);

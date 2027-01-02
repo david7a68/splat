@@ -2713,9 +2713,10 @@ fn a_double_click_places_a_card() {
     assert_eq!(read(&mut shell, BOARD), outside);
     shell.expect_contains("Low water.canvas changed on disk");
     shell.click("Recent actions");
-    shell.expect_unclipped("Copy text");
+    let copy = shell.target_starting("Copy text · Redo failed · ");
+    shell.expect_unclipped(&copy);
     shell.capture("canvas-refused-redo__copy-text__1920x1080");
-    shell.click("Copy text");
+    shell.click(&copy);
     shell.expect_clipboard(&words, "the whole visit, including the second save");
     assert_eq!(read(&mut shell, BOARD), outside);
     write(&mut shell, BOARD, &original);
@@ -3269,7 +3270,8 @@ fn a_text_card_and_its_world_note_change_together() {
     shell.expect_contains("Low water.canvas changed on disk");
     assert_eq!(read(&mut shell, BOARD), outside);
     assert!(!shell.campaign().path.join(file).exists());
-    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.click("Recent actions");
+    shell.click_starting("Copy text · Redo failed · ");
     shell.expect_clipboard(note, "the exact new heading and the complete card");
     write(&mut shell, BOARD, &original);
     shell.press("ctrl-shift-z");
@@ -3818,7 +3820,8 @@ fn a_reopened_canvas_offers_only_a_copy_of_the_original_card() {
         }
         shell.press("ctrl-shift-z");
         shell.expect_contains("Nothing more to redo.");
-        shell.click_through(&["Recent actions", "Copy text"]);
+        shell.click("Recent actions");
+        shell.click_starting("Copy text · Redo failed · ");
         shell.expect_clipboard(words, "the lost tab still owns the whole text card");
         assert_eq!(read(&mut shell, BOARD), original);
     }
@@ -3857,7 +3860,8 @@ fn a_reopened_canvas_offers_only_a_copy_of_the_original_card() {
     );
     shell.press("ctrl-shift-z");
     shell.expect_contains("Nothing more to redo.");
-    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.click("Recent actions");
+    shell.click_starting("Copy text · Redo failed · ");
     shell.expect_clipboard(words, "the discarded creation keeps the card for Copy");
     assert_eq!(read(&mut shell, file), other);
 
@@ -3901,7 +3905,8 @@ fn a_reopened_canvas_offers_only_a_copy_of_the_original_card() {
     shell.press("ctrl-shift-z");
     shell.expect_contains("Nothing more to redo.");
     shell.show_page(crate::Page::Timeline);
-    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.click("Recent actions");
+    shell.click_starting("Copy text · Redo failed · ");
     shell.expect_clipboard(
         &format!("{label}\n\n{second}"),
         "both latest labels, without the old one",
@@ -7695,7 +7700,8 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
             .join("Canvases/High water.canvas")
             .exists()
     );
-    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.click("Recent actions");
+    shell.click_starting("Copy text · Redo failed · ");
     shell.expect_clipboard("High water", "the saved name, without the suffix or quotes");
     write(&mut shell, BOARD, &original);
     shell.press("ctrl-shift-z");
@@ -8338,7 +8344,8 @@ fn cards_go_to_another_canvas_through_the_clipboard() {
     assert_eq!(read(&mut shell, BOARD), changed);
     shell.click("Dismiss this message");
     shell.show_page(crate::Page::Timeline);
-    shell.click_through(&["Recent actions", "Copy text"]);
+    shell.click("Recent actions");
+    shell.click_starting("Copy text · Redo failed · ");
     shell.expect_clipboard("Low tide\n\nAsks", "the pasted words survive the refusal");
     write(&mut shell, BOARD, &before);
     shell.press("ctrl-shift-z");

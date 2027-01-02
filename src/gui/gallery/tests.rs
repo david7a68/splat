@@ -245,10 +245,12 @@ fn gallery_layouts() {
         shell.scroll_into_view("Add Lina to the roster");
         shell.expect_unclipped("Add Lina to the roster");
         shell.capture_layout("gallery-roster");
-        shell.scroll_into_view("Copy text");
-        let copy = shell.expect_unclipped("Copy text");
+        let name = "Copy text · Redo failed · Added text card. Follow the river at dusk.";
+        shell.scroll_into_view(name);
+        let copy = shell.expect_unclipped(name);
+        shell.expect_unclipped("label:Copy text");
         shell.capture_layout("gallery-redo-copy");
-        shell.click("Copy text");
+        shell.click(name);
         shell.expect_clipboard("Follow the river at dusk.", "copy the saved card");
         shell.turn_wheel(copy.center(), -1e5);
         let short = shell.expect_unclipped("Directions");

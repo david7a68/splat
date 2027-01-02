@@ -295,6 +295,11 @@ impl NoteBody {
         }
     }
 
+    /// A host can check a paired action before the editor restores its text.
+    pub fn redo_result(&self) -> Option<crate::design::ResultOrder> {
+        self.undone.last()?.result
+    }
+
     pub fn step(&mut self, back: bool) -> bool {
         self.step_with_result(back, |_| {})
     }

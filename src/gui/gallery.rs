@@ -61,6 +61,7 @@ pub(crate) struct Gallery {
     pub remember: bool,
     pub sync: bool,
     toll_paid: bool,
+    visible_task: std::rc::Rc<std::cell::Cell<Option<usize>>>,
     filter: Filter,
     find: kit::FindHandle,
     ferry_added: bool,
@@ -748,7 +749,7 @@ fn controls<V: Host>(
     let messages = saved
         .column()
         .gap(theme::S)
-        .child(kit::help("Results use a free header or the foot of a column. Undo keeps that column. Leave space above low tiles for older results. Keep new rows clear. Pickers open over results. After eight seconds, use Recent actions. Undo names a hidden draft before acting. The pane scrolls to a refusal."))
+        .child(kit::help("Results use a free header or the foot of a column. Undo keeps that column. Leave space above low tiles for older results. Keep new rows and fixed tools clear. Only scrolling rows pass under the result. Pickers open over results. After eight seconds, use Recent actions. Undo names a hidden draft before acting. The pane scrolls to a refusal."))
         .child(
             kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.").action(
                 kit::undo_button(
@@ -884,7 +885,10 @@ fn controls<V: Host>(
     let answer = kit::on_act(cx, move |root| root.gallery_mut().record(hint));
     let still = kit::TileProse::new("g-section-editor".into(), words.clone(), Default::default())
         .still(section.clone(), true);
+    let visible = gallery.visible_task.clone();
+    visible.set(None);
     let task = kit::TileProse::new("g-task".into(), words, Default::default())
+        .on_task_visible(move |at| visible.set(Some(at)))
         .on_task_press(Some(hint), move |_, window, cx| answer(window, cx))
         .section(section, &Default::default(), |_, _, _| {});
     // The action follows the styled words and leaves the next line in place.
@@ -953,6 +957,7 @@ fn controls<V: Host>(
         .child(undo_pane("Rook", px(420.), "Undo remove Rook", cx))
         // Redo::Text with RetryWhile for a card and Redo::copy for a saved
         // name or loot line both show this excerpt and copy the full text.
+        // The short Copy text button speaks the same action and excerpt as its row.
         .child(kit::acts::redo_copy(
             crate::design::ResultOrder::default(),
             "Added text card.",

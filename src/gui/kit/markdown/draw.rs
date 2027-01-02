@@ -515,6 +515,13 @@ impl Draw {
             .role(gpui::Role::CheckBox)
             .aria_label(name.clone())
             .aria_toggled(gpui::accesskit::Toggled::from(done))
+            .when_some(self.doc.on_task_visible.clone(), |control, visible| {
+                control.child(kit::on_paint(move |bounds, window, _| {
+                    if kit::fully_visible(bounds, window) {
+                        visible(byte);
+                    }
+                }))
+            })
             .on_click(pressed(move |window, cx| {
                 let act = TaskAct { at: byte, done };
                 kept.update(cx, |kept, _| kept.ticked = Some((words.clone(), act)));

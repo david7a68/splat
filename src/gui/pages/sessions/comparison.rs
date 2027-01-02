@@ -363,7 +363,7 @@ pub(super) fn render(
                 kit::FindBar::new("compare-find", find).placeholder("Find in compared session");
             div()
                 .relative()
-                .child(kit::results::keep_clear())
+                .child(kit::results::keep_tools_clear())
                 .child(bar)
         }));
     kit::layer::scroll_room(column, gpui::px(0.)).into_any_element()

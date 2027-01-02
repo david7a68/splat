@@ -2442,10 +2442,11 @@ fn a_refused_encounter_redo_names_the_encounter_and_copies_both_notes() {
     shell.press("ctrl-shift-z");
     shell.expect_contains("copy the text from Recent actions");
     shell.click("Recent actions");
-    shell.expect_unclipped("Copy text");
+    let copy = "Copy text · Redo failed · Created “North Gate”.";
+    shell.expect_unclipped(copy);
     shell.expect_words("Redo failed · Created “North Gate”.");
     shell.capture_step("encounter-redo__named-copy");
-    shell.click("Copy text");
+    shell.click(copy);
     shell.expect_clipboard(&format!("{saved}\n{wave}"), "both complete files");
     assert_eq!(std::fs::read_to_string(encounter).unwrap(), other);
     assert!(!group.exists());
@@ -5660,9 +5661,10 @@ fn the_encounters_loot_list() {
         "the refused loot must be available to copy on another page"
     );
     shell.click("Recent actions");
-    shell.expect_unclipped("Copy text");
+    let copy = shell.target_starting("Copy text · Redo failed · ");
+    shell.expect_unclipped(&copy);
     shell.capture_step("run-loot__refused-redo");
-    shell.click("Copy text");
+    shell.click(&copy);
     shell.expect_clipboard(reward, "Undo removed this reward alone");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), prose);
     shell.show_page(Page::Encounters);
