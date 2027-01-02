@@ -317,9 +317,7 @@ pub(super) fn index(rows: &[Row], key: &str) -> Option<usize> {
 
 impl Row {
     pub(super) fn uses_creature(&self, id: Uuid) -> bool {
-        self.creature
-            .as_ref()
-            .is_some_and(|reference| reference.id == Some(id))
+        self.roster_ids(None).any(|used| used == id)
     }
 
     /// Group members inherit their side. Once copied, a member keeps its override.

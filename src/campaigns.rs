@@ -209,24 +209,36 @@ pub struct Campaigns {
 pub fn folder_labels<'a>(
     folders: impl Iterator<Item = (&'a str, &'a Path)> + Clone + 'a,
 ) -> impl Iterator<Item = String> + 'a {
-    let candidates = folders.clone().map(|(name, path)| {
+    folders
+        .clone()
+        .zip(folder_suffixes(folders, false))
+        .map(|((name, _), suffix)| {
+            if suffix.as_os_str().is_empty() {
+                name.to_owned()
+            } else {
+                format!("{name} · {}", suffix.display())
+            }
+        })
+}
+
+fn folder_suffixes<'a>(
+    folders: impl Iterator<Item = (&'a str, &'a Path)> + Clone + 'a,
+    always: bool,
+) -> impl Iterator<Item = &'a Path> + 'a {
+    let candidates = folders.clone().map(move |(name, path)| {
         path.ancestors()
+            .skip(usize::from(always))
             .map(move |prefix| (name, path.strip_prefix(prefix).unwrap()))
     });
     let mut counts = HashMap::new();
     for key in candidates.clone().flatten() {
         *counts.entry(key).or_insert(0) += 1;
     }
-    folders
-        .zip(candidates)
-        .map(
-            move |((name, _), mut choices)| match choices.find(|key| counts[key] == 1) {
-                Some((_, suffix)) if !suffix.as_os_str().is_empty() => {
-                    format!("{name} · {}", suffix.display())
-                }
-                _ => name.to_owned(),
-            },
-        )
+    candidates.map(move |mut choices| {
+        choices
+            .find(|key| counts[key] == 1)
+            .map_or(Path::new(""), |(_, suffix)| suffix)
+    })
 }
 
 impl Campaigns {
@@ -287,6 +299,17 @@ impl Campaigns {
         self.modules().iter().zip(folder_labels(
             folders.map(|m| (m.name.as_str(), m.path.as_path())),
         ))
+    }
+
+    /// A copy can get a namesake later. Keep the folder on its result from the start.
+    pub fn package_place(&self, package: &Module) -> String {
+        let modules = self.modules().iter();
+        let paths = modules.clone().map(|m| ("", m.path.as_path()));
+        let suffix = modules
+            .zip(folder_suffixes(paths, true))
+            .find(|(m, _)| m.id == package.id)
+            .map_or(package.path.as_path(), |(_, path)| path);
+        format!("{}/", suffix.display())
     }
 
     pub fn switcher_label(&self) -> &str {

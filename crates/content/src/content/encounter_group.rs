@@ -3,6 +3,51 @@ use super::{Entry, Reference, overrides::Overrides, resource_key};
 use serde_yaml_ng::{Mapping, Value};
 use uuid::Uuid;
 
+pub fn roster(encounter: &Entry) -> impl Iterator<Item = &Value> {
+    let (field, members) = match encounter.kind.as_str() {
+        "encounter_group" => ("splat_encounter_group", "members"),
+        _ => ("splat_encounter", "roster"),
+    };
+    encounter
+        .fields
+        .get(field)
+        .and_then(|setup| setup[members].as_sequence())
+        .into_iter()
+        .flatten()
+}
+
+pub fn roster_npcs(encounter: &Entry) -> impl Iterator<Item = Uuid> + '_ {
+    roster(encounter).filter_map(|slot| npc_id(slot.as_mapping()?))
+}
+
+pub fn roster_creatures(encounter: &Entry) -> impl Iterator<Item = Uuid> + '_ {
+    roster(encounter).filter_map(|slot| Uuid::parse_str(slot["creature"]["id"].as_str()?).ok())
+}
+
+/// A link without an ID can make the whole list of requirements unknown.
+/// Keep the IDs on other rows for repair advice without declaring the list complete.
+pub fn roster_links(
+    encounter: &Entry,
+    requirements_known: bool,
+) -> impl Iterator<Item = Uuid> + '_ {
+    let missing = (!requirements_known).then(|| roster_creatures(encounter));
+    roster_npcs(encounter).chain(missing.into_iter().flatten())
+}
+
+/// The IDs of required entries and NPCs named by the roster.
+pub fn encounter_targets(encounter: &Entry) -> impl Iterator<Item = Uuid> + '_ {
+    let required = super::required_references(encounter).or_stop().ok();
+    let links = roster_links(encounter, required.is_some());
+    let ids = required
+        .into_iter()
+        .flatten()
+        .filter_map(|reference| match reference {
+            Reference::Id(id) => Some(id),
+            _ => None,
+        });
+    ids.chain(links)
+}
+
 pub const MAX_COUNT: u64 = 100;
 
 #[derive(Clone, Debug, PartialEq)]

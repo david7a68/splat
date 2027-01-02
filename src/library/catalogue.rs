@@ -33,6 +33,8 @@ use presentation::Section;
 pub(crate) use problems::same_item_except_rarity;
 pub use problems::{Issue, Issues, Recheck};
 use rayon::prelude::*;
+pub(crate) use splat::content::encounter_group::{encounter_targets, roster};
+use splat::content::encounter_group::{roster_creatures, roster_links, roster_npcs};
 use splat::content::{self, Entry, SharedText};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -225,30 +227,6 @@ struct SameName {
     ends: HashMap<usize, String>,
 }
 
-pub(crate) fn roster(encounter: &Entry) -> impl Iterator<Item = &serde_yaml_ng::Value> {
-    encounter
-        .fields
-        .get("splat_encounter")
-        .and_then(|setup| setup["roster"].as_sequence())
-        .into_iter()
-        .flatten()
-}
-
-fn roster_npcs(encounter: &Entry) -> impl Iterator<Item = Uuid> + '_ {
-    roster(encounter).filter_map(|slot| content::encounter_group::npc_id(slot.as_mapping()?))
-}
-
-fn roster_creatures(encounter: &Entry) -> impl Iterator<Item = Uuid> + '_ {
-    roster(encounter).filter_map(|slot| Uuid::parse_str(slot["creature"]["id"].as_str()?).ok())
-}
-
-/// A link without an ID can make the whole list of requirements unknown.
-/// Keep the IDs on other rows for repair advice without declaring the list complete.
-fn roster_links(encounter: &Entry, requirements_known: bool) -> impl Iterator<Item = Uuid> + '_ {
-    let missing = (!requirements_known).then(|| roster_creatures(encounter));
-    roster_npcs(encounter).chain(missing.into_iter().flatten())
-}
-
 /// An NPC slot can keep its stat block even if the World note loses its ID.
 /// Replace is for a lost creature reference, never the NPC's identity alone.
 #[derive(Clone, Default)]
@@ -309,18 +287,60 @@ impl RepairUsers {
     }
 }
 
-/// The IDs of required entries and NPCs named by the roster.
-pub(crate) fn encounter_targets(encounter: &Entry) -> impl Iterator<Item = Uuid> + '_ {
-    let required = needs(encounter);
-    let links = roster_links(encounter, required.is_some());
-    let ids = required
-        .into_iter()
-        .flatten()
-        .filter_map(|reference| match reference {
-            content::Reference::Id(id) => Some(id),
-            _ => None,
-        });
-    ids.chain(links)
+/// Separate leaves the same file at the same path. A visible link can follow
+/// that file back to its old ID. Removing the file also strands name-only links.
+#[derive(Clone, Copy)]
+pub enum Retiring<'a> {
+    Reidentified(&'a [Uuid]),
+    Removed(&'a [Uuid]),
+}
+
+impl<'a> Retiring<'a> {
+    pub fn ids(self) -> &'a [Uuid] {
+        match self {
+            Self::Reidentified(ids) | Self::Removed(ids) => ids,
+        }
+    }
+}
+
+/// Check the saved IDs even when a visible link resolves to another creature.
+pub fn roster_using(
+    campaign: &Campaign,
+    retiring: Retiring<'_>,
+    restored: &HashSet<&Path>,
+) -> Result<Option<String>, String> {
+    use content::uses::UseTarget;
+    let folder = campaign.read_folder()?;
+    let restored = |path: &str| restored.contains(campaign.path.join(path).as_path());
+    for &id in retiring.ids() {
+        if let Some(path) = folder.saved_rosters(id).find(|path| !restored(path)) {
+            return Ok(Some(path.to_owned()));
+        }
+    }
+    let Retiring::Removed(ids) = retiring else {
+        return Ok(None);
+    };
+    let ids: HashSet<_> = ids.iter().copied().collect();
+    let targets = ids
+        .iter()
+        .copied()
+        .map(UseTarget::Id)
+        .chain([UseTarget::Anything]);
+    let mut seen = HashSet::new();
+    for target in targets {
+        for path in folder.users(&target) {
+            if !seen.insert(path) || restored(path) {
+                continue;
+            }
+            if let Some(note) = folder.note(path)
+                && matches!(note.kind.as_str(), "encounter" | "encounter_group")
+                && encounter_targets(note).any(|id| ids.contains(&id))
+            {
+                return Ok(Some(path.to_owned()));
+            }
+        }
+    }
+    Ok(None)
 }
 
 pub fn encounter_uses_entry(encounter: &Entry, entry: &Entry) -> bool {
@@ -329,10 +349,7 @@ pub fn encounter_uses_entry(encounter: &Entry, entry: &Entry) -> bool {
 
 /// The entries that this one cannot do without, if they can be known.
 fn needs(entry: &Entry) -> Option<Vec<content::Reference>> {
-    match content::required_references(entry) {
-        content::Requirements::Known(needs) => Some(needs),
-        content::Requirements::Unknown(_) => None,
-    }
+    content::required_references(entry).or_stop().ok()
 }
 
 /// `Evocation Cantrip`, or `Level 3 Evocation`.
@@ -1167,22 +1184,6 @@ impl Loaded {
         });
         let mark = self.row_mark(at, index);
         RowLine { mark, ..line }
-    }
-
-    /// A saved roster of the campaign, outside the `changing` files, that needs the creature.
-    pub fn roster_using(&self, id: Uuid, changing: &[PathBuf]) -> Option<&str> {
-        let users = self
-            .at(What::Needs, &id.to_string())
-            .iter()
-            .map(|&at| &self.notes[at]);
-        let mut rosters = users.filter(|note| {
-            let entry = note.entry.as_ref().map_or("", |entry| entry.kind.as_str());
-            let path = note.owner.root().map(|root| root.join(&note.path));
-            matches!(note.owner, Owner::Campaign(_))
-                && ["encounter", "encounter_group"].contains(&entry)
-                && path.is_some_and(|path| !changing.contains(&path))
-        });
-        Some(rosters.next()?.path.as_str())
     }
 
     pub fn users_of(&self, at: usize) -> EntryUsers {

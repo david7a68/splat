@@ -575,6 +575,11 @@ pub struct NewIdentities {
 }
 
 impl NewIdentities {
+    /// Undo restores the old IDs and retires all the replacements together.
+    pub fn new_ids(&self) -> Vec<Uuid> {
+        self.redirects.replacements.values().copied().collect()
+    }
+
     /// `notes` have the folder, the note, its text as the page showed it, and its new id.
     fn prepare(
         notes: Vec<(PathBuf, Entry, String, Uuid)>,
@@ -639,13 +644,12 @@ impl NewIdentities {
             .iter()
             .find_map(|(&old, &new)| (new == copy.id).then_some(old));
         let original = original.ok_or("Check the original package before changing encounters.")?;
-        // Read the names as they stood without the new package. Each file in
-        // the copy can have exactly the same title and path as its original.
         let catalogue = Catalogue::load(modules, Some(campaign))?;
+        let links = catalogue.links();
         let original_entries = catalogue.entries.values().filter(|item| {
             item.owner != copy.id && matches!(item.entry.kind.as_str(), "creature" | "world")
         });
-        let entries = content::formats::Readable::new(original_entries.map(|item| &item.entry));
+        let before_copy = content::formats::Readable::new(original_entries.map(|item| &item.entry));
         let folder = catalogue
             .campaign_files
             .as_ref()
@@ -670,10 +674,22 @@ impl NewIdentities {
                 continue;
             }
             let mut unresolved = false;
-            let source = RosterSource::Catalogue(&entries);
-            let after = content::list_formats::redirect_creatures(&before, source, |old, raw| {
-                let Some(old) = old else {
-                    unresolved = true;
+            let source = RosterSource::Catalogue(links);
+            let after = content::list_formats::redirect_creatures(&before, source, |now, raw| {
+                // The copy can make a name ambiguous. Try it without the copy only
+                // when the full reader found neither a match nor a saved ID or key.
+                let previous = match now {
+                    Some(identity) => before_copy.identity(identity),
+                    None => raw.and_then(|name| before_copy.resolve(name, |_| true).ok()),
+                };
+                let Some(old) = previous else {
+                    let copied = now.and_then(|identity| links.identity(identity));
+                    unresolved |= !copied.is_some_and(|id| {
+                        let item = &catalogue.entries[&id];
+                        item.owner == copy.id
+                            && item.entry.kind == "creature"
+                            && !catalogue.claimed.contains_key(&id)
+                    });
                     return Ok(None);
                 };
                 let Some(&id) = self.redirects.replacements.get(&old) else {
@@ -1039,6 +1055,21 @@ impl ContentEdits {
     pub fn paths(&self) -> Vec<PathBuf> {
         let files = self.act.files().iter();
         files.map(|file| file.path.clone()).collect()
+    }
+
+    /// A switched roster can already have had a separate row from the
+    /// copy. Undo of the switch alone must come first in that case.
+    pub fn restored_rosters(&self, retiring: &[Uuid]) -> Result<Vec<PathBuf>, String> {
+        let retiring: HashSet<_> = retiring.iter().copied().collect();
+        for ((_, path), change) in self.files.iter().zip(self.act.files()) {
+            let before = Entry::parse(path, &change.before)?;
+            if crate::library::encounter_targets(&before).any(|id| retiring.contains(&id)) {
+                return Err(format!(
+                    "{path} already used the copy. Undo the encounter changes first, then remove the copied creature and save."
+                ));
+            }
+        }
+        Ok(self.paths())
     }
 
     pub fn inverse_files(&self) -> Result<Vec<FileEdit>, String> {
@@ -4064,6 +4095,7 @@ impl Rewrite<'_> {
             let roster =
                 content::list_formats::redirect_creatures(&updated, source, |old, raw| {
                     Ok(old
+                        .and_then(|raw| self.entries.identity(raw))
                         .and_then(|id| self.replacement(id))
                         .map(|id| EntryRef::redirected(id, raw).value()))
                 })?;
@@ -4623,6 +4655,15 @@ pub struct LinkedCopy {
 }
 
 impl LinkedCopy {
+    pub fn new_ids(&self) -> Vec<Uuid> {
+        self.act
+            .files()
+            .iter()
+            .filter(|file| file.before.is_none())
+            .filter_map(|file| note_id(&file.after))
+            .collect()
+    }
+
     /// Check the same files and bytes for the offer and the act.
     pub fn changed_file(&self) -> Option<&Path> {
         self.act.changed_file()

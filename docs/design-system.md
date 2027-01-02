@@ -2801,9 +2801,11 @@ and `Add package`. Start the use box off when the original is in use. Before Add
 copied folder gets new IDs, keys and updated internal links. The box controls whether the campaign uses the
 copy. Cancel keeps the typed name. `Add package` and Enter check the folder, ID and name of the copy
 that `Add folder` found, also after a restart. If any changed, name the file and keep the form and
-the typed name. A retry checks the same copy. Keep unrelated edits in the files.
+the typed name. A retry for the same package, folder and campaign keeps the name and the use box.
+Keep unrelated edits in the files. Name the original folder in the warning and the destination folder
+in the result, the offer to switch encounters and the Undo.
 `Add package` writes new package and entry IDs, with one Undo for
-all files: `Added “Ashen Reaches”, with every entry chosen for this campaign.` The result also offers `Use the
+all files: `Added “Ashen Reaches” in reaches/, with every entry chosen for this campaign.` The result also offers `Use the
 copy in encounters`, which keeps roster names, counts, link labels and changes and has its own Undo.
 Resolve each creature as it was before the copy joined the Library. Identify the files that changed and
 the files that Splat could not read. While the switch stands, show `Undo source change` and remove
@@ -2811,7 +2813,12 @@ the offer to switch. After a repair, Undo restores the offer so the DM can inclu
 Undo of the new
 package refuses while a campaign uses the package, and names that campaign. Save the registration, the
 copied files and the campaign’s choice together. If Undo cannot save settings, keep the copy, the choice
-and any encounter changes intact for another attempt. If a campaign appears inside
+and any encounter changes intact for another attempt. Before Undo removes an entry ID, check saved
+rosters, open and parked drafts and rows that Undo or Redo can restore. Name the roster or action that
+still needs the entry. This applies to a copied package, Separate entry, a linked copy and a single
+entry. Exempt only references the same Undo removes or restores to their previous IDs.
+
+If a campaign appears inside
 the copy, `Add package`, `Use the copy in encounters` and `Undo add` name its file and wait. An empty or
 damaged campaign file still protects its folder until the DM repairs it or moves the campaign out.
 

@@ -166,8 +166,12 @@ impl library::Desk for Splat {
         self.page == Page::Library
     }
 
-    fn draft_uses(&self, creature: Uuid) -> Option<String> {
-        self.encounters.draft_uses_creature(creature)
+    fn draft_uses(
+        &self,
+        creature: Uuid,
+        restored: &std::collections::HashSet<&std::path::Path>,
+    ) -> Option<String> {
+        self.encounters.draft_uses_except(creature, restored)
     }
 }
 

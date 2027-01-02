@@ -658,7 +658,7 @@ impl Snapshot {
         rows(entry)
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|row| row.id_in(&self.catalogue))
+            .flat_map(|row| row.roster_ids(Some(&self.catalogue)))
     }
 
     pub(super) fn roster_ids(&self, notes: impl IntoIterator<Item = Uuid>) -> Vec<Uuid> {

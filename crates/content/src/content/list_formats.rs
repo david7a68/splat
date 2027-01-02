@@ -1367,7 +1367,7 @@ pub enum RosterSource<'a> {
 pub fn redirect_creatures(
     text: &str,
     source: RosterSource<'_>,
-    mut redirect: impl FnMut(Option<Uuid>, Option<&str>) -> Result<Option<Value>, String>,
+    mut redirect: impl FnMut(Option<&str>, Option<&str>) -> Result<Option<Value>, String>,
 ) -> Result<RedirectedRoster, String> {
     let mut expected = Entry::parse("note.md", text)?;
     let group = expected.kind == "encounter_group";
@@ -1397,7 +1397,6 @@ pub fn redirect_creatures(
         }
         let target = &member["creature"];
         let old = target["id"].as_str().or_else(|| target["key"].as_str());
-        let id = old.and_then(|raw| entries.identity(raw));
         let value = &mut expected.fields[key][list][at]["creature"];
         // A name unique in this folder can also belong to a package creature.
         // Check the saved identity before the resolved name can replace it.
@@ -1410,7 +1409,7 @@ pub fn redirect_creatures(
         {
             continue;
         }
-        if let Some(next) = redirect(id, value["link"].as_str())? {
+        if let Some(next) = redirect(old, value["link"].as_str())? {
             let place = owned
                 .cell(row, Column::Creature)
                 .ok_or("Creature cell not found")?;
