@@ -2005,12 +2005,8 @@ impl ContentIndex {
         format!("{prefix}{target}")
     }
 
-    /// Creatures of packages that the campaign does not use: package, id, name and owner.
-    pub fn unused_creatures(
-        &self,
-        ctx: &StateContext,
-        query: &str,
-    ) -> Arc<Vec<(Uuid, Uuid, String, String)>> {
+    /// Positions in this index of creatures from packages the campaign does not use.
+    pub fn unused_creatures(&self, ctx: &StateContext, query: &str) -> Arc<Vec<usize>> {
         let key = crate::state_context::Slot::<(u64, String, Arc<Vec<_>>)>::new("unused_creatures");
         if let Some((generation, words, found)) = ctx.get(key)
             && (generation, words.as_str()) == (self.generation, query)
@@ -2022,21 +2018,7 @@ impl ContentIndex {
         }
         let answer = self.shelf.look(Asked::read(query), &(), None);
         let shown = &answer.typed & self.tables.unused_creatures.as_ref();
-        let found = self
-            .ordered(&answer, shown, false)
-            .take(5)
-            .map(|at| &self.items[at]);
-        let found = found.filter_map(|item| {
-            let Folder::Package(owner) = item.folder else {
-                return None;
-            };
-            Some((
-                owner,
-                item.entry.id,
-                item.entry.name.clone(),
-                item.owner.clone(),
-            ))
-        });
+        let found = self.ordered(&answer, shown, false).take(5);
         let found = Arc::new(found.collect());
         ctx.set(key, (self.generation, query.to_owned(), Arc::clone(&found)));
         found

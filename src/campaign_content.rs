@@ -3,8 +3,8 @@ use crate::{
     campaigns::{CampaignWrite, Campaigns},
     content_workspace::{
         CampaignDocument, CampaignRead, CampaignReadError, Catalogue, CatalogueChange,
-        CatalogueRead, ChoiceWrite, Closure, Dependencies, EntryRef, ModuleIndex, PackageSelection,
-        Selection, choice_changed, folder_faults,
+        CatalogueRead, ChoiceWrite, Closure, Dependencies, EntryRef, ModuleIndex, PackageEntry,
+        PackageSelection, Selection, choice_changed, folder_faults,
     },
     design::{self, HasUndo, ResultOrder, acts::Redo, count, reader::human_label},
     library::presentation::Section,
@@ -54,6 +54,13 @@ enum Choose {
     Nothing,
     All,
     Only(Vec<Uuid>),
+}
+
+/// Only the entries added by this direction of the change need a unique file.
+#[derive(Default)]
+struct EntryChanges {
+    added: Vec<PackageEntry>,
+    removed: Vec<PackageEntry>,
 }
 
 /// A package with an Undo history, and the words of its task that Splat last read or wrote.
@@ -745,10 +752,25 @@ impl CampaignContent {
         });
     }
 
-    fn read_again(&mut self) -> Result<CampaignDocument, String> {
+    fn read_again(
+        &mut self,
+        package: (Option<Uuid>, &str),
+        added: &[PackageEntry],
+    ) -> Result<(CampaignDocument, PackageNames), String> {
         let now = self.current()?.file.again()?;
         self.compare(&now);
-        Ok(now)
+        let names = self.current()?.catalogue.package_names();
+        if !added.is_empty() {
+            // Resolve the task first. If an alias lost its owner, the DM
+            // must fix the package before checking any entry inside it.
+            now.task(package, &names)?;
+            let package = package.0.ok_or("This choice has no package ID.")?;
+            let catalogue = Catalogue::load(&self.modules, Some(&now.campaign))?;
+            for entry in added {
+                entry.check_in(&catalogue, package)?;
+            }
+        }
+        Ok((now, names))
     }
 
     /// Write one act on the choice of a package. The page then shows the file as written.
@@ -757,10 +779,12 @@ impl CampaignContent {
         package: (Option<Uuid>, &str),
         choose: &Choose,
         tick: Option<(Uuid, bool)>,
-        names: &PackageNames,
-    ) -> Result<ChoiceWrite, String> {
-        let now = self.read_again();
+        added: &[PackageEntry],
+    ) -> Result<(ChoiceWrite, PackageNames), String> {
+        let now = self.read_again(package, added);
         let snapshot = self.current()?;
+        // Resolve existing links as the page saw them. A newly arrived file must
+        // not turn an unknown link into a choice that this act can clear.
         let catalogue = Arc::clone(&snapshot.catalogue);
         let own = |id: Uuid| {
             let entry = catalogue.entries.get(&id);
@@ -773,15 +797,18 @@ impl CampaignContent {
             Choose::Only(entries) => Take::Only { entries, own },
         };
         // The file can have other words since the page read it, but not about this package.
-        let same = now.as_ref().is_ok_and(|now| now.text == snapshot.file.text);
-        let written = now.and_then(|now| {
-            if !same && now.task(package, names)? != snapshot.file.task(package, names)? {
+        let same = now
+            .as_ref()
+            .is_ok_and(|(now, _)| now.text == snapshot.file.text);
+        let written = now.and_then(|(now, names)| {
+            if !same && now.task(package, &names)? != snapshot.file.task(package, &names)? {
                 return Err(choice_changed(package.1));
             }
-            now.take(package, take, catalogue.links(), names)
+            now.take(package, take, catalogue.links(), &names)
+                .map(|write| (write, names))
         });
         match &written {
-            Ok(write) => self.wrote(&write.text, tick.filter(|_| same)),
+            Ok((write, _)) => self.wrote(&write.text, tick.filter(|_| same)),
             Err(_) => self.refresh_pending = true,
         }
         written
@@ -814,6 +841,7 @@ impl CampaignContent {
     fn did(
         &mut self,
         mut write: ChoiceWrite,
+        mut changes: EntryChanges,
         package: (Option<Uuid>, String),
         names: &PackageNames,
         words: String,
@@ -826,9 +854,10 @@ impl CampaignContent {
             undo,
             Redo::NoWords,
             move |page| {
-                let swapped = page.read_again().and_then(|now| {
-                    let names = page.current()?.catalogue.package_names();
+                let read = page.read_again((package.0, &package.1), &changes.removed);
+                let swapped = read.and_then(|(now, names)| {
                     write.swap(now, &names)?;
+                    std::mem::swap(&mut changes.added, &mut changes.removed);
                     page.wrote(&write.text, None);
                     page.remember(&package, &names);
                     Ok(())
@@ -934,18 +963,31 @@ impl CampaignContent {
         let label = snapshot.catalogue.package_label(package);
         let name = snapshot.catalogue.package_name(package);
         let whole = snapshot.chosen(package) == Some(&Selection::All);
-        let mut cleared = match &choose {
-            Choose::All => Vec::new(),
-            Choose::Nothing | Choose::Only(_) => snapshot.chosen_with(package, |_| None),
-        };
+        // A whole package has no individual links. Switching to it removes
+        // every link. Switching from it writes each remaining link anew.
+        let mut cleared = snapshot.chosen_with(package, |_| None);
+        let target = |id: &Uuid| PackageEntry::of(&snapshot.catalogue.entries[id].entry);
+        let mut changes = EntryChanges::default();
         if let Choose::Only(entries) = &choose {
             let kept: BTreeSet<_> = entries.iter().collect();
             cleared.retain(|id| !kept.contains(id));
+            changes.added = entries
+                .iter()
+                .filter(|id| whole || !snapshot.closure.direct.contains(*id))
+                .map(target)
+                .collect();
         }
-        let names = snapshot.catalogue.package_names();
-        let write = match self.write((Some(package), &name), &choose, tick, &names) {
+        if !whole {
+            changes.removed = cleared.iter().map(target).collect();
+        }
+        // The links went away, but the whole package still includes the entries.
+        if matches!(choose, Choose::All) {
+            cleared.clear();
+        }
+        let owner = (Some(package), name.as_str());
+        let (write, names) = match self.write(owner, &choose, tick, &changes.added) {
             Err(why) => return self.acts.refuse(why),
-            Ok(write) if !write.changed() => {
+            Ok((write, _)) if !write.changed() => {
                 // The page showed a choice that the file does not have, so it reads the files again.
                 self.refresh_pending = true;
                 return;
@@ -966,7 +1008,7 @@ impl CampaignContent {
         if stays > 0 {
             words += &format!(" {}", stay_words(stays));
         }
-        self.did(write, (Some(package), name), &names, words, undo);
+        self.did(write, changes, (Some(package), name), &names, words, undo);
     }
 
     pub fn toggle_entry(&mut self, package: Uuid, id: Uuid, checked: bool) {
@@ -1176,11 +1218,11 @@ impl CampaignContent {
             return;
         };
         let (id, name) = (choice.package.id, snapshot.missing_name(campaigns, choice));
-        let names = snapshot.catalogue.package_names();
-        match self.write((id, &name), &Choose::Nothing, None, &names) {
+        match self.write((id, &name), &Choose::Nothing, None, &[]) {
             Err(why) => self.acts.refuse(why),
-            Ok(write) => self.did(
+            Ok((write, names)) => self.did(
                 write,
+                EntryChanges::default(),
                 (id, name.clone()),
                 &names,
                 format!("Removed “{name}” from this campaign."),
