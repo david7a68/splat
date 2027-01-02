@@ -83,6 +83,17 @@ pub enum Mode {
     Markdown,
 }
 
+fn field_object(path: &Path, label: &str) -> String {
+    format!("field {label} {}", path.display())
+}
+
+fn cell(text: &str, label: &str) -> Option<String> {
+    form::fields(text)
+        .into_iter()
+        .find(|field| field.label == label)
+        .map(|field| field.value)
+}
+
 impl Library {
     fn has_form(&self) -> bool {
         let sound = self.open_note().is_some_and(|note| note.error.is_none());
@@ -186,6 +197,11 @@ impl Library {
     }
 
     pub fn set_field(&mut self, label: &'static str, words: &str) {
+        if self.typed_now(label).is_none()
+            && let Some(file) = self.open_file()
+        {
+            self.acts.end(field_object(&file, label));
+        }
         let before = match self.typed_now(label) {
             Some(typed) => Arc::clone(&typed.before),
             None => self.draft.shared(),
@@ -241,17 +257,29 @@ impl Library {
         let Some(file) = self.open_file() else { return };
         self.refuse_words(label, None);
         self.fields.typed.take_if(|typed| typed.label == label);
-        let said = format!("Discarded the words in “{label}”.");
-        let undo = format!("Undo discard of {label}");
-        let (object, label) = (entry::draft_object(&file), label.to_owned());
-        self.acts.done(object, said, undo, move |desk: &mut World| {
-            let (library, _) = desk.library();
-            if library.open_file().as_ref() != Some(&file) {
-                return Err("The draft changed. Nothing was undone.".into());
-            }
-            library.fields.set_refused(&label, Some(words.clone()));
-            Ok(())
-        });
+        let Some(note) = self.open_note() else { return };
+        let name = self.draft_name(note);
+        let said = format!("Discarded the words in “{label}” in {name}.");
+        let undo = format!("Undo discard of {label} in {name}");
+        let label = label.to_owned();
+        let value = cell(&self.draft, &label);
+        let (mut expected, mut replacement) = (None, Some(words));
+        self.remember_edit(
+            field_object(&file, &label),
+            said,
+            undo,
+            move |text, refused| {
+                if refused.get(&label) != expected.as_ref() || cell(text, &label) != value {
+                    return false;
+                }
+                std::mem::swap(&mut expected, &mut replacement);
+                match &expected {
+                    Some(words) => refused.insert(label.clone(), words.clone()),
+                    None => refused.remove(&label),
+                };
+                true
+            },
+        );
     }
 
     /// The place of the words below the fields. It stays while the DM writes there, whatever the

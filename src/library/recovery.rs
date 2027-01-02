@@ -260,6 +260,85 @@ impl Library {
         })
     }
 
+    /// A field discard or correction belongs to the entry even while another entry is open.
+    /// Compare only the part that the step changes. Keep the other fields and the draft's slot.
+    pub(super) fn remember_edit(
+        &mut self,
+        object: String,
+        result: String,
+        label: String,
+        mut change: impl FnMut(&mut String, &mut BTreeMap<String, String>) -> bool + 'static,
+    ) {
+        let Some(note) = self.open_note() else { return };
+        let (file, baseline) = (note.file(), note.text.clone());
+        let changed = format!("The draft of {} changed. Check {}.", note.name(), note.path);
+        let redo = design::acts::Redo::NoWords;
+        self.acts
+            .swap(object, result, label, redo, move |desk: &mut World| {
+                let (library, _) = desk.library();
+                let here = library.open_note().is_some_and(|note| note.file() == file);
+                if here {
+                    if library.open_note().is_none_or(|note| note.text != baseline) {
+                        return Err(changed.clone());
+                    }
+                    let mut text = library.draft.as_str().to_owned();
+                    let mut refused = (*library.fields.refused).clone();
+                    if !change(&mut text, &mut refused) {
+                        return Err(changed.clone());
+                    }
+                    if library.draft.as_str() != text {
+                        library.draft.replace(text);
+                    }
+                    library.fields.refused.set(refused);
+                    return Ok(());
+                }
+                if let Some(left) = library.left_drafts.get_mut(&file) {
+                    let source = &mut left.source;
+                    if source.baseline != baseline.as_str()
+                        || !change(&mut source.words, &mut source.refused)
+                    {
+                        return Err(changed.clone());
+                    }
+                    left.written = false;
+                    if source.words == source.baseline
+                        && source.refused.is_empty()
+                        && let Some(ended) = library.left_drafts.remove(&file)
+                    {
+                        library.ended_drafts.push(ended.slot);
+                    }
+                    return Ok(());
+                }
+                // Discarding the last unfinished field can leave a clean entry with no draft.
+                let at = library
+                    .file_at(file.0, &file.1)
+                    .ok_or_else(|| changed.clone())?;
+                let note = library.note(at).ok_or_else(|| changed.clone())?;
+                let mut source = Source {
+                    file: file.clone(),
+                    unique_id: library
+                        .catalogue_origin(at)
+                        .and_then(entry::NextEdit::move_id),
+                    baseline: baseline.to_string(),
+                    manifest_gone: note.manifest_gone(),
+                    words: note.text.to_string(),
+                    refused: BTreeMap::new(),
+                    open: false,
+                };
+                if note.text != baseline || !change(&mut source.words, &mut source.refused) {
+                    return Err(changed.clone());
+                }
+                let left = Left {
+                    source,
+                    name: note.name().to_owned(),
+                    place: owner_words(&note.owner),
+                    slot: Slot::default(),
+                    written: false,
+                };
+                library.left_drafts.insert(file.clone(), left);
+                Ok(())
+            });
+    }
+
     /// The open draft waits for its entry, so that another entry can open. False when the DM must
     /// first choose what to do with its changed file.
     pub fn leave_draft(&mut self) -> bool {

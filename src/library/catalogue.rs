@@ -225,8 +225,8 @@ pub fn entry_files<K: Eq + std::hash::Hash>(
 #[derive(Default)]
 struct SameName {
     count: usize,
-    /// A package or the campaign has one.
-    editable: bool,
+    /// How many can have a draft.
+    editable: usize,
     /// The end of the folder of each note that is not the only one of its owner.
     ends: HashMap<usize, FileClue>,
 }
@@ -1040,7 +1040,7 @@ impl Loaded {
             // The other notes only have a file of this name.
             if note.name().to_lowercase() == name {
                 same.count += 1;
-                same.editable |= note.owner.editable();
+                same.editable += usize::from(note.owner.editable());
                 own.entry(note.owner.key()).or_default().push(at);
             }
         }
@@ -1079,6 +1079,10 @@ impl Loaded {
             return Some(end.unwrap_or_default().prefixed(folder, "/"));
         }
         end
+    }
+
+    pub fn has_editable_namesake(&self, note: &Note) -> bool {
+        self.same_name(note.name()).editable > 1
     }
 
     /// A result already names its source. Keep the folder when that source has two namesakes.
@@ -1151,7 +1155,7 @@ impl Loaded {
                 Section::World => "In World",
                 _ => "In Encounters",
             }),
-            Owner::Builtin => same.editable.then_some(BUILTIN_SHORT),
+            Owner::Builtin => (same.editable != 0).then_some(BUILTIN_SHORT),
             Owner::Package(module) if scope == Some(Scope::Package(module.id)) => None,
             Owner::Campaign(_) if scope == Some(Scope::Campaign) => None,
             owner => Some(owner.source()),

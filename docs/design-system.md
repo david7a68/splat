@@ -2196,6 +2196,8 @@ Use the DM’s last choice of `Edit` or `Markdown` when the entry has a form. Ot
 
 A copy waits to open while the Library reads its files again. When the DM opens another entry, a form or
 another campaign, asks for other rows or undoes the copy in that time, the copy stays closed.
+Redo of a copy or a new entry restores the original files and IDs at free paths, with the campaign’s
+choice. If a file or its choice cannot come back, leave the others alone and keep the text for retry.
 
 Back and Forward put back the file, the scope, the section with its order, the filters, the search, the group
 `Recent` and the place in the list. A link to a heading or block starts a new visit even within the same file.
@@ -2228,6 +2230,9 @@ the replacement removes. A deleted one offers `Write the manifest again`. Both l
 `Package.md` only when the path is free. A README stays a README: prose with no Splat field is not a broken
 manifest, even in `Package.md`. Name the occupied path and ask the DM to move that file first.
 Keep the file read-only in this repair view, including when it is empty.
+
+Keep the source and relative path in each deletion result and its Undo, even after the last namesake
+leaves the list. Give the same details for drafts with the same name.
 
 A missing entry is named with up to three notes that need it, then a count (`Lost Patrol needs Scout, which
 was deleted.`). Its repair opens the note's source at the line of the link, and that line keeps the longer
@@ -2298,7 +2303,9 @@ long as the draft contains it. Splat changes only what it read and understood: a
 name with marks that only YAML reads is not for the form, and its field says to use the Markdown. Words that a
 table cannot hold (an open `[[`) stay in their field and in the kept draft. Save waits and names the field,
 and outside the form the words stand in a message with `Discard these words`. Give each button the
-accessible name `Discard words in <field>`. If the file changes, **Your draft** and **Copy my draft**
+accessible name `Discard words in <field>`. Name the field and entry in its result and Undo.
+Each discard has its own step. Undo and Redo of a field discard or a correction follow the draft
+when another entry opens. Leave that other entry in place. If the file changes, **Your draft** and **Copy my draft**
 include the Markdown followed by each unfinished field with its name. These extra lines stay out of
 the file. When the draft cannot be saved, offer `Resume editing` and explain how to correct it.
 Resume leaves the file unchanged. Save checks the original version again and asks before replacing
