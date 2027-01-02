@@ -102,16 +102,11 @@ fn file_parts(file: &FileClue, keep: Keep, whole_file: bool) -> String {
         if let Some((earlier, last)) = spans
             && !(whole_file && filename)
         {
-            // A common filename can be longer than the entire label. Only the
-            // folder marks are essential in that case. Keep the start if possible.
-            if hits.is_empty() {
-                if matches!(last, Span::Word) {
-                    shown.extend(name.chars().take(4));
-                }
-                shown.push('…');
-            } else {
-                marked_name(&mut shown, name, hits, start, earlier, last);
-            }
+            // A filename shared across folders can exceed the entire row.
+            // Cut it around its first word when only the folders carry marks.
+            let first = [start];
+            let hits = if hits.is_empty() { &first } else { hits };
+            marked_name(&mut shown, name, hits, start, earlier, last);
         } else {
             shown.push_str(name);
         }
