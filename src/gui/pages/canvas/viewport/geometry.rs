@@ -27,7 +27,7 @@ pub(super) struct Layout {
     pub scale: f32,
     pub room: Size<Pixels>,
     pub shift: Point<Pixels>,
-    pub routes: Rc<std::cell::OnceCell<super::arrows::Tree>>,
+    pub routes: Rc<std::cell::OnceCell<super::routes::Tree>>,
     /// Board edge whose short label the pointer revealed in this layout.
     pub hovered_arrow: std::cell::Cell<Option<usize>>,
     grid: Rc<Grid>,
@@ -242,7 +242,7 @@ impl Layout {
         let room = self.room.map(|v| (v - S * 2.).max(minimum()));
         for attempt in 0..3 {
             self.routes
-                .get_or_init(|| super::arrows::Tree::new(board, self, window));
+                .get_or_init(|| super::routes::Tree::new(board, self, window));
             let all = self.drawn();
             let shrink = (room.width / all.size.width).min(room.height / all.size.height);
             if shrink >= 1. || attempt == 2 {
