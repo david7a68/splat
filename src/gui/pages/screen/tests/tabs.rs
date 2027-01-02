@@ -65,6 +65,16 @@ fn tabs_are_added_moved_and_removed_and_undo_selects_once() {
     shell.press("ctrl-z");
     shell.expect_tab_of("mixed", "Lookup", "Undo goes back to the tab before");
     pin(&mut shell);
+    let pinned = file.read().unwrap();
+    shell.click(Query::under("current-result", "Dismiss this message"));
+    shell.click("tab Party");
+    shell.press("ctrl-z");
+    file.expect_bytes(&pinned, "the pin is behind Party");
+    shell.expect_contains("Press again to undo.");
+    shell.press("ctrl-z");
+    file.expect_bytes(MIXED.as_bytes(), "the second press removes the hidden pin");
+    shell.expect_tab_of("mixed", "Party", "the visible tab stays selected");
+    pin(&mut shell);
     shell.click_through(&["tab Party", "Undo pin “Gate Mechanics”"]);
     shell.expect_tab_of("mixed", "Party", "a later choice stays");
     pin(&mut shell);
@@ -91,6 +101,35 @@ fn tabs_are_added_moved_and_removed_and_undo_selects_once() {
     shell.capture("screen-tile-tabs__last-tab__960x1080");
     shell.press("ctrl-z");
     file.expect_bytes(one.as_bytes(), "Undo restores the last tab with its tile");
+    // Notes has its own Party tile with the very same IDs. Neither key can
+    // change Table on the first press once the named result has gone.
+    remove_tab(&mut shell, "Party");
+    let removed = file.read().unwrap();
+    assert_ne!(removed, one.as_bytes());
+    shell.click(Query::under("current-result", "Dismiss this message"));
+    shell.press("ctrl-2 alt-2");
+    shell.expect_tile_focus("party", "the Party on Notes");
+    for (key, verb, before, after) in [
+        ("ctrl-z", "undo", removed.as_slice(), one.as_bytes()),
+        ("ctrl-shift-z", "redo", one.as_bytes(), removed.as_slice()),
+    ] {
+        shell.press(key);
+        file.expect_bytes(before, "the first press only names the hidden change");
+        shell.expect_contains(&format!(
+            "Removed “Party” in Table, column 1, row 1. Press again to {verb}."
+        ));
+        shell.press(key);
+        file.expect_bytes(after, "the second press changes Table alone");
+        shell.expect_grid("Notes", "Play keeps the other grid");
+        shell.expect_tile_focus("party", "the other Party keeps the keyboard");
+    }
+    let button = "Undo remove tile “Party”";
+    if !shell.has_target(button) {
+        shell.click("Recent actions");
+    }
+    shell.click(button);
+    file.expect_bytes(one.as_bytes(), "the named button needs no confirmation");
+    shell.press("ctrl-1");
     // An empty tile in a hand-written file can still be removed on its own.
     let old = one.replace(r#"{ "id": "view", "kind": "party" }"#, "");
     write_screen(&mut shell, &old);

@@ -449,6 +449,33 @@ fn one_history_leads_back_to_the_layout_at_the_start() {
         shell.expect_painted("Nothing was put back. DM screen.json changed since.", "why");
         file.expect_bytes(outside.as_bytes(), "the outside change stays");
     }
+
+    let mut shell = arranged("screen-hidden-layout", crate::gui::WINDOW_SIZE, TWO_GRIDS);
+    let file = shell.screen_file();
+    shell.press("down");
+    let moved = file.read().unwrap();
+    assert_ne!(moved, TWO_GRIDS.as_bytes());
+    shell.click(BACK);
+    file.expect_bytes(TWO_GRIDS.as_bytes(), "both grids are back");
+    shell.press("ctrl-2");
+    shell.click("Done");
+    shell.expect_grid("Notes", "Table is hidden");
+    for (key, verb, before, after) in [
+        ("ctrl-z", "undo", TWO_GRIDS.as_bytes(), moved.as_slice()),
+        (
+            "ctrl-shift-z",
+            "redo",
+            moved.as_slice(),
+            TWO_GRIDS.as_bytes(),
+        ),
+    ] {
+        shell.press(key);
+        file.expect_bytes(before, "the first press must not move a hidden tile");
+        shell.expect_contains(&format!("Put back the layout. Press again to {verb}."));
+        shell.press(key);
+        file.expect_bytes(after, "the second press changes the layout");
+        shell.expect_grid("Notes", "Play stays on Notes");
+    }
 }
 
 /// `Split below` gives a half of the tile to an empty one, and Delete on a tab leaves the others.
@@ -826,6 +853,40 @@ fn a_grid_is_copied_and_moved() {
         Some("Quay"),
         "a double click"
     );
+
+    // Only the name of Table fits in Play. The other names and their order are hidden.
+    let grids = TWO_GRIDS.replace("Notes", "The crossing of the long northern river");
+    let mut shell = arranged("screen-hidden-grid-copy", SIZES[0], &grids);
+    let file = shell.screen_file();
+    shell.choose_menu("More actions for grid “Table”", "Duplicate grid");
+    let copy = file.read().unwrap();
+    assert_ne!(copy, grids.as_bytes());
+    for change in ["Added “Table copy”", "Moved grid “Table copy”"] {
+        let before = if change.starts_with("Moved") {
+            shell.click("Arrange");
+            shell.press("ctrl-3");
+            shell.choose_menu("More actions for grid “Table copy”", "Move left");
+            copy.as_slice()
+        } else {
+            grids.as_bytes()
+        };
+        let after = file.read().unwrap();
+        assert_ne!(before, after);
+        shell.press("ctrl-1");
+        shell.click("Done");
+        shell.expect_unclipped("Switch grid");
+        for (key, verb, start, end) in [
+            ("ctrl-z", "undo", after.as_slice(), before),
+            ("ctrl-shift-z", "redo", before, after.as_slice()),
+        ] {
+            shell.press(key);
+            file.expect_bytes(start, "the first press must leave the hidden grid alone");
+            shell.expect_contains(&format!("{change}. Press again to {verb}."));
+            shell.press(key);
+            file.expect_bytes(end, "the second press changes only the named grid step");
+            shell.expect_grid("Table", "Play stays on Table");
+        }
+    }
 }
 
 /// `Move to grid` is one step over two grids. The page and the keyboard stay with the other tiles.

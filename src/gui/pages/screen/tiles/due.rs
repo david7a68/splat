@@ -99,6 +99,19 @@ impl<'a> Layout<'a> {
         } else {
             below
         };
+        // Keep the tools beside the longest line. A wrapping notice already
+        // uses the whole measure, even when the tile cuts off its last lines.
+        if !layout.below && layout.lines == 1 {
+            let width = |ty, words| kit::measure::width(room.window, ty, words);
+            let mut longest = width(Type::Body, &due.words);
+            if let Some(words) = layout.summary {
+                longest = longest.max(width(Type::Small, words));
+            }
+            if let Some(link) = layout.link {
+                longest = longest.max(width(Type::Body, link));
+            }
+            layout.text_width = layout.text_width.min(longest.max(MIN_TARGET) + XS);
+        }
         let spare = room.body_height - S - layout.extra();
         let most = (spare / Type::Body.line_px()).max(1.) as usize;
         layout.lines = layout.lines.min(most);
@@ -226,10 +239,10 @@ fn notice(room: &Room, due: &DueRow, controls: &RowControls) -> RowContent {
     let description = summary(room, due);
     let Layout {
         below,
+        text_width,
         lines,
         summary,
         link,
-        ..
     } = Layout::new(room, due, &description);
     let hover = if dismisses(due) {
         format!("{}\n{}", due.words, description.full)
@@ -309,6 +322,7 @@ fn notice(room: &Room, due: &DueRow, controls: &RowControls) -> RowContent {
         hover: Some(hover),
         button: Some(button),
         below,
+        text_width: (!below).then_some(text_width),
         under,
         asides: Vec::from_iter((dismisses || !menu.is_empty()).then_some(aside)),
         menu,

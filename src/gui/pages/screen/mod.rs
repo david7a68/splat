@@ -314,6 +314,12 @@ fn shown(root: &SplatRoot) -> Option<ShownGrid> {
     grid_to_pin(root).filter(|_| start::first(root) == First::Grid)
 }
 
+/// Arrange follows the step to its grid. Play stays where the DM left it.
+pub(crate) fn shows_layout(root: &SplatRoot, owner: &str) -> bool {
+    root.pages.screen.arranging
+        || screen::DmScreen::shows_layout(owner, shown(root).as_ref(), &root.app.screen_kept)
+}
+
 /// The grid that a pin goes to, also while the page shows the steps of a new campaign.
 fn grid_to_pin(root: &SplatRoot) -> Option<ShownGrid> {
     match view(root)? {
@@ -545,14 +551,69 @@ fn number_repeats(names: &mut [String], prefix: &str) {
     }
 }
 
-fn tab_names(root: &SplatRoot, tabs: &[screen::Tab]) -> Vec<(String, String)> {
+/// One selected section per tile. Repeating a note does not give it a longer
+/// path. A different note with the same file name needs a folder.
+fn section_captions<'a>(
+    root: &SplatRoot,
+    order: &[(TileKey, &'a Tile)],
+) -> HashMap<&'a str, (&'a str, String)> {
+    let mut headings = HashMap::<_, Vec<_>>::new();
+    for (key, tile) in order {
+        let tile = *tile;
+        let Some(tab) = selected(root, key, tile) else {
+            continue;
+        };
+        if let Kind::Section(section) = &tab.kind {
+            let path = match &section.target {
+                screen::Target::Note(path) => Some(path.as_str()),
+                screen::Target::ThisSession => None,
+            };
+            headings
+                .entry(tab.kind.title())
+                .or_default()
+                .push((tile, tab, path));
+        }
+    }
+    let mut captions = HashMap::new();
+    for (title, group) in headings {
+        let repeats = group.len() > 1;
+        let mut paths: Vec<_> = group.iter().filter_map(|(_, _, path)| *path).collect();
+        paths.sort_unstable();
+        paths.dedup();
+        let ends = crate::lookup::PathEnds::new(&paths);
+        for (tile, tab, path) in group {
+            let source = match path {
+                Some(path) if repeats || tile.tabs.len() == 1 => {
+                    let file = ends.own(path).unwrap_or(path);
+                    file.strip_suffix(".md").unwrap_or(file)
+                }
+                None if repeats => "This session",
+                _ => continue,
+            };
+            captions.insert(
+                tile.id.as_str(),
+                (tab.id.as_str(), format!("{title} · {source}")),
+            );
+        }
+    }
+    captions
+}
+
+fn tab_names(
+    root: &SplatRoot,
+    tabs: &[screen::Tab],
+    section: Option<(&str, &str)>,
+) -> Vec<(String, String)> {
     let titles = tabs.iter().map(|tab| shown_name(root, &tab.kind));
     let titles: Vec<_> = titles.collect();
     let named = tabs.iter().zip(&titles).map(|(tab, title)| {
         let source = source_name(root, &tab.kind);
         let detail = source.map_or_else(|| title.clone(), |source| format!("{title} · {source}"));
         if titles.iter().filter(|other| *other == title).count() == 1 {
-            return (title.clone(), detail);
+            let caption = section
+                .filter(|(id, _)| *id == tab.id)
+                .map(|(_, name)| name);
+            return (caption.unwrap_or(title).to_owned(), detail);
         }
         let entry = pinned_entry(root, &tab.kind);
         let short = entry
@@ -1328,12 +1389,7 @@ fn grid(
         let focus = root.pages.screen.tile(first, cx).focus.clone();
         kit::pane_step::home(focus, window, cx);
     }
-    let mut headings = HashMap::new();
-    for (key, tile) in &order {
-        if let Some(Kind::Section(section)) = selected(root, key, tile).map(|tab| &tab.kind) {
-            *headings.entry(section.heading.as_str()).or_insert(0) += 1;
-        }
-    }
+    let captions = section_captions(root, &order);
     let places = order.iter().map(|(key, tile)| ((key, *tile), tile.place));
     let (laid, height) = tile_layout(places.collect(), width, row_height, arranging);
     let gauge = Gauge {
@@ -1387,7 +1443,9 @@ fn grid(
             tile,
             number: number + 1,
             rect,
-            headings: &headings,
+            section: captions
+                .get(tile.id.as_str())
+                .map(|(id, title)| (*id, title.as_str())),
             titles: titles.as_ref(),
         };
         let trackers = root.app.lookup.on_trackers()

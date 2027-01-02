@@ -6159,7 +6159,11 @@ write names its target and changes the newest valid layout; a target that is gon
 - **Undo.** The layout has one ordered history (`DmScreen.acts`) for Ctrl+Z and Ctrl+Shift+Z, and each step is
   one act of the DM: a run of arrow keys that moves or resizes the same tiles is one step (`screen::By`), and
   another act ends the run. Undo and Redo put the exact tiles back (`DmScreen::turn`). They check first that
-  these tiles are as the step left them. In Arrange the page then shows the grid and the tile that changed, and
+  these tiles are as the step left them. In Play the keys name a change on another grid or behind another
+  tab and wait for a second press unless its Undo is visible. This includes a change to another grid’s
+  name or contents, even when all names fit in the bar. The same rule applies to a change of grid order
+  and **Put the layout back**. Play stays on the current grid.
+  In Arrange the page then shows the grid and the tile that changed, and
   the tile has the keyboard. A change ends the results of the objects it changes; a swap or split belongs to
   both tiles, and a move to another grid to the tile in both grids. The keys still reach those older steps.
   When two results have the same words, add the grid, column and row. Undo puts back only its own objects and keeps the later
@@ -6311,6 +6315,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 - It shows and edits the words under one heading: a heading of **this session's** note, so the tile follows to
   the next session, or a heading of **a note** by its path.
+- When selected sections share a heading across tiles, show `This session` or the file name with enough
+  folders to tell the notes apart. Include the source when measuring the title for the save status.
 - Before play the tile reads this session's note and opens no draft. Its title shows a lock and `Play to edit`.
   A note that the tile cannot edit shows the lock and `Read-only`. This also applies in play while another
   note waits for the DM. A task explains why on focus and hover. Enter on the tile also gives the reason.
@@ -6587,7 +6593,8 @@ An empty tile, a clipped control, another grid, a hidden tab and an Arrange prev
   After Enter in an amount field, the tile has the keyboard. Keep the result clear of the same row.
   A link to what is due comes after them, so a press that makes a notice due leaves its button in place.
 - **Due** lists the notices that are due, each with as many lines as it needs and the room allows. The row
-  puts the controls beside the words or below them. Keep `Done` available when possible. Prefer the
+  puts the controls beside the words or below them. On a wide row keep them close to the longest
+  line of the notice, its effects and its link. Keep `Done` available when possible. Prefer the
   shorter row that shows the remaining rolls and checked changes in full. Allow a separate line
   only for controls or a link below the words. The row
   opens the notice in Trackers. `Done` applies the checked changes and stands only while no roll waits

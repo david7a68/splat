@@ -18,6 +18,7 @@ const CHANGED: &str = "DM screen.json changed outside Splat. Your last change wa
 const PUT_BACK: &str = "put back";
 /// The object of a step that changes every grid.
 const ALL: &str = "*";
+const BUILT_IN: &str = "built-in";
 
 #[cfg(feature = "test-support")]
 pub const ASKS_FOR_ITS_WAKE: &str = file!();
@@ -389,6 +390,37 @@ struct Sides {
 }
 
 impl Sides {
+    /// The keys need the whole order or the specific tab, without changing
+    /// which results a later action replaces.
+    fn key_owner(&self) -> Option<String> {
+        if matches!(self.now, Part::Order(_)) {
+            return Some(ALL.to_owned());
+        }
+        let (Part::Tiles(now), Part::Tiles(other)) = (&self.now, &self.other) else {
+            return None;
+        };
+        let ([(key, Some((_, a)))], [(_, Some((_, b)))]) = (now.as_slice(), other.as_slice())
+        else {
+            return None;
+        };
+        let (a, b) = if a.tabs.len() >= b.tabs.len() {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        // Moving tabs changes the strip itself. Only an added, removed or
+        // edited tab has a different value under its own ID.
+        let (at, tab) = a
+            .tabs
+            .iter()
+            .enumerate()
+            .find(|(at, tab)| b.tabs.get(*at) != Some(*tab))?;
+        if a.tabs.len() == b.tabs.len() && b.tabs[at].id != tab.id {
+            return None;
+        }
+        Some(format!("{}\t#{}\t{}", key.grid, key.tile, tab.id))
+    }
+
     /// The layout with the other side of this step, or why it cannot go there.
     fn turned(&self, places: &[String], now: &Screen, undo: bool) -> Result<Screen, String> {
         if !self.now.stands(now, &self.grid) {
@@ -865,6 +897,7 @@ impl DmScreen {
             undone: false,
             shows: shows.map(|shown| (shown.tile, shown.tab)),
         };
+        let owner = step.sides.key_owner();
         self.acts.swap_at(
             id,
             told.object,
@@ -873,6 +906,9 @@ impl DmScreen {
             redo,
             move |screen| screen.turn(&mut step),
         );
+        if let Some(owner) = owner {
+            self.acts.owned_by(owner);
+        }
         self.refused_again(id);
         Ok(())
     }
@@ -1163,7 +1199,7 @@ impl DmScreen {
         let mut shown = true;
         // No tile changed, so a later change of one leaves this step.
         self.acts
-            .swap_at(id, "built-in", words, label, Redo::NoWords, move |screen| {
+            .swap_at(id, BUILT_IN, words, label, Redo::NoWords, move |screen| {
                 screen.fresh()?;
                 let (now, next) = match shown {
                     true => (Some(&kept), None),
@@ -1425,10 +1461,40 @@ fn past(verb: &str) -> &'static str {
     }
 }
 
-fn overlap(a: &str, b: &str) -> bool {
-    fn parts(object: &str) -> impl Iterator<Item = (&str, &str)> {
-        object.lines().filter_map(|line| line.split_once('\t'))
+fn parts(object: &str) -> impl Iterator<Item = (&str, &str)> {
+    object.lines().filter_map(|line| line.split_once('\t'))
+}
+
+impl DmScreen {
+    /// Play shows one grid. Other names can be in a closed menu.
+    /// An absent tab leaves a visible gap in its strip, unlike a hidden tab.
+    pub fn shows_layout(owner: &str, shown: Option<&ShownGrid>, kept: &Kept) -> bool {
+        if owner == BUILT_IN {
+            return true;
+        }
+        let Some(shown) = shown else { return false };
+        // Both the whole layout and the order have no single grid to show.
+        let mut changes = parts(owner).peekable();
+        changes.peek().is_some()
+            && changes.all(|(grid, part)| {
+                if grid != shown.grid.id {
+                    return false;
+                }
+                let Some(tile) = part.strip_prefix('#') else {
+                    return true;
+                };
+                let Some((tile, tab)) = tile.split_once('\t') else {
+                    return true;
+                };
+                shown.grid.tile(tile).is_some_and(|held| {
+                    let current = held.selected(kept.tab(shown.campaign, &shown.key(tile)));
+                    held.tab(tab).is_none() || current.is_some_and(|shown| shown.id == tab)
+                })
+            })
     }
+}
+
+fn overlap(a: &str, b: &str) -> bool {
     let same = |(grid, part)| {
         let mut others = parts(b).filter(|(other, _)| *other == grid);
         others.any(|(_, other)| other == part || other == ALL || part == ALL)

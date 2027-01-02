@@ -320,6 +320,19 @@ fn section_tiles_share_the_notes_one_draft() {
     let mut texts = shell.texts().into_iter();
     let in_panel = texts.any(|(words, at)| words.contains("Rain.") && at.left() > right);
     assert!(in_panel, "and the Notes panel");
+    let full_title = |shell: &mut Shell, state: &str| {
+        let tile = "screen-tile-notes-a-box";
+        let caption = "What happened · This session";
+        shell.expect_text(Query::under(tile, caption));
+        let title = shell.expect_unclipped(Query::under(tile, "tab What happened"));
+        let width = shell.read_window(|window, _| super::super::tile::title_width(window, caption));
+        assert!(
+            title.size.width >= width,
+            "{caption} needs {width:?} in {title:?}"
+        );
+        shell.expect_unclipped(Query::under(tile, state).role(gpui::Role::Status))
+    };
+    let edited = full_title(&mut shell, "Edited");
     shell.expect_tile_text("a", "Edited", "where the DM typed");
     for id in ["a2", "b", "c"] {
         assert!(
@@ -328,6 +341,8 @@ fn section_tiles_share_the_notes_one_draft() {
         );
     }
     shell.capture("screen-section-draft__01-one-edit__1920x1080");
+    shell.press("ctrl-s");
+    assert_eq!(full_title(&mut shell, "Saved"), edited);
 
     // A fold is the view's own.
     let folded = note_words(&mut shell).replace("Hobb", "### At the ford\n\nHobb");
@@ -885,6 +900,88 @@ fn missing_sections_name_both_session_files() {
         shell.expect_tile_text(id, &words, "the missing heading names its own file");
     }
     shell.capture_step("screen-section-files__missing");
+    let name = crate::sessions::file_stem(&south.path);
+    shell.expect_tile_text(
+        "south",
+        &format!("Watch order · South/{name}"),
+        "its own folder",
+    );
+}
+
+/// Both notes have the same heading and body. Only the source in each title
+/// distinguishes them. One of the selected sections shares its strip with Due.
+#[test]
+fn selected_sections_name_their_files_across_tiles() {
+    let sizes = crate::gui::harness::layouts("screen-section-sources", Seed::Plain, |shell| {
+        shell.click_through(&["Session", "Play session"]);
+        load_note(shell, WORDS);
+        let (_, first) = session_paths(shell);
+        let south = crate::gui::pages::sessions::tests::south_session(shell);
+        let path = crate::world::indexed_path(&shell.campaign().path, &south.path);
+        shell.reload_index(None);
+        let heading = "What happened";
+        let tiles = [
+            ("live", 0, 0, 4, 5, tonight(heading)),
+            ("first", 4, 0, 4, 5, of_note(&first, heading)),
+            ("south", 8, 0, 4, 5, of_note(&path, heading)),
+        ];
+        let mut file: serde_json::Value = serde_json::from_str(&sections_file(&tiles)).unwrap();
+        file["grids"][0]["tiles"][2]["tabs"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"id": "due", "kind": "due"}));
+        write_screen(shell, &file.to_string());
+        for id in ["live", "first", "south"] {
+            shell.expect_tile_text(id, "Wolves", "the populated section");
+        }
+        let name = crate::sessions::file_stem(&south.path);
+        let south_title = format!("{heading} · South/{name}");
+        shell.press("alt-1 enter");
+        shell.type_text("Rain.");
+        let status = |shell: &mut Shell, state: &str| {
+            shell.expect_unclipped(
+                Query::under("screen-tile-notes-live-box", state).role(gpui::Role::Status),
+            )
+        };
+        let edited = status(shell, "Edited");
+        shell.press("ctrl-s");
+        assert_eq!(status(shell, "Saved"), edited);
+        shell.capture_layout("screen-section-sources");
+        let title = shell.expect_unclipped(Query::under(
+            "screen-tile-notes-live-box",
+            "tab What happened",
+        ));
+        if shell.size().width >= px(1920.) {
+            shell.expect_tile_text("live", "What happened · This session", "the live log");
+            shell.expect_tile_text("south", &south_title, "the file in the strip");
+            let first_tile = tile_box(shell, "first");
+            let first = shell
+                .texts()
+                .into_iter()
+                .find(|(words, at)| {
+                    first_tile.contains(&at.center()) && words.starts_with("What happened · ")
+                })
+                .unwrap()
+                .0;
+            assert!(first.ends_with(&name) && first != south_title, "{first}");
+            shell.expect_unclipped(&format!("tab {south_title}"));
+        }
+        (
+            title.size.width,
+            tile_box(shell, "live").size.height,
+            edited.size.width,
+        )
+    });
+    assert!(
+        sizes.minimum.1 < sizes.narrow.1 && sizes.desktop.1 < sizes.tall.1,
+        "{sizes:?}"
+    );
+    assert!(
+        sizes.compact.0 < sizes.desktop.0 && sizes.desktop.0 < sizes.full_4k.0,
+        "{sizes:?}"
+    );
+    assert_eq!(sizes.minimum.2, crate::gui::kit::status::ICON_WIDTH);
+    assert!(sizes.desktop.2 > sizes.minimum.2);
 }
 
 #[test]

@@ -409,8 +409,13 @@ pub(super) struct Names {
 }
 
 impl Names {
-    pub fn of(root: &SplatRoot, tile: &Tile, window: &Window) -> Self {
-        let words = super::tab_names(root, &tile.tabs);
+    pub fn of(
+        root: &SplatRoot,
+        tile: &Tile,
+        section: Option<(&str, &str)>,
+        window: &Window,
+    ) -> Self {
+        let words = super::tab_names(root, &tile.tabs, section);
         let names = words.iter();
         let widths = names.map(|(name, _)| super::tile::title_width(window, name));
         Self {

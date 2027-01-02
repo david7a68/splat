@@ -94,6 +94,7 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
         return View::body(Body::Content(labels.into_any_element()));
     }
     let paused = trackers.asking.is_some();
+    let show_keys = holds && !paused;
     let mut wrong = Vec::new();
     let mut buttons: Vec<AnyElement> = Vec::new();
     for (n, (chosen, action, asked, words)) in slots.enumerate() {
@@ -105,14 +106,21 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
             wrong.push(format!("“{words}” is not in play."));
             let words = format!("{words} (not in play)");
             let words = kit::text(Type::Body, colors().muted, words);
+            let key = (n + 1).to_string();
+            let slot = div()
+                .flex_none()
+                .w(kit::measure::width(room.window, Type::Small, &key))
+                .children(show_keys.then(|| kit::secondary_text(key)));
             let line = kit::h_flex()
                 .max_w(room.content_width())
                 .min_h(Density::Read.control())
-                .child(words.min_w_0());
+                .gap(XS)
+                .child(words.min_w_0())
+                .child(slot);
             buttons.push(line.into_any_element());
             continue;
         };
-        let (button, width) = press(room, action, words, Some((n + 1, holds && !paused)));
+        let (button, width) = press(room, action, words, Some((n + 1, show_keys)));
         let mark =
             super::super::tracker_target(root, crate::trackers::Target::Quick(chosen.clone()));
         buttons.push(trackers::quick_button(button.mark(mark), width));
@@ -242,9 +250,15 @@ pub(super) fn key(root: &mut SplatRoot, held: &TabKey, chosen: &[ActionRef], key
     true
 }
 
+/// A live amount field keeps its place through an effect change.
 pub(super) fn id_part(action: &ActionRef) -> String {
     let line = action.line.as_deref().unwrap_or_default();
     format!("quick-{}-{line}-{}", action.tracker, action.label)
+}
+
+/// The form can show both effects at once. Each control follows its saved action.
+fn setting_id(action: &ActionRef, part: &str) -> ElementId {
+    ElementId::Name(format!("screen-settings-{part}-{action:?}").into())
 }
 
 fn change(
@@ -299,7 +313,7 @@ pub(crate) fn form(
             None if rest.contains(action) => Some(IN_FILE),
             None => (chosen.len() >= QUICK_MOST).then_some(QUICK_FULL),
         };
-        let id = ElementId::Name(format!("screen-settings-{}", id_part(action)).into());
+        let id = setting_id(action, "choose");
         let choice = kit::Checkbox::new(id, label.clone(), at.is_some())
             .blocked(waits)
             .on_click(toggle);
@@ -320,9 +334,9 @@ pub(crate) fn form(
             ),
         ];
         let moves = moves.map(|(direction, icon, to, end)| {
-            let id = format!("screen-settings-{}-{direction}", id_part(action));
+            let id = setting_id(action, direction);
             let name = format!("Move key {} {direction}", at + 1);
-            kit::IconButton::new(ElementId::Name(id.into()), icon, name)
+            kit::IconButton::new(id, icon, name)
                 .blocked(to.is_none().then_some(end))
                 .on_click(change(cx, move |chosen| {
                     if let Some(to) = to.filter(|to| at.max(*to) < chosen.len()) {
