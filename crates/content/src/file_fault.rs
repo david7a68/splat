@@ -25,6 +25,8 @@ pub enum Act {
     Delete,
     Trash,
     MakeFolder,
+    /// Put the old words in the history before they go.
+    Keep,
 }
 
 impl Act {
@@ -35,6 +37,7 @@ impl Act {
             Self::Delete => format!("delete {object}"),
             Self::Trash => format!("move {object} to the Trash"),
             Self::MakeFolder => format!("make the folder {object}"),
+            Self::Keep => format!("keep earlier versions in {object}"),
         }
     }
 }
@@ -229,6 +232,7 @@ impl FileFault {
                 Act::Delete => "No permission to delete",
                 Act::Trash => "No permission to move to the Trash",
                 Act::MakeFolder => "No permission to make the folder",
+                Act::Keep => "No permission to keep earlier versions",
             },
             Kind::FileReadOnly => "File is read only",
             Kind::ReadOnly => "Disk is read-only",
@@ -244,6 +248,7 @@ impl FileFault {
                 Act::Delete => "File cannot be deleted",
                 Act::Trash => "File cannot be moved to the Trash",
                 Act::MakeFolder => "Folder cannot be made",
+                Act::Keep => "Earlier versions cannot be kept",
             },
         }
     }
