@@ -13,6 +13,7 @@ enum Span {
 enum Keep {
     Folders,
     Parts { earlier: Span, last: Span },
+    LastWord,
 }
 
 /// Every split matters. The same year or compass point can occur in two
@@ -86,12 +87,23 @@ fn file_parts(file: &FileClue, keep: Keep, whole_file: bool) -> String {
             shown.push_str("…/");
         }
         omitted = false;
-        if let Keep::Parts { earlier, last } = keep
+        let spans = match keep {
+            Keep::Folders => None,
+            Keep::Parts { earlier, last } => Some((earlier, last)),
+            Keep::LastWord => {
+                let last = if marks.is_empty() {
+                    Span::Word
+                } else {
+                    Span::Mark
+                };
+                Some((Span::Mark, last))
+            }
+        };
+        if let Some((earlier, last)) = spans
             && !hits.is_empty()
             && !(whole_file && filename)
         {
-            let end_span = if marks.is_empty() { last } else { earlier };
-            marked_name(&mut shown, name, hits, start, earlier, end_span);
+            marked_name(&mut shown, name, hits, start, earlier, last);
         } else {
             shown.push_str(name);
         }
@@ -110,7 +122,8 @@ pub(super) fn shorten(file: &FileClue, fits: impl Fn(&str) -> bool) -> Option<St
     if file.differences().is_empty() {
         return None;
     }
-    // Keep the last word (often a year) while shortening earlier words.
+    // Keep the last marked word of each folder (often a year) before
+    // giving up words in earlier folders to fit the last one.
     // Even the smallest candidate includes every marked character.
     use Span::{Letters, Mark, Word};
     let parts = |earlier, last| Keep::Parts { earlier, last };
@@ -121,6 +134,7 @@ pub(super) fn shorten(file: &FileClue, fits: impl Fn(&str) -> bool) -> Option<St
         (parts(Letters, Word), true),
         (parts(Letters, Word), false),
         (parts(Mark, Word), false),
+        (Keep::LastWord, false),
         (parts(Letters, Letters), true),
         (parts(Letters, Letters), false),
         (parts(Mark, Mark), false),
