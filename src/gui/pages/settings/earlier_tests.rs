@@ -103,6 +103,20 @@ fn a_dm_finds_replaced_words_and_puts_a_deleted_file_back() {
     shell.expect_words("Version 1 of 3");
     shell.expect_contains("silver key");
 
+    // Splat gives the open note another name, and the Undo of that gives the old name back. The
+    // note has no id, so its row is another one each time, below the row of another file.
+    let first = note.with_file_name("Ferry stop 4.md");
+    file_batch::remove_read(&first, &std::fs::read(&first).unwrap()).unwrap();
+    let renamed = note.with_file_name("Captain.md");
+    for (from, to) in [(&note, &renamed), (&renamed, &note)] {
+        file_batch::move_new(from, to).unwrap();
+        settled(&mut shell);
+        shell.expect_words("Version 1 of 3");
+        shell.click("Copy this version");
+        let copied = shell.clipboard_text().unwrap();
+        assert!(copied.contains("silver key"), "{to:?}: {copied}");
+    }
+
     // The file goes, and one press puts the exact bytes back. Undo takes it away again.
     let seen = std::fs::read(&note).unwrap();
     file_batch::remove_read(&note, &seen).unwrap();

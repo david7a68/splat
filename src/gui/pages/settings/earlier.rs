@@ -91,22 +91,29 @@ impl State {
         self.find_open();
     }
 
-    /// The DM can read what is open. It stays when Splat keeps a version of another file.
+    /// The DM can read what is open. It stays when Splat keeps a version of another file. A fault
+    /// shows no row, and the next answer can have the open one again.
     fn hold(&mut self) {
-        let place = self.place().map(|place| place.key.clone());
-        self.version = self.version().map(|(version, _)| version.id);
-        self.open = place;
+        let open = self.place().zip(self.version());
+        let open = open.map(|(place, (version, _))| (place.key.clone(), version.id));
+        if let Some((place, version)) = open {
+            (self.open, self.version) = (Some(place), Some(version));
+        }
     }
 
     /// The first row and the newest version are open until the DM chooses others or new rows come.
+    /// A file with a new name can have another row. Its versions keep their ids.
     fn find_open(&mut self) {
         let row = self.open.as_ref().and_then(|key| self.index.row_of(key));
-        let row = row.unwrap_or(0);
-        let versions = self.places.get(row).map(|place| &place.versions);
-        let version = versions
-            .zip(self.version)
-            .and_then(|(versions, open)| versions.iter().position(|version| version.id == open));
-        self.at = (row, version.unwrap_or(0));
+        let at = |row: usize| {
+            let mut versions = self.places.get(row)?.versions.iter();
+            let version = versions.position(|version| Some(version.id) == self.version)?;
+            Some((row, version))
+        };
+        let rows = self.version.map_or(0, |_| self.places.len());
+        let moved = || (0..rows).find_map(at);
+        let found = row.and_then(at).or_else(moved);
+        self.at = found.unwrap_or((row.unwrap_or(0), 0));
     }
 
     /// The reader shows this place, and so the results of its file.
