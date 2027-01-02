@@ -1019,23 +1019,18 @@ impl Sessions {
         owned::remove(Owned::RecordingState { recording: path }).ok();
         self.forget_notices_of(path);
         let campaign = self.campaign_name();
-        let job = processing::start(
+        let job = settings.start(
             ctx,
-            Request {
+            processing::settings::SessionInput {
                 campaign: self.file_owner(),
                 recording: path.clone(),
-                config: settings.in_use().clone(),
                 context,
                 speech_hint: format!(
                     "A Dungeons & Dragons session at the table. {note}, in the campaign {campaign}."
                 ),
-                speech_key: None,
-                llm_key: None,
-                codex_program: "codex".into(),
                 replace,
             },
             plan,
-            settings.key_loader(plan.audio),
         );
         self.job = Some((job, session));
     }
@@ -1090,11 +1085,7 @@ impl Sessions {
                 (Clip::Failed, status, words)
             }
         };
-        if job
-            .campaign
-            .as_ref()
-            .is_none_or(|campaign| campaign.check_note(&path).is_ok())
-        {
+        if job.can_write_status() {
             let state = Owned::RecordingState { recording: &path };
             match &status {
                 Some(status) => owned::write(state, status.as_bytes()).ok(),

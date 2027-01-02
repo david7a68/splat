@@ -32,6 +32,8 @@ default-members = [
     "src/gui_kit",
     "src/library_page",
     "src/note_editor",
+    "src/screen",
+    "src/services",
     "src/session_records",
     "src/party_support",
     "src/party_page",
@@ -47,6 +49,7 @@ proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 gpui = { path = ".devenv/gpui" }
 
 [dependencies]
+splat-screen = { path = "src/screen" }
 splat-gui-kit = { path = "src/gui_kit" }
 splat-entry-view = { path = "src/entry_view" }
 splat-canvas = { path = "src/canvas" }
@@ -56,6 +59,7 @@ splat-party-page = { path = "src/party_page" }
 splat-library-page = { path = "src/library_page" }
 splat-campaign-packages = { path = "src/campaign_packages" }
 splat-world-page = { path = "src/world_page" }
+splat-services = { path = "src/services" }
 splat-sessions-ui = { path = "src/sessions_ui" }
 splat-encounters-ui = { path = "src/encounters_ui" }
 splat-content-ui = { path = "src/content_ui" }
@@ -66,9 +70,7 @@ splat-combat = { path = "crates/combat" }
 splat-content = { path = "crates/content" }
 splat-design = { path = "src/design" }
 splat-trackers = { path = "src/trackers" }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls"] }
 serde = { version = "1", features = ["derive", "rc"] }
-zeroize = "1"
 directories = "6"
 serde_json = { version = "1", features = ["raw_value"] }
 uuid = { version = "1", features = ["v4", "serde"] }
@@ -99,6 +101,7 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 tikv-jemallocator = "0.7.0"
 
 [dev-dependencies]
+splat-screen = { path = "src/screen", features = ["test-support"] }
 splat-entry-view = { path = "src/entry_view", features = ["test-support"] }
 # Match the design lint's target features. Otherwise switching between gui-test
 # and workspace tests rebuilds the desktop and its dependency tree.
@@ -111,6 +114,7 @@ gpui_platform = { version = "0.3.0", features = ["wayland", "x11", "test-support
 gpui_renderer_wgpu = { version = "0.3.0", features = ["test-support"] }
 splat-library-page = { path = "src/library_page", features = ["test-support"] }
 splat-campaign-packages = { path = "src/campaign_packages", features = ["test-support"] }
+splat-services = { path = "src/services", features = ["test-support"] }
 splat-sessions-ui = { path = "src/sessions_ui", features = ["test-support"] }
 splat-encounters-ui = { path = "src/encounters_ui", features = ["test-support"] }
 splat-world-page = { path = "src/world_page", features = ["test-support"] }
@@ -128,6 +132,9 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.splat-entry-view]
+opt-level = "s"
+
+[profile.release.package.splat-screen]
 opt-level = "s"
 
 [profile.release.package.splat-canvas]
@@ -182,6 +189,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.test.package.splat-character]
+opt-level = 2
+
+[profile.test.package.splat-screen]
 opt-level = 2
 
 [profile.test.package.splat-canvas]

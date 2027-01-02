@@ -41,7 +41,7 @@ const ANTHROPIC_MAX_TOKENS: u32 = 64_000;
 pub const OPENAI_URL: &str = "https://api.openai.com/v1";
 pub const OPENAI_SPEECH_MODEL: &str = "gpt-transcribe";
 /// A prompt over a model's limit fails the whole request, and `whisper-1` stops at 224 tokens.
-pub(crate) const SPEECH_PROMPT_CHARACTERS: usize = 500;
+pub const SPEECH_PROMPT_CHARACTERS: usize = 500;
 pub const CODEX_MODEL: &str = "gpt-6.1-sol";
 pub const ANTHROPIC_URL: &str = "https://api.anthropic.com";
 pub const ANTHROPIC_MODEL: &str = "claude-opus-5-5";
@@ -57,7 +57,7 @@ const ANTHROPIC_FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 const TEXT_SERVICE: &str = "The transcript and summary service";
 const REVIEW_HEADING: &str = "# Review";
 const MARKED_HEADING: &str = "# Marked transcript";
-pub(crate) const SUMMARY_WARNING: &str =
+pub const SUMMARY_WARNING: &str =
     "> This is a draft from an LLM. Check it against your own memory.\n";
 /// Cleaning removes filler. Far less than this means that words were lost.
 const SHORTEST_CLEAN_SHARE: f64 = 0.5;
@@ -324,7 +324,7 @@ pub enum Progress {
     Asking { pass: Pass, seconds: u64 },
 }
 
-pub(crate) fn elapsed(seconds: u64) -> String {
+pub fn elapsed(seconds: u64) -> String {
     match (seconds / 3600, (seconds / 60) % 60) {
         (0, 0) => format!("{seconds} s"),
         (0, minutes) => format!("{minutes} min"),
@@ -687,10 +687,7 @@ impl Inputs {
 }
 
 /// Count and text come from one read, even when another part is being saved.
-pub(crate) fn transcript_short_of(
-    recording: &Path,
-    text: &str,
-) -> Result<Option<(u64, u64)>, String> {
+pub fn transcript_short_of(recording: &Path, text: &str) -> Result<Option<(u64, u64)>, String> {
     let saved = Transcript::checked(&transcript_path(recording), text)?;
     Ok((!saved.complete()).then_some((saved.parts_done, saved.parts)))
 }
@@ -757,7 +754,7 @@ fn client() -> Result<Client, String> {
 }
 
 /// Models that identify speakers reject prompts.
-pub(crate) fn accepts_prompt(model: &str) -> bool {
+pub fn accepts_prompt(model: &str) -> bool {
     !model.contains("diarize")
 }
 
@@ -1276,7 +1273,7 @@ pub enum JobUpdate {
 }
 
 pub struct Job {
-    pub(crate) campaign: Option<splat_campaign::campaign::CampaignFiles>,
+    campaign: Option<splat_campaign::campaign::CampaignFiles>,
     pub recording: PathBuf,
     pub progress: Progress,
     replacing: bool,
@@ -1293,6 +1290,12 @@ impl Drop for Job {
 }
 
 impl Job {
+    pub fn can_write_status(&self) -> bool {
+        self.campaign
+            .as_ref()
+            .is_none_or(|campaign| campaign.check_note(&self.recording).is_ok())
+    }
+
     /// A held job simulates the decision the recording row requires for an existing summary.
     #[cfg(any(test, feature = "test-support"))]
     fn new(recording: PathBuf) -> (Self, mpsc::Sender<Message>) {
@@ -1315,7 +1318,7 @@ impl Job {
         (job, tx)
     }
 
-    pub(crate) fn close_advice(&self) -> &'static str {
+    pub fn close_advice(&self) -> &'static str {
         if self.replacing {
             "Closing stops processing. The saved summary and checked transcript stay. The first pass may have changed. Choose Process again… in the recording’s menu to repeat both text passes from the raw transcript."
         } else {
@@ -1323,7 +1326,7 @@ impl Job {
         }
     }
 
-    pub(crate) fn cancellation_advice(&self) -> &'static str {
+    pub fn cancellation_advice(&self) -> &'static str {
         if self.replacing {
             REPEAT_ADVICE
         } else {
@@ -1332,7 +1335,7 @@ impl Job {
     }
 
     /// Some service errors already carry this advice. Local errors and Codex do not.
-    pub(crate) fn failure_advice(&self, error: String) -> String {
+    pub fn failure_advice(&self, error: String) -> String {
         if self.replacing && !error.contains(REPEAT_ADVICE) {
             format!("{error} {REPEAT_ADVICE}")
         } else {

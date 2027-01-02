@@ -1,8 +1,8 @@
 //! What a tab shows, with its settings.
 use super::{Pin, Span};
-use crate::trackers::ActionRef;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use splat_campaign::trackers::ActionRef;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -78,13 +78,13 @@ impl Section {
     pub fn log() -> Self {
         Self {
             target: Target::ThisSession,
-            heading: crate::sessions::WHAT_HAPPENED.to_owned(),
+            heading: splat_content_ui::session_notes::WHAT_HAPPENED.to_owned(),
         }
     }
 
     /// Both show one heading of one note.
     pub fn same(&self, other: &Self) -> bool {
-        use crate::sessions::HeadingKey;
+        use splat_content_ui::note_draft::headings::HeadingKey;
         self.target == other.target
             && HeadingKey::of(&self.heading) == HeadingKey::of(&other.heading)
     }

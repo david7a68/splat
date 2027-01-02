@@ -10,7 +10,7 @@ use super::{
 };
 use crate::design::{self, SaveWord, Status, memo::Changed};
 use crate::processing::settings::{ProcessingSettings, SettingsLink};
-use crate::processing::{self, Job, Request};
+use crate::processing::{self, Job};
 use crate::recording::{Health, Recorder};
 use crate::saved_runs::SavedRuns;
 use crate::state_context::StateContext;

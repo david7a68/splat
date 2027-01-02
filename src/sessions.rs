@@ -733,8 +733,6 @@ pub fn path_name(path: &Path) -> String {
         .into_owned()
 }
 
-pub const WHAT_HAPPENED: &str = "What happened";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotShown {
     pub in_code: bool,
@@ -1495,34 +1493,6 @@ pub fn rename_links_in_file(path: &Path, old: &str, new: NewName<'_>) -> Result<
     }
     write_note_over(path, &text, &format!("{front}{renamed}"))?;
     Ok(true)
-}
-
-pub fn parts_of(text: &str) -> Vec<(String, String)> {
-    let is_time =
-        |time: &str| time.len() == 8 && time.as_bytes()[2] == b':' && time.as_bytes()[5] == b':';
-    let found = headings(text);
-    let starts: Vec<(usize, &str)> = found
-        .iter()
-        .filter(|heading| heading.level == 2)
-        .map(|heading| (heading.lines.start, &text[heading.text.clone()]))
-        .filter(|(_, time)| is_time(time))
-        .collect();
-    if starts.is_empty() {
-        return vec![(String::new(), text.to_owned())];
-    }
-    starts
-        .iter()
-        .enumerate()
-        .map(|(at, (start, time))| {
-            let from = if at == 0 { 0 } else { *start };
-            let to = starts.get(at + 1).map_or(text.len(), |next| next.0);
-            ((*time).to_owned(), text[from..to].to_owned())
-        })
-        .collect()
-}
-
-pub fn body_of(text: &str) -> &str {
-    split_note(text).map_or(text, |(_, body)| body)
 }
 
 #[derive(Clone, Copy, Debug, Default)]

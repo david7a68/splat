@@ -1,5 +1,6 @@
 //! The campaign's session folder, its notes and their links.
 use crate::content_workspace::{CampaignDocument, CampaignReadError};
+use crate::note_draft::headings::headings;
 use crate::note_editor::comments::Commented;
 use crate::persistence::Campaign;
 use serde_yaml_ng::Value;
@@ -18,10 +19,39 @@ use std::{
 };
 use uuid::Uuid;
 
+pub const WHAT_HAPPENED: &str = "What happened";
 pub const FOLDER_FIELD: &str = "splat_session_folder";
 pub const DEFAULT_FOLDER: &str = "Sessions";
 pub const TEMPLATES: &str = "Templates";
 pub const RECORDINGS: &str = "Recordings";
+
+pub fn parts_of(text: &str) -> Vec<(String, String)> {
+    let is_time =
+        |time: &str| time.len() == 8 && time.as_bytes()[2] == b':' && time.as_bytes()[5] == b':';
+    let found = headings(text);
+    let starts: Vec<(usize, &str)> = found
+        .iter()
+        .filter(|heading| heading.level == 2)
+        .map(|heading| (heading.lines.start, &text[heading.text.clone()]))
+        .filter(|(_, time)| is_time(time))
+        .collect();
+    if starts.is_empty() {
+        return vec![(String::new(), text.to_owned())];
+    }
+    starts
+        .iter()
+        .enumerate()
+        .map(|(at, (start, time))| {
+            let from = if at == 0 { 0 } else { *start };
+            let to = starts.get(at + 1).map_or(text.len(), |next| next.0);
+            ((*time).to_owned(), text[from..to].to_owned())
+        })
+        .collect()
+}
+
+pub fn body_of(text: &str) -> &str {
+    split_note(text).map_or(text, |(_, body)| body)
+}
 
 pub fn folder_setting(campaign: &Campaign) -> Result<String, String> {
     let document = CampaignDocument::load(campaign)?;

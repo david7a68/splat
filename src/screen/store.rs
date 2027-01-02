@@ -19,8 +19,8 @@ const PUT_BACK: &str = "put back";
 /// The object of a step that changes every grid.
 const ALL: &str = "*";
 
-#[cfg(test)]
-pub(crate) const ASKS_FOR_ITS_WAKE: &str = file!();
+#[cfg(feature = "test-support")]
+pub const ASKS_FOR_ITS_WAKE: &str = file!();
 
 #[derive(Default)]
 pub struct Follow(Option<Instant>);
@@ -38,13 +38,13 @@ impl Follow {
     }
 
     /// No check by the clock until something else asks for one.
-    #[cfg(test)]
-    pub(crate) fn hold(&mut self) {
+    #[cfg(feature = "test-support")]
+    pub fn hold(&mut self) {
         self.0 = Some(Instant::now() + Duration::from_secs(3600));
     }
 
-    #[cfg(test)]
-    pub(crate) fn go_to_its_wake(&mut self) -> bool {
+    #[cfg(feature = "test-support")]
+    pub fn go_to_its_wake(&mut self) -> bool {
         self.0.take().is_some()
     }
 }
@@ -183,11 +183,11 @@ impl New {
 }
 
 impl Screen {
-    pub(crate) fn grid(&self, id: &str) -> Option<&Arc<Grid>> {
+    pub fn grid(&self, id: &str) -> Option<&Arc<Grid>> {
         self.grids.iter().find(|grid| grid.id == id)
     }
 
-    pub(crate) fn named_grids(&self) -> impl Iterator<Item = (&Grid, String)> {
+    pub fn named_grids(&self) -> impl Iterator<Item = (&Grid, String)> {
         let mut names = std::collections::HashSet::new();
         let number = !self.grids.iter().all(|grid| names.insert(&grid.name));
         self.grids.iter().enumerate().map(move |(at, grid)| {
@@ -632,8 +632,8 @@ impl DmScreen {
         self.root.as_deref()
     }
 
-    #[cfg(test)]
-    pub(crate) fn follower_to_its_wake(&mut self) -> bool {
+    #[cfg(feature = "test-support")]
+    pub fn follower_to_its_wake(&mut self) -> bool {
         self.follow.go_to_its_wake()
     }
 

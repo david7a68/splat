@@ -216,11 +216,11 @@ enum Capture {
     Done,
     #[cfg(any(test, feature = "test-support"))]
     Simulated,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     Delayed(mpsc::Receiver<()>),
 }
 
-pub(crate) const EXTENSIONS: &[&str] = &[
+pub const EXTENSIONS: &[&str] = &[
     ".wav",
     ".transcript.md",
     ".summary.md",
@@ -292,19 +292,19 @@ impl RecordingFile {
     }
 }
 
-pub(crate) struct Restart {
+pub struct Restart {
     pub tool: Tool,
     pub input: Option<String>,
 }
 
-pub(crate) struct Finished {
+pub struct Finished {
     pub path: PathBuf,
     pub restart: Option<Restart>,
 }
 
 pub struct Recorder {
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) simulated_input: Option<String>,
+    pub simulated_input: Option<String>,
     capture: Capture,
     file: RecordingFile,
     health: Health,
@@ -388,7 +388,7 @@ impl Recorder {
         &self.file.private
     }
 
-    pub(crate) fn destination(&self) -> &Path {
+    pub fn destination(&self) -> &Path {
         &self.file.destination
     }
 
@@ -480,14 +480,14 @@ impl Recorder {
         matches!(&self.capture, Capture::Finishing { restart, .. } if restart.is_some())
     }
 
-    pub(crate) fn restart_after_stop(&mut self, next: Option<Restart>) {
+    pub fn restart_after_stop(&mut self, next: Option<Restart>) {
         if let Capture::Finishing { restart, .. } = &mut self.capture {
             *restart = next;
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn delay_stop(&mut self) -> mpsc::Sender<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn delay_stop(&mut self) -> mpsc::Sender<()> {
         assert!(matches!(self.capture, Capture::Simulated));
         let (tx, rx) = mpsc::channel();
         self.capture = Capture::Delayed(rx);
@@ -495,7 +495,7 @@ impl Recorder {
     }
 
     /// A slow child keeps its live row: nothing can process or remove a file that it still writes.
-    pub(crate) fn try_stop(&mut self) -> Option<Finished> {
+    pub fn try_stop(&mut self) -> Option<Finished> {
         self.finish(false)
     }
 
@@ -513,7 +513,7 @@ impl Recorder {
             Capture::Done => return None,
             #[cfg(any(test, feature = "test-support"))]
             Capture::Simulated => (None, None),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Capture::Delayed(rx) => {
                 let worker = std::thread::spawn(move || {
                     let _ = rx.recv_timeout(STOP_WAIT);

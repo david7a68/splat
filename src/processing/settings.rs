@@ -413,6 +413,15 @@ pub enum ServiceFocus {
     Mismatch(String),
 }
 
+/// Sessions supplies the recording. Settings pairs the saved services with their own keys.
+pub struct SessionInput {
+    pub campaign: Option<splat_campaign::campaign::CampaignFiles>,
+    pub recording: PathBuf,
+    pub context: String,
+    pub speech_hint: String,
+    pub replace: Option<super::Replace>,
+}
+
 pub enum RecordingDestination {
     Input,
     Processing(SettingsLink),
@@ -1307,8 +1316,28 @@ impl ProcessingSettings {
         Some(SettingsLink { words, repair })
     }
 
+    pub fn start(
+        &self,
+        ctx: &StateContext,
+        input: SessionInput,
+        plan: super::ProcessingPlan,
+    ) -> super::Job {
+        let request = Request {
+            campaign: input.campaign,
+            recording: input.recording,
+            config: self.in_use().clone(),
+            context: input.context,
+            speech_hint: input.speech_hint,
+            speech_key: None,
+            llm_key: None,
+            codex_program: "codex".into(),
+            replace: input.replace,
+        };
+        super::start(ctx, request, plan, self.key_loader(plan.audio))
+    }
+
     /// Takes the keys of the saved services now, and reads them on the worker.
-    pub(crate) fn key_loader(
+    fn key_loader(
         &self,
         plan: AudioPlan,
     ) -> impl FnOnce(&mut Request) -> Result<(), String> + Send + 'static + use<> {

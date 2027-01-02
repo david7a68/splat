@@ -239,7 +239,7 @@ fn parser_sentence(words: &str) -> String {
 }
 
 pub(super) fn sentence(words: &str) -> String {
-    let sentence = splat::content::stat_blocks::capital(words.trim());
+    let sentence = splat_content::content::stat_blocks::capital(words.trim());
     if sentence.ends_with(['.', '?', '!']) {
         sentence
     } else {

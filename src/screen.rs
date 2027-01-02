@@ -1,10 +1,16 @@
 //! The DM screen's data: tiles of tabs on named grids of 12 columns.
+#[path = "screen/file.rs"]
 mod file;
+#[path = "screen/kind.rs"]
 mod kind;
+#[path = "screen/pins.rs"]
 mod pins;
+#[path = "screen/settings.rs"]
 mod settings;
+#[path = "screen/store.rs"]
 mod store;
 #[cfg(test)]
+#[path = "screen/tests.rs"]
 mod tests;
 
 pub use crate::design::resolved;
@@ -14,11 +20,11 @@ pub use pins::{Found, Pin, resolve, resolve_at};
 use serde_json::{Map, Value};
 pub use settings::{Kept, RowHeight};
 use std::ops::Range;
-#[cfg(test)]
-pub(crate) use store::ASKS_FOR_ITS_WAKE;
-pub(crate) use store::Follow;
+#[cfg(feature = "test-support")]
+pub use store::ASKS_FOR_ITS_WAKE;
 pub use store::{
-    By, DmScreen, FILE, New, Selection, ShownGrid, TabKey, TileKey, Turned, Unreadable, View,
+    By, DmScreen, FILE, Follow, New, Selection, ShownGrid, TabKey, TileKey, Turned, Unreadable,
+    View,
 };
 
 pub const MIN_GRID_WIDTH: f32 = 720.0;
