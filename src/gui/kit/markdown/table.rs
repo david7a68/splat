@@ -93,16 +93,10 @@ fn buttons(row: usize, column: usize) -> Pixels {
     MIN_TARGET * (usize::from(row == 0) + usize::from(column == 0)) as f32
 }
 
-/// An insert button in a cell, or with a `strip` along the whole table, above its scroll bar.
-fn plus(
-    editor: &Editor,
-    recorder: &Recorder,
-    cell: Cell,
-    how: Insert,
-    strip: Option<Pixels>,
-) -> AnyElement {
+/// An insert button in a cell or along the whole table, above its scroll bar.
+fn plus(editor: &Editor, recorder: &Recorder, cell: Cell, how: Insert, whole: bool) -> AnyElement {
     let c = colors();
-    let (whole, down) = (strip.is_some(), how == Insert::Below);
+    let down = how == Insert::Below;
     let name = SharedString::from(match (whole, down) {
         (true, true) => "Add row".to_owned(),
         (true, false) => "Add column".to_owned(),
@@ -139,12 +133,12 @@ fn plus(
                 .invisible()
                 .group_hover(group, |style| style.visible())
         })
-        .when_some(strip, |button, bar| {
+        .when(whole, |button| {
             let button = button.bg(c.selected).absolute();
             if down {
-                button.bottom(bar).left_0().right(MIN_TARGET).w_auto()
+                button.bottom_0().left_0().right(MIN_TARGET).w_auto()
             } else {
-                button.right_0().top_0().bottom(MIN_TARGET + bar).h_auto()
+                button.right_0().top_0().bottom(MIN_TARGET).h_auto()
             }
         })
         .hover(move |style| style.bg(c.selected).text_color(c.text))
@@ -323,6 +317,9 @@ pub(super) fn draw(
         let open = active.map_or(px(0.0), |input| input + XS * 2.0 + HAIRLINE_WIDTH);
         laid.heights[row].max(open)
     };
+    let scroll = laid
+        .scrolls
+        .then(|| kit::scroll::sideways(draw.part(format!("table-{at}")), window, cx));
     let mut cell = |row: usize, position: usize| -> Div {
         let content = table.cell(row, position);
         let words = SharedString::from(table.text(row, position).to_owned());
@@ -386,7 +383,7 @@ pub(super) fn draw(
                         });
                     }))
             };
-            let insert = |how| plus(editor, recorder, cell, how, None);
+            let insert = |how| plus(editor, recorder, cell, how, false);
             return root
                 .when(position == 0, |root| root.child(insert(Insert::Below)))
                 .when(row == 0 && rectangular, |root| {
@@ -481,11 +478,7 @@ pub(super) fn draw(
             .children(matched(row).then(|| draw.grounds.under(c.selected, Pixels::ZERO)))
     };
     let rows = usize::from(laid.headless)..table.rows.len();
-    // The scroll bar has its own room below the last row.
-    let when = |on: bool, size: Pixels| if on { size } else { px(0.0) };
-    let bar = when(laid.scrolls, SCROLL_BAR_WIDTH + XS);
-    let body = if laid.scrolls {
-        let room = bar + when(editing.is_some(), MIN_TARGET);
+    let body = if let Some(scroll) = &scroll {
         let mut half = |columns: Range<usize>| {
             let header = match laid.headless {
                 true => div().into_any_element(),
@@ -495,13 +488,14 @@ pub(super) fn draw(
             let rows = v_flex()
                 .children(rows.collect::<Vec<_>>())
                 .into_any_element();
-            v_flex().pb(room).child(Pinned { header, rows })
+            v_flex().child(Pinned { header, rows })
         };
         let first = half(0..1)
             .flex_none()
             .border_r(HAIRLINE_WIDTH)
             .border_color(c.hairline);
-        let rest = kit::scroll::sideways(draw.part(format!("table-{at}")), half(1..count));
+        let moving = half(1..count);
+        let rest = scroll.columns(moving, window, cx);
         flex_row()
             .w_full()
             .child(first)
@@ -514,27 +508,132 @@ pub(super) fn draw(
         Some((editor, grid, recorder)) => {
             let strip = |row, column, how| {
                 let cell = grid.cell(row, column);
-                plus(editor, recorder, cell, how, Some(bar))
+                plus(editor, recorder, cell, how, true)
             };
             let right = rectangular.then(|| strip(0, count - 1, Insert::Right));
             div()
                 .group(TABLE_GROUP)
                 .relative()
                 .pr(MIN_TARGET)
+                .pb(MIN_TARGET)
                 .map(|table| match laid.scrolls {
                     true => table.w_full(),
-                    false => table.pb(MIN_TARGET).w(laid.width + MIN_TARGET),
+                    false => table.w(laid.width + MIN_TARGET),
                 })
                 .child(body)
                 .child(strip(grid.rows() - 1, 0, Insert::Below))
                 .children(right)
         }
     };
+    let body = match scroll {
+        None => body.into_any_element(),
+        Some(scroll) => WithLane {
+            body: div()
+                .w_full()
+                .pb(lane_height())
+                .child(body)
+                .into_any_element(),
+            scroll,
+            recorder: source.map(|(recorder, _)| recorder.clone()),
+        }
+        .into_any_element(),
+    };
     let hint = || kit::target(kit::secondary_text(MORE_COLUMNS), MORE_COLUMNS);
     v_flex()
         .when(laid.scrolls, |table| table.w_full().child(hint()))
         .child(body)
         .into_any_element()
+}
+
+fn lane_height() -> Pixels {
+    SCROLL_BAR_WIDTH + XS
+}
+
+/// The lane follows the bottom of the visible table. One clip keeps both halves,
+/// their headings and the editor’s insertion buttons out of it, also for hit testing.
+struct WithLane {
+    body: AnyElement,
+    scroll: kit::scroll::Sideways,
+    recorder: Option<Recorder>,
+}
+
+impl Element for WithLane {
+    type RequestLayoutState = ();
+    type PrepaintState = (ContentMask<Pixels>, Option<AnyElement>);
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.body.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let mut mask = window.content_mask();
+        let visible = bounds.intersect(&mask.bounds);
+        let top = visible.bottom() - lane_height();
+        mask.bounds.size.height = (top - mask.bounds.top()).max(px(0.));
+        window.with_content_mask(Some(mask), |window| self.body.prepaint(window, cx));
+        if visible.size.height < lane_height() || visible.is_empty() {
+            return (mask, None);
+        }
+        let lane = Bounds::new(
+            point(bounds.left(), top),
+            gpui::size(bounds.size.width, lane_height()),
+        );
+        if let Some(recorder) = &self.recorder {
+            recorder.presses.ignore(lane);
+        }
+        let mut bar = div()
+            .relative()
+            .size_full()
+            .child(select::field())
+            .child(div().h(HAIRLINE_WIDTH).bg(colors().hairline))
+            .child(self.scroll.bar(bounds.left()))
+            .into_any_element();
+        bar.prepaint_as_root(
+            lane.origin,
+            lane.size.map(gpui::AvailableSpace::Definite),
+            window,
+            cx,
+        );
+        (mask, Some(bar))
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        (mask, bar): &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_content_mask(Some(*mask), |window| self.body.paint(window, cx));
+        if let Some(bar) = bar {
+            bar.paint(window, cx);
+        }
+    }
 }
 
 struct Pinned {

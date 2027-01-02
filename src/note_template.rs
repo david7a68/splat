@@ -106,15 +106,28 @@ pub(crate) fn by_type(
     let sessions =
         crate::session_notes::FolderChoice::for_templates(&document, prior).current(campaign)?;
     let files = stored(&sessions, Some(campaign))?;
-    unique(files, |file| &file.path)
+    let template = unique(files, |file| &file.path)
         .remove(&template_name(kind))
-        .transpose()
+        .transpose()?;
+    if let Some(file) = &template
+        && let Ok(text) = &file.body
+    {
+        world_properties(&file.path, text)?;
+    }
+    Ok(template)
+}
+
+/// A readable template still has a name to show when its properties block creation.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Preview {
+    pub hint: String,
+    pub properties: Result<(), String>,
 }
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Hints {
     pub folder_error: Option<String>,
-    pub previews: imbl::OrdMap<String, Result<String, String>>,
+    pub previews: imbl::OrdMap<String, Result<Preview, String>>,
     /// Unreadable files and Splat entries belong to the campaign catalogue as well.
     /// Keep their identity by file, even when two files give the same preview.
     pub catalogue: imbl::OrdMap<PathBuf, Result<u64, String>>,
@@ -171,7 +184,10 @@ pub(crate) fn hints<'a>(
                     {
                         hint.push_str(" · World leaves {{number}} as written.");
                     }
-                    Ok(hint)
+                    Ok(Preview {
+                        hint,
+                        properties: world_properties(path, text),
+                    })
                 }
             });
             (name, hint)
@@ -384,8 +400,8 @@ fn named_words(name: &str, values: &Values<'_>) -> Option<String> {
     }
 }
 
-/// The text with `put` of its words in place of each name.
-fn with_names(text: &str, values: &Values<'_>, mut put: impl FnMut(String) -> String) -> String {
+/// Replace each name for which `put` supplies words.
+fn with_names(text: &str, mut put: impl FnMut(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find("{{") {
@@ -396,8 +412,8 @@ fn with_names(text: &str, values: &Values<'_>, mut put: impl FnMut(String) -> St
             rest = inner;
             continue;
         };
-        match named_words(inner[..end].trim(), values) {
-            Some(words) => out.push_str(&put(words)),
+        match put(inner[..end].trim()) {
+            Some(words) => out.push_str(&words),
             None => out.push_str(&rest[start..start + 2 + end + 2]),
         }
         rest = &inner[end + 2..];
@@ -408,7 +424,7 @@ fn with_names(text: &str, values: &Values<'_>, mut put: impl FnMut(String) -> St
 pub fn fill(template: &str, values: &Values<'_>) -> String {
     let front = crate::session_notes::split_note(template).map_or(0, |(front, _)| front.len());
     let (front, body) = template.split_at(front);
-    let as_is = |text| with_names(text, values, |words| words);
+    let as_is = |text| with_names(text, |name| named_words(name, values));
     let front = filled_front(front, values).unwrap_or_else(|| as_is(front));
     front + &as_is(body)
 }
@@ -418,10 +434,11 @@ pub fn fill(template: &str, values: &Values<'_>) -> String {
 /// types stands for each name first, so YAML says which value the name is in. `None`: not read.
 fn filled_front(front: &str, values: &Values<'_>) -> Option<String> {
     let mut names = Vec::new();
-    let mut text = with_names(front, values, |words| {
-        let letter = char::from_u32(0xF0000 + names.len() as u32).unwrap_or_default();
+    let mut text = with_names(front, |name| {
+        let words = named_words(name, values)?;
+        let letter = placeholder(names.len());
         names.push((letter, words));
-        letter.into()
+        Some(letter.into())
     });
     let read = |text: &str| match Properties::read(Some(text)) {
         Properties::Read(fields) => Some(Value::Mapping(fields)),
@@ -493,6 +510,48 @@ fn each_text(value: &mut Value, act: &mut impl FnMut(&mut Value, String)) {
     }
 }
 
+fn placeholder(at: usize) -> char {
+    char::from_u32(0xF0000 + at as u32).unwrap_or_default()
+}
+
+/// A placeholder is a value, even in an unquoted property. Check the structure
+/// before substitution. The write also checks the actual values in `note_from`.
+fn world_properties(path: &Path, text: &str) -> Result<(), String> {
+    let Some((front, _)) = crate::session_notes::split_note(text) else {
+        return Ok(());
+    };
+    let mut next = 0;
+    let front = with_names(front, |_| {
+        let letter = placeholder(next);
+        next += 1;
+        Some(letter.into())
+    });
+    check_properties(
+        &Properties::read(Some(&front)),
+        &format!(" {}", file_name(path)),
+    )
+}
+
+fn check_properties(read: &Properties, named: &str) -> Result<(), String> {
+    match read {
+        Properties::Unread { .. } => Err(format!(
+            "The template{named} has properties that Splat cannot read. Fix them in Obsidian."
+        )),
+        Properties::None => Ok(()),
+        Properties::Read(fields) => {
+            let mut held = splat::content::IDENTITY_FIELDS.to_vec();
+            held.retain(|field| fields.contains_key(*field));
+            if held.is_empty() {
+                return Ok(());
+            }
+            Err(format!(
+                "The template{named} is a copy of a note: it has {}. Nothing was created. Delete those properties from the template in Obsidian, then try again.",
+                held.join(", ")
+            ))
+        }
+    }
+}
+
 pub fn note_from(filled: &str, own: &Mapping, name: &str) -> Result<String, String> {
     let Some((front, _)) = crate::session_notes::split_note(filled) else {
         let yaml = splat::content::yaml::words(own)?;
@@ -504,17 +563,7 @@ pub fn note_from(filled: &str, own: &Mapping, name: &str) -> Result<String, Stri
         format!(" {name}")
     };
     let read = Properties::read(Some(front));
-    if let Properties::Read(fields) = &read {
-        // A copy of a note holds its identity: the new note would be a second copy of it.
-        let mut held = splat::content::IDENTITY_FIELDS.to_vec();
-        held.retain(|field| fields.contains_key(*field));
-        if !held.is_empty() {
-            return Err(format!(
-                "The template{named} is a copy of a note: it has {}. Nothing was created. Delete those properties from the template in Obsidian, then try again.",
-                held.join(", ")
-            ));
-        }
-    }
+    check_properties(&read, &named)?;
     let changes: Vec<(&str, Option<Value>)> = own
         .iter()
         .filter_map(|(key, value)| Some((key.as_str()?, Some(value.clone()))))

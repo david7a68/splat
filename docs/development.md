@@ -565,6 +565,9 @@ window to clear the samples. You can leave Splat running.
   Type `96` and press Tab to reach **Clear search**. Ctrl+Z removes the search words and puts
   the keyboard back in **Find a session**. Ctrl+Shift+Z restores the words.
 
+At the end of **Controls**, drag the bar under the route table to see **Night watch**.
+The day stays in view. Scroll down a few rows and drag back. The bar stays at the bottom of the visible rows.
+
 The gallery uses the plain text editor. In the Session page tests, `notebook_layout` shows both
 editors with Ctrl+H and the party bar. The replacement buttons wait for a match.
 `discarded_npc_layout` shows the table size example after `/` and the Save NPC key after `/gen`.

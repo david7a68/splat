@@ -3908,6 +3908,20 @@ fn tables_by_the_mouse() {
     let next = bench.text_bounds(|s| s == "Next").unwrap();
     let west = bench.text_bounds(|s| s == "West").unwrap();
     assert!(next.top() == west.top() && caret.bottom() <= next.top());
+
+    // Dragging below the visible rows must not open or select the cell there.
+    let row = "| Dusk | North | East | South | West | Gate | Tower | Bridge |\n";
+    let long = format!(
+        "Tonight\n\n| Watch | North guard | East guard | South guard | West guard | Gate guard | Tower guard | Bridge guard |\n|---|---|---|---|---|---|---|---|\n{}",
+        row.repeat(40)
+    );
+    bench.set(&format!("‸{long}"));
+    let column = bench.inspect(|cx| bench.note.scroll(cx));
+    let before = bench.marked();
+    crate::gui::pages::reader::tests::drag_table(&mut bench, &column, "Bridge guard");
+    assert_eq!(bench.cell(), None);
+    assert_eq!(bench.marked(), before);
+    bench.capture_step("note-table-last-column");
 }
 
 #[test]

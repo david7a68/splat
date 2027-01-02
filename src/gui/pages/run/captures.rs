@@ -1579,7 +1579,7 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
         let daily = format!("2/Day Each: {knife}\n\n{will}");
         let source = source.replace(&format!("{will}{knife}, "), &daily);
         let entry = splat::content::Entry::parse(&path, &source).unwrap();
-        run.add_entry_to_fight(Arc::new(entry), None).unwrap();
+        run.add_entry_to_fight(Arc::new(entry), None, None).unwrap();
         run.rows().len() - 1
     };
     let [mage, twin, lich] = on_run(&mut shell, |run| {
@@ -1779,7 +1779,7 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     on_run(&mut shell, |run| {
         let mut entry = (*run.rows()[wolf].definition).clone();
         entry.body = "## Actions\n\nGaze (Recharge 5–6). Wisdom Saving Throw: DC 14.\n\n## Legendary Actions\n\nLegendary Action Uses: 4.\n\nGaze (Costs 2 Actions). Wisdom Saving Throw: DC 17.".into();
-        run.add_entry_to_fight(Arc::new(entry), None).unwrap();
+        run.add_entry_to_fight(Arc::new(entry), None, None).unwrap();
         run.select(run.rows().len() - 1);
     });
     shell.scroll_into_view(Query::under(
@@ -1807,7 +1807,7 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
             "## Legendary Actions\n\nLegendary Action Uses: 4.\n\nClaw (Costs 2 Actions). {claw}"
         )
         .into();
-        run.add_entry_to_fight(Arc::new(entry), None).unwrap();
+        run.add_entry_to_fight(Arc::new(entry), None, None).unwrap();
         let last = run.rows().len() - 1;
         run.select(last);
         last
@@ -1849,7 +1849,7 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
         entry.body = format!(
             "## Actions\n\nGaze (Recharge 5–6). {save}\n\n## Legendary Actions\n\nLegendary Action Uses: 4.\n\nGaze (Costs 2 Actions). {save}"
         ).into();
-        run.add_entry_to_fight(Arc::new(entry), None).unwrap();
+        run.add_entry_to_fight(Arc::new(entry), None, None).unwrap();
         let last = run.rows().len() - 1;
         run.select(last);
         last
@@ -1885,7 +1885,7 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     let claw = on_run(&mut shell, |run| {
         let mut entry = (*run.rows()[wolf].definition).clone();
         entry.body = "## Actions\n\nClaw. Melee Attack Roll: +4. Hit: 3 (1d6) Slashing damage.\n\n## Bonus Actions\n\nClaw (3/Day). Melee Attack Roll: +4. Hit: 7 (2d6) Slashing damage.".into();
-        run.add_entry_to_fight(Arc::new(entry), None).unwrap();
+        run.add_entry_to_fight(Arc::new(entry), None, None).unwrap();
         let last = run.rows().len() - 1;
         run.select(last);
         last
@@ -1902,7 +1902,7 @@ fn a_spellbook_spends_rolls_and_targets_from_the_card() {
     on_run(&mut shell, |run| {
         let mut entry = (*run.rows()[wolf].definition).clone();
         entry.body = "## Actions\n\nGaze (3/Day). Wisdom Saving Throw: DC 14.\n\nGaze (3/Day). Wisdom Saving Throw: DC 17.".into();
-        run.add_entry_to_fight(Arc::new(entry), None).unwrap();
+        run.add_entry_to_fight(Arc::new(entry), None, None).unwrap();
         run.select(run.rows().len() - 1);
     });
     for dc in [14, 17] {

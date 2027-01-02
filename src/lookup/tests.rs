@@ -1228,8 +1228,26 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let malformed = ContentIndex::load(&modules, Some(&campaign)).unwrap();
     assert!(malformed.template_hints.previews["npc"].is_ok());
     assert_eq!(faults(&malformed), [(true, true); 2]);
+    let preview_npc = |index: &ContentIndex| world::npc_destination(index, "Rowan");
+    let problem = preview_npc(&malformed).unwrap_err();
+    assert!(problem.contains("NPC.md") && problem.contains("properties"));
+    // A Save from an older preview sees the same fault even before the next scan.
+    let stale = world::create_placed(
+        &campaign,
+        Some(&repaired),
+        None,
+        "Rowan",
+        &world::WorldType::NPC,
+        "",
+    );
+    let mut refusal = stale.err();
+    assert!(matches!(&refusal, Some(world::CreateError::Template(_, why)) if why == &problem));
+    assert!(world::destination(&malformed, "Tower", &world::WorldType::LOCATION).is_ok());
     std::fs::write(dir.path().join(template), "## Their secret\n").unwrap();
     let fixed = malformed.followed(&templates).unwrap();
+    world::CreateError::follow(&mut refusal, &fixed);
+    assert!(refusal.is_none());
+    assert!(preview_npc(&fixed).is_ok());
     assert_eq!(
         faults(&fixed),
         [(false, false), (true, true)],
@@ -1251,11 +1269,22 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     put(dir.path(), "Campaign.md", &text);
     let external = ContentIndex::load(&modules, Some(&campaign)).unwrap();
     assert!(external.template_hints.previews["npc"].is_err());
-    std::fs::write(file, "## The quay\n").unwrap();
+    std::fs::write(&file, "## The quay\n").unwrap();
     let followed = external.followed(&templates).unwrap();
     assert!(followed.template_hints.previews["npc"].is_ok());
     assert_eq!(followed.last_full_read, external.last_full_read);
     assert_eq!(followed.errors, external.errors);
+    std::fs::write(&file, "---\nsplat_id: copied\n---\n").unwrap();
+    let copied = followed.followed(&templates).unwrap();
+    assert!(preview_npc(&copied).unwrap_err().contains("splat_id"));
+    std::fs::write(
+        &file,
+        "---\nowner: {{title}}, {{campaign}}\n---\n## The quay\n",
+    )
+    .unwrap();
+    let usable = copied.followed(&templates).unwrap();
+    assert!(preview_npc(&usable).is_ok());
+    assert_eq!(usable.last_full_read, followed.last_full_read);
 
     // Losing the configured folder is not the same as having no template for this type.
     let parked = tempfile::tempdir().unwrap();

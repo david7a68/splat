@@ -213,7 +213,7 @@ pub(super) fn values(
             if picking == Some(key) {
                 let finding = host.reader(root).finding_lost == Some(key);
                 let now = (now, finding);
-                picker_of(host, item, index, key, now, (shown, button), cx)
+                picker_of(host, item, index, key, now, (shown, button), (window, cx))
             } else {
                 let list = !crate::world::link_values(&item.entry, key).is_empty();
                 let button = match list {
@@ -328,6 +328,7 @@ pub(super) fn fight(
     host: Host,
     item: &Item,
     index: &ContentIndex,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     if !crate::world::fights(&item.entry) {
@@ -347,7 +348,7 @@ pub(super) fn fight(
     }
     let form = reader.join_form(id).cloned()?;
     reader.adding.as_mut()?.open_search = false;
-    Some(join_form(root, host, item, index, form, cx).into_any_element())
+    Some(join_form(root, host, item, index, form, window, cx).into_any_element())
 }
 
 /// The usual words of a value in a menu, with the field for others, and Clear while it has one.
@@ -649,6 +650,20 @@ fn place_chooser(
     column.children(choices.collect::<Vec<_>>())
 }
 
+/// Keep the short list below the field when it fits in a compact window.
+/// In taller windows let the list use the free height on the larger side.
+fn stat_blocks(
+    picker: kit::Picker<SplatRoot, ValueChoices>,
+    window: &Window,
+) -> kit::Picker<SplatRoot, ValueChoices> {
+    let picker = picker.search_name("Find a stat block");
+    if window.viewport_size().height > px(crate::gui::WINDOW_SIZE.1) {
+        picker.wide_rows(theme::PANEL_MIN_WIDTH)
+    } else {
+        picker
+    }
+}
+
 /// The value with the search for another one, which lies under it.
 fn picker_of(
     host: Host,
@@ -657,7 +672,7 @@ fn picker_of(
     key: &'static str,
     (now, finding): (Option<usize>, bool),
     (shown, button): (AnyElement, kit::Button),
-    cx: &mut Context<SplatRoot>,
+    (window, cx): (&Window, &mut Context<SplatRoot>),
 ) -> AnyElement {
     let id = item.entry.id;
     let value = crate::world::linked_value(item, index, key);
@@ -675,14 +690,16 @@ fn picker_of(
         "in" | "connected_locations" | "territory" | "relevant_locations" => "Find a location",
         "home" => "Find a home base",
         "part_of" => "Find an organization",
-        "creature" => "Find a stat block",
         _ => "Find a note",
     };
     let choices = ValueChoices::new(key, leave_out).creating(host);
     let mut part = kit::Picker::new(picker_id(host, key), label, choices, cx)
         .on_value(shown, button)
-        .search_name(search)
         .initial_search(lost);
+    part = match key {
+        "creature" => stat_blocks(part, window),
+        _ => part.search_name(search),
+    };
     if let Some(at) = now {
         let item = &index.items[at];
         part = part.chosen(item.name_with_file(), Some(item.entry.id));
@@ -917,6 +934,7 @@ fn join_form(
     item: &Item,
     index: &ContentIndex,
     form: Adding,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let id = item.entry.id;
@@ -933,11 +951,11 @@ fn join_form(
     let stat_block = form.stat_block.and_then(|id| index.position(id));
     let creatures = ValueChoices::new("creature", []);
     let picker = host.id(("world-join-stat", number));
-    let mut picker = kit::Picker::new(picker, "Stat block", creatures, cx)
+    let picker = kit::Picker::new(picker, "Stat block", creatures, cx)
         .open_search(form.open_search)
         .placeholder("Choose a stat block")
-        .search_heading(format!("Stat block for {}", item.entry.name))
-        .search_name("Find a stat block");
+        .search_heading(format!("Stat block for {}", item.entry.name));
+    let mut picker = stat_blocks(picker, window);
     if let Some(at) = stat_block {
         let chosen = &index.items[at];
         let source = chosen.file_clue.as_deref().unwrap_or(&chosen.owner);

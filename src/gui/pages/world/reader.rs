@@ -626,7 +626,7 @@ pub(crate) fn render_reader(
     } else {
         (top, false)
     };
-    let top = top.children(values::fight(root, host, item, index, cx));
+    let top = top.children(values::fight(root, host, item, index, window, cx));
     let top = kit::flex_row().items_start().gap(theme::M).child(top);
     let top = kit::v_flex()
         .w_full()

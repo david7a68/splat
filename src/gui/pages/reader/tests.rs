@@ -656,6 +656,24 @@ fn a_figure_opens_full_size() {
     assert_eq!(button.size, gpui::size(MIN_TARGET, px(32.)));
 }
 
+/// Drag at the visible foot, before the bottom of the table comes into view.
+pub(crate) fn drag_table(shell: &mut Shell, column: &ScrollHandle, last: &str) {
+    use crate::gui::theme::SCROLL_BAR_WIDTH;
+    shell.settle();
+    let bottom = column.bounds().bottom();
+    let offset = column.offset();
+    let columns = shell.expect_bounds("Table columns", "the moving half of the table");
+    assert!(columns.top() < bottom - MIN_TARGET && columns.bottom() > bottom);
+    assert!(!shell.shows_text(last), "{last} already in view");
+    let y = bottom - SCROLL_BAR_WIDTH / 2.;
+    shell.drag(point(columns.left() + S, y), point(columns.right(), y));
+    shell.settle();
+    shell.expect_words(last);
+    assert_eq!(column.offset(), offset, "dragging the bar keeps the row");
+    let (_, clip) = kit::probe::find_in_view("Table columns").unwrap();
+    assert!(clip.bottom() <= bottom - SCROLL_BAR_WIDTH);
+}
+
 #[test]
 fn reader_tables() {
     const TABLE: &str = "| [Level](https://example.org/level) | Proficiency Bonus | Features | Cantrips | Prepared Spells | 1st | 2nd | 3rd | 4th | 5th | 6th | 7th | 8th | 9th |\n\
@@ -697,8 +715,26 @@ fn reader_tables() {
         if !scrolls {
             continue;
         }
+        let fixed = line(&mut shell, "Level");
+        drag_table(&mut shell, &column, "9th");
+        assert_eq!(line(&mut shell, "Level"), fixed);
+        let bottom = column.bounds().bottom() - crate::gui::theme::SCROLL_BAR_WIDTH;
+        for cell in ["5", "Ninth-slot"] {
+            let last = shell
+                .texts()
+                .into_iter()
+                .filter(|(text, _)| text == cell)
+                .map(|(_, at)| at.bottom())
+                .max()
+                .unwrap();
+            assert!(
+                last <= bottom && last > bottom - px(60.),
+                "{cell}: {last:?}"
+            );
+        }
         // The wheel moves the note and the headings stay. Shift+wheel moves the table only.
         let at = column.bounds().center();
+        shift_wheel(&mut shell, at, 1000.);
         wheel(&mut shell, at, -6.);
         let down = column.offset().y;
         let level = line(&mut shell, "Level");
