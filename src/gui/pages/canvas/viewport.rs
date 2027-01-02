@@ -1,5 +1,4 @@
 //! The scrolling plane of a canvas and its cards.
-mod align;
 mod arrows;
 mod geometry;
 
@@ -10,26 +9,21 @@ use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::{Chord, key_table};
 use crate::gui::theme::{self, Density, S, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use align::Neighbours;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Pixels, Point, ScrollHandle, Stateful, StatefulInteractiveElement, Styled,
     Window, div, point, px,
 };
+use splat_canvas_layout::{
+    ARROW_GAP, Axes, GAP, Slide,
+    align::{self, Neighbours},
+    neighbour, resized,
+};
+pub(super) use splat_canvas_layout::{CARD_HEIGHT, CARD_MOST, CARD_WIDTH, PICKER};
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
-
-pub(super) const CARD_WIDTH: i32 = 276;
-pub(super) const CARD_HEIGHT: i32 = 280;
-/// A new card takes the height of its words, up to this.
-pub(super) const CARD_MOST: i32 = 400;
-/// The room of the search for a note.
-pub(super) const PICKER: (i32, i32) = (CARD_WIDTH, CARD_HEIGHT);
-const GAP: i32 = 36;
-/// The space at the left of a new card, when it is free: the words of an arrow have room in it.
-const ARROW_GAP: i32 = 120;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -601,69 +595,10 @@ impl State {
     }
 }
 
-fn neighbour(board: &Board, id: &str, direction: &str) -> Option<String> {
-    let centre = |card: &Card| {
-        let twice = |at: i32, size: i32| i64::from(at) * 2 + i64::from(size);
-        (twice(card.x, card.width), twice(card.y, card.height))
-    };
-    let (x, y) = centre(board.card(id)?);
-    let others = board.cards().iter().filter(|card| card.id != id);
-    let distances = others.filter_map(|card| {
-        let (cx, cy) = centre(card);
-        let (dx, dy) = (cx - x, cy - y);
-        let (along, across) = match direction {
-            "left" => (-dx, dy.abs()),
-            "right" => (dx, dy.abs()),
-            "up" => (-dy, dx.abs()),
-            "down" => (dy, dx.abs()),
-            _ => return None,
-        };
-        let ahead = along > 0;
-        ahead.then_some(((across > along, along + across, across), &card.id))
-    });
-    let nearest = distances.min_by_key(|(distance, _)| *distance);
-    nearest.map(|(_, id)| id.clone())
-}
-
-#[derive(Clone, Copy)]
-struct Slide<'a> {
-    lead: &'a Card,
-    group: Option<&'a super::Selection>,
-    dx: i32,
-    dy: i32,
-}
-
-impl<'a> Slide<'a> {
-    fn new(root: &'a SplatRoot, drag: &'a Drag, (x, y): (i32, i32)) -> Option<Self> {
-        let start = super::board(root)?.card(&drag.id)?;
-        Some(Self {
-            lead: start,
-            group: super::selection(root).filter(|s| s.contains(&drag.id)),
-            dx: x.saturating_sub(start.x),
-            dy: y.saturating_sub(start.y),
-        })
-    }
-
-    /// The frame around all the cards that move, before they move, with `of` as the frame of each.
-    /// A group has its cards inside it.
-    fn around(&self, board: &Board, of: impl Fn(Frame) -> Frame) -> Frame {
-        let selected = self.group.into_iter().flat_map(super::Selection::ids);
-        let cards = selected.filter_map(|id| board.card(id));
-        let around = Frame::around(cards.map(|card| of(card.frame())));
-        around.unwrap_or_else(|| of(self.lead.frame()))
-    }
-
-    fn position(&self, card: &Card) -> Option<(i32, i32)> {
-        let moves = card.id == self.lead.id
-            || self.group.is_some_and(|s| s.contains(&card.id))
-            || self.lead.holds(card);
-        moves.then(|| {
-            (
-                card.x.saturating_add(self.dx),
-                card.y.saturating_add(self.dy),
-            )
-        })
-    }
+fn slide<'a>(root: &'a SplatRoot, drag: &Drag, to: (i32, i32)) -> Option<Slide<'a>> {
+    let start = super::board(root)?.card(&drag.id)?;
+    let selected = super::selection(root).map(super::Selection::cards);
+    Some(Slide::new(start, selected, to))
 }
 
 /// Ctrl puts a card or an edge exactly where the pointer is.
@@ -759,7 +694,7 @@ fn landing(
     }
     // A change of the file ends the drag, so nothing shows where the card would go.
     let live = drag.revision == tab.board.revision();
-    let slide = Slide::new(root, drag, to).filter(|_| live && snaps(window, cx));
+    let slide = slide(root, drag, to).filter(|_| live && snaps(window, cx));
     let Some(slide) = slide else {
         return Some((to, Vec::new()));
     };
@@ -767,53 +702,12 @@ fn landing(
     (lead.x, lead.y) = to;
     let stays = copies(window);
     let near = neighbours(root, &lead, |card| !stays && slide.position(card).is_some());
-    let around = slide.around(&tab.board, |frame| frame);
-    let drawn = slide.around(&tab.board, |frame| near.drawn(frame));
-    let around = near.held(around, drawn);
-    let frame = |to: (i32, i32)| align::Held {
-        frame: Frame {
-            x: around.frame.x.saturating_add(to.0.saturating_sub(card.x)),
-            y: around.frame.y.saturating_add(to.1.saturating_sub(card.y)),
-            ..around.frame
-        },
-        ..around
-    };
-    let held = to;
-    let across = |y| match free[0] {
-        true => held
-            .0
-            .saturating_add(near.snap_all(frame((held.0, y)), false)),
-        false => held.0,
-    };
-    let down = |x| match free[1] {
-        true => held
-            .1
-            .saturating_add(near.snap_all(frame((x, held.1)), true)),
-        false => held.1,
-    };
-    // A snap on one axis can take the card out of the row that gave the snap on the other one.
-    let mut x = across(held.1);
-    let mut settled = None;
-    for _ in 0..4 {
-        let y = down(x);
-        let again = across(y);
-        if again == x {
-            settled = Some((x, y));
-            break;
-        }
-        x = again;
-    }
-    to = settled.unwrap_or_else(|| (across(held.1), held.1));
-    (lead.x, lead.y) = to;
+    let (at, guides) = near.landing(&tab.board, slide, to, free);
+    (lead.x, lead.y) = at;
     if covered(root, &lead) {
-        return Some((held, Vec::new()));
+        return Some((to, Vec::new()));
     }
-    let axes = [false, true]
-        .into_iter()
-        .zip(free)
-        .filter(|(_, free)| *free);
-    let guides = axes.flat_map(|(down, _)| near.guides(frame(to), down));
-    Some((to, guides.collect()))
+    Some((at, guides))
 }
 
 fn place(root: &mut SplatRoot, drag: &Drag, to: (i32, i32), copies: bool) {
@@ -830,7 +724,7 @@ fn place(root: &mut SplatRoot, drag: &Drag, to: (i32, i32), copies: bool) {
     } else if matches!(root.pages.canvas.mode, Mode::Search(..)) {
         root.pages.canvas.reset();
     }
-    let Some(slide) = Slide::new(root, drag, to) else {
+    let Some(slide) = slide(root, drag, to) else {
         return;
     };
     if copies {
@@ -866,33 +760,6 @@ struct Grip {
     index: usize,
     start: Point<Pixels>,
     axes: Axes,
-}
-
-/// The edges that move: -1 is the left or the top one, 1 the right or the bottom one. A corner
-/// moves two.
-type Axes = (i32, i32);
-
-/// The other edges stay where they are.
-fn resized(card: &Card, axes: Axes, dx: i32, dy: i32) -> Frame {
-    let change = |at: i32, old: i32, axis: i32, by: i32, min: i32| {
-        let new = old
-            .saturating_add(by.saturating_mul(axis))
-            .max(old.min(min));
-        let at = if axis < 0 {
-            at.saturating_add(old - new)
-        } else {
-            at
-        };
-        (at, new)
-    };
-    let (x, width) = change(card.x, card.width, axes.0, dx, 120);
-    let (y, height) = change(card.y, card.height, axes.1, dy, 60);
-    Frame {
-        x,
-        y,
-        width,
-        height,
-    }
 }
 
 /// The selected cards that this card is one of, or the card alone, each changed by as much.
@@ -947,29 +814,13 @@ impl Grip {
             return Some((card, (0, 0), Vec::new()));
         }
         let by = moved.map(|v| (f32::from(v) / tab.view.scale()).round() as i32);
-        let mut by = (by.x, by.y);
-        let mut guides = Vec::new();
-        if snaps {
+        let by = (by.x, by.y);
+        let (by, guides) = if snaps {
             let near = neighbours(root, card, |other| tab.moves_with(&card.id, &other.id));
-            let axis = |down| if down { self.axes.1 } else { self.axes.0 };
-            let frame = |by: (i32, i32)| resized(card, self.axes, by.0, by.1);
-            let edge = |by, down| near.edge(frame(by), down, axis(down));
-            // A snap must not make the card so small that its edge is no longer where it is drawn.
-            let snapped = |by: (i32, i32), down| {
-                let more = near.snap(edge(by, down), down);
-                let to = match down {
-                    true => (by.0, by.1.saturating_add(more)),
-                    false => (by.0.saturating_add(more), by.1),
-                };
-                edge(to, down).map_or(by, |_| to)
-            };
-            by = snapped(snapped(by, false), true);
-            let frame = frame(by);
-            for down in [false, true] {
-                let edge = near.edge(frame, down, axis(down));
-                guides.extend(edge.and_then(|edge| near.guide(frame, down, edge)));
-            }
-        }
+            near.resize(card, self.axes, by)
+        } else {
+            (by, Vec::new())
+        };
         Some((card, by, guides))
     }
 
@@ -3015,7 +2866,7 @@ pub(super) fn render(
     let front = moving.as_ref().map(|(drag, _)| drag.id.as_str()).or(front);
     let slide = moving
         .as_ref()
-        .and_then(|(drag, to)| Slide::new(root, drag, *to));
+        .and_then(|(drag, to)| slide(root, drag, *to));
     // The cards stay, and frames show where their copies land.
     let copied = slide.filter(|_| cx.has_active_drag() && copies(window));
     let slide = slide.filter(|_| copied.is_none());

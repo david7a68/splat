@@ -25,6 +25,7 @@ default-members = [
     "crates/content",
     "src/campaign_packages",
     "src/canvas",
+    "src/canvas_layout",
     "src/content_ui",
     "src/design",
     "src/encounters_ui",
@@ -53,6 +54,7 @@ splat-screen = { path = "src/screen" }
 splat-gui-kit = { path = "src/gui_kit" }
 splat-entry-view = { path = "src/entry_view" }
 splat-canvas = { path = "src/canvas" }
+splat-canvas-layout = { path = "src/canvas_layout" }
 splat-note-editor = { path = "src/note_editor" }
 splat-party = { path = "src/party_support" }
 splat-party-page = { path = "src/party_page" }
@@ -140,6 +142,9 @@ opt-level = "s"
 [profile.release.package.splat-canvas]
 opt-level = "s"
 
+[profile.release.package.splat-canvas-layout]
+opt-level = "s"
+
 [profile.release.package.splat-note-editor]
 opt-level = "s"
 
@@ -195,6 +200,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.test.package.splat-canvas]
+opt-level = 2
+
+[profile.test.package.splat-canvas-layout]
 opt-level = 2
 
 [profile.test.package.splat-note-editor]

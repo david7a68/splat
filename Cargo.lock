@@ -6690,6 +6690,7 @@ dependencies = [
  "splat-campaign",
  "splat-campaign-packages",
  "splat-canvas",
+ "splat-canvas-layout",
  "splat-character",
  "splat-combat",
  "splat-content",
@@ -6765,6 +6766,13 @@ dependencies = [
  "splat-content-ui",
  "tempfile",
  "uuid",
+]
+
+[[package]]
+name = "splat-canvas-layout"
+version = "0.1.0"
+dependencies = [
+ "splat-canvas",
 ]
 
 [[package]]
