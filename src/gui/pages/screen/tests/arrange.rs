@@ -291,10 +291,33 @@ fn an_entry_can_be_added_a_second_time() {
     );
     assert_eq!(place_of(&mut shell, &pins[1].0), Some(pins[1].1));
     shell.press("ctrl-shift-z");
-    shell.expect_tile_focus(&pins[0].0, "Redo returns to the older pin");
-    let restored = tile_box(&mut shell, &pins[0].0);
-    let bar = shell.expect_unclipped("Window results");
-    assert!(!bar.intersects(&restored), "{bar:?} covers {restored:?}");
+    // Keep the same three pins. Automatic placement depends on the window size.
+    let tile = format!("id:screen-tile-table-{}-box", pins[0].0);
+    let check = |shell: &mut Shell| {
+        shell.expect_tile_focus(&pins[0].0, "Redo returns to the older pin");
+        let restored = shell.expect_unclipped(&tile);
+        let bar = shell.expect_unclipped("Window results");
+        assert!(!bar.intersects(&restored), "{bar:?} covers {restored:?}");
+        shell.capture_layout("screen-arrange-twice__redo");
+        restored.size
+    };
+    let compact = check(&mut shell);
+    let [minimum, desktop, narrow, full, tall] = [
+        crate::gui::WINDOW_MIN_SIZE,
+        SIZES[1],
+        SIZES[0],
+        (3840., 2160.),
+        (1920., 2160.),
+    ]
+    .map(|(width, height)| {
+        shell.resize(width, height);
+        check(&mut shell)
+    });
+    assert!(narrow.width < desktop.width && desktop.width < full.width);
+    assert!(minimum.height < narrow.height && desktop.height < tall.height);
+    assert!(compact.width < desktop.width && compact.height < desktop.height);
+    let (width, height) = crate::gui::WINDOW_SIZE;
+    shell.resize(width, height);
     shell
         .screen_file()
         .expect_bytes(file.as_bytes(), "Redo restores both distinct pins");

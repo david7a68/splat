@@ -761,7 +761,12 @@ fn an_entry_search_pins_once_and_undo_gives_the_bytes_back() {
 
 #[test]
 fn a_disputed_pin_names_both_folders_in_play_arrange_and_the_map() {
-    let mut shell = world("screen-disputed-pin", SIZES[1]);
+    disputed_pin(SIZES[1]);
+    disputed_pin(crate::gui::WINDOW_MIN_SIZE);
+}
+
+fn disputed_pin(size: (f32, f32)) {
+    let mut shell = world("screen-disputed-pin", size);
     let folder = shell.campaign().path;
     let creature = crate::library::note_text("Wayglass", "creature", None);
     for side in ["East", "West"] {
@@ -786,6 +791,15 @@ fn a_disputed_pin_names_both_folders_in_play_arrange_and_the_map() {
     shell.press("alt-1");
     shell.expect_unclipped("Open in Lookup");
     let saved = shell.screen_file().read().unwrap();
+    // A second copy arrives after the DM picked a destination for the first.
+    shell.screen_reader();
+    shell.press("ctrl-k");
+    shell.type_text("Wayglass");
+    shell.right_click("id:lookup-result-0");
+    shell.click(Query::menu("Pin to DM screen…"));
+    shell.expect_words("Pin “Wayglass” to");
+    let destination = "Add tab to Lookup";
+    shell.click(destination);
     fs::write(
         folder.join("West/Wayglass.md"),
         format!("{creature}\nOther numbers.\n"),
@@ -796,10 +810,21 @@ fn a_disputed_pin_names_both_folders_in_play_arrange_and_the_map() {
     for path in ["East/Wayglass.md", "West/Wayglass.md"] {
         assert!(why.contains(path), "{why}");
     }
+    shell.press("enter");
+    shell.expect_unclipped(Query::under("pin-map", &why));
+    shell.expect_unclipped("Try again");
+    shell.expect_words(destination);
+    let selected = shell.accessible("Button", destination);
+    assert_eq!(selected["selected"], true);
+    assert_eq!(selected["description"], why);
+    shell.capture_step("screen-disputed-pin__map");
+    shell.press("escape");
     shell.expect_unclipped("Replace entry");
     shell.expect_tile_text("pins", &why, "the same warning in Play");
+    shell.capture_step("screen-disputed-pin__play");
     shell.click("Arrange");
     shell.expect_tile_text("pins", &why, "the same warning in Arrange");
+    shell.capture_step("screen-disputed-pin__arrange");
     shell
         .screen_file()
         .expect_bytes(&saved, "neither file replaced the pin");
