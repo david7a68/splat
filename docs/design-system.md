@@ -2244,8 +2244,11 @@ no `Edit`. The tools that do not fit go to More. The state line names the owner 
 with the entry (`Chosen for this campaign`, `Required by this campaign`, `Not chosen`), then the path, `Edit
 in Obsidian` and `Show file`. A file that is gone shows its path with no link. `Choose for this campaign`
 saves the choice of one entry. `Use whole package now` on About takes the whole package, also when each entry
-of today is chosen, because it includes the entries of tomorrow; its help says so. `Undo package choice` puts
-the choices back. A failed Undo keeps its result.
+of today is chosen, because it includes the entries of tomorrow. Its help says so. Name the package in each
+result and Undo, with the folder for namesakes and the relative path for one entry. Each choice has its
+own Undo and Redo. Check just that package’s row and keep other lines. Before restoring individual
+choices, check that each still names the same file. This includes Undo of `Use whole package now`.
+A failed Undo keeps its result.
 
 A creature that the campaign uses offers `Start fight`, or `Add to fight` while a fight is open, and `Add to
 <name>` for the open encounter or group. A draft of the creature blocks them. `Make NPC note` makes one

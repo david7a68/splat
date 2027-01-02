@@ -2042,7 +2042,10 @@ impl Library {
     }
 
     pub fn choose(&mut self, at: usize, campaigns: &Campaigns) {
-        let (Some(note), Some(campaign)) = (self.note(at), campaigns.active_campaign()) else {
+        let (Some(loaded), Some(campaign)) = (&self.loaded, campaigns.active_campaign()) else {
+            return;
+        };
+        let Some(note) = loaded.notes.get(at) else {
             return;
         };
         let (Some(package), Some(entry)) = (note.owner.package_id(), &note.entry) else {
@@ -2050,29 +2053,32 @@ impl Library {
         };
         let chosen =
             (entry.kind != "package").then(|| crate::content_workspace::PackageEntry::of(entry));
-        let what = chosen
-            .as_ref()
-            .map_or("Every entry in this package", |_| &entry.name);
+        let source = history_source(loaded, note);
+        let what = match chosen {
+            Some(_) => format!("{} · {source}/{}", entry.name, note.path),
+            None => format!("Every entry in {source}"),
+        };
         let words = format!("{what} is now chosen for this campaign.");
+        let label = format!("Undo package choice · {what}");
+        let object = format!("choice {} {package} {}", campaign.id, entry.id);
         match campaigns.choose_in_campaign(campaign.id, package, chosen.as_ref()) {
-            Ok(choice) => {
-                if let Some(target) = chosen {
+            Ok(mut choice) => {
+                if let Some(target) = &chosen {
                     self.acts.changed(failed_choice(package, target.id));
                 }
-                let open = campaigns.open_at();
                 self.wrote();
-                self.did(
-                    format!("choice {} {package}", campaign.id),
-                    vec![choice.file()],
-                    words,
-                    "Undo package choice".to_owned(),
-                    move |library, campaigns| {
-                        campaigns.still_open(&open)?;
-                        choice.undo()?;
-                        library.wrote();
-                        Ok(())
-                    },
-                );
+                if !choice.changed() {
+                    return;
+                }
+                let open = campaigns.open_at();
+                let redo = design::acts::Redo::retry(choice.written_row());
+                let swap = self.undoes(vec![choice.file()], move |library, campaigns| {
+                    campaigns.still_open(&open)?;
+                    choice.swap_current(campaigns)?;
+                    library.wrote();
+                    Ok(())
+                });
+                self.acts.swap(object, words, label, redo, swap);
             }
             Err(why) => self.acts.refuse(why),
         }

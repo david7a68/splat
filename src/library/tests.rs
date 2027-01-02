@@ -3001,7 +3001,10 @@ fn choosing_a_new_package_entry_again_changes_only_the_campaign() {
     assert!(reason.contains("Undo the package choice"));
     assert_eq!(bench.read(file), saved);
     assert_eq!(fs::read(&manifest).unwrap(), selected);
-    assert_eq!(bench.undo("Undo package choice"), None);
+    assert_eq!(
+        bench.undo("Undo package choice · Oath · Test/House/Oath.md"),
+        None
+    );
     assert_eq!(fs::read(&manifest).unwrap(), campaign);
     assert!(!warning(&bench.library));
     assert_eq!(bench.undo("Undo create Oath in Test/House"), None);
@@ -4114,7 +4117,132 @@ fn a_source_switch_follows_the_roster_and_keeps_the_other_cells_and_prose() {
 }
 
 #[test]
+fn namesake_rules_and_packages_keep_their_places_in_history() {
+    let mut bench = Bench::new(&[]);
+    let second = create_module(&bench.dir.path().join("other"), "Test", "other").unwrap();
+    let first = bench.module.clone();
+    for module in [&first, &second] {
+        outside::create(module.path.join("Rules/Ward.md"), rule("Ward")).unwrap();
+    }
+    bench.campaigns.register_module(second.clone()).unwrap();
+    bench.watch();
+    for path in ["Rules/Ward.md", "Package.md"] {
+        for module in [&first, &second] {
+            let loaded = bench.library.loaded.as_ref().unwrap();
+            let at = loaded.file(OwnerKey::Package(module.id), path).unwrap();
+            bench.library.choose(at, &bench.campaigns);
+            bench.frame();
+        }
+        let what = |folder: &str| match path {
+            "Package.md" => format!("Every entry in Test · {folder}"),
+            _ => format!("Ward · Test · {folder}/Rules/Ward.md"),
+        };
+        for folder in ["package", "other"] {
+            let what = what(folder);
+            let label = format!("Undo package choice · {what}");
+            let words = format!("{what} is now chosen for this campaign.");
+            assert!(
+                bench.library.acts.newest_first().any(|act| {
+                    act.words == words && act.undo.as_deref() == Some(label.as_str())
+                }),
+                "{label}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
+    // Undo of the whole package restores an individual choice. Sync can
+    // duplicate that file before the Library hears about it.
+    for another in [false, true] {
+        let mut bench = Bench::new(&["Ash Scout", "Ash Guard"]);
+        let wolf = "Ash Wolf.md";
+        let text = note_text("Ash Wolf", "creature", None);
+        let id = note_id(&text).unwrap();
+        bench.write(wolf, &text);
+        bench.watch();
+        let first = if another {
+            // A dispute on the second entry must stop the entire Undo.
+            bench.open("Ash Guard.md");
+            bench.choose();
+            bench.frame();
+            let guard = note_id(&bench.read("Ash Guard.md")).unwrap();
+            format!("[[Ash Guard|Ash Guard]] %% splat id={guard} %%, ")
+        } else {
+            String::new()
+        };
+        bench.open(wolf);
+        bench.choose();
+        bench.frame();
+        let campaign = bench.campaign.path.join("Campaign.md");
+        let read = || fs::read_to_string(&campaign).unwrap();
+        let individual = read();
+        let signed = format!("[[Ash Wolf|Ash Wolf]] %% splat id={id} %%");
+        assert!(individual.contains(&format!("  - Only: {first}{signed}\n")));
+        let loaded = bench.library.loaded.as_ref().unwrap();
+        assert_eq!(loaded.chose(bench.at("Ash Guard.md")), another);
+        assert!(loaded.chose(bench.at(wolf)));
+        assert!(!loaded.chose(bench.at("Ash Scout.md")));
+
+        bench.library.choose_scope(Scope::Package(bench.module.id));
+        bench.frame();
+        assert!(bench.library.open_about());
+        let about = bench.library.selected().unwrap();
+        assert_eq!(
+            bench.library.choose_label(about, &bench.campaigns),
+            Some("Use whole package now")
+        );
+        bench.choose();
+        bench.frame();
+        let whole = read();
+        assert_eq!(
+            whole,
+            individual.replace(&format!("  - Only: {first}{signed}\n"), "")
+        );
+        let step = bench
+            .library
+            .acts
+            .next(false)
+            .expect("Undo whole package")
+            .id;
+        let undo = |bench: &mut Bench| {
+            design::acts::undo(bench as &mut World, |desk| &mut desk.library().0.acts, step)
+        };
+        let prose = "\nWe meet on Sunday.\n";
+        fs::write(&campaign, format!("{whole}{prose}")).unwrap();
+        let copy = "Ash Wolf (conflict).md";
+        bench.write(copy, &text);
+        let files = bench.files();
+        let refused = undo(&mut bench);
+        assert_eq!(
+            read(),
+            format!("{whole}{prose}"),
+            "Undo restored a disputed Wolf"
+        );
+        let why = refused.expect("Undo must check the individual choice");
+        assert!(why.contains(wolf), "{why}");
+        assert_eq!(bench.files(), files);
+
+        fs::remove_file(bench.file(copy)).unwrap();
+        assert_eq!(undo(&mut bench), None);
+        assert_eq!(read(), format!("{individual}{prose}"));
+        assert_eq!(bench.read(wolf), text);
+        bench.frame();
+        let loaded = bench.library.loaded.as_ref().unwrap();
+        assert_eq!(loaded.chose(bench.at("Ash Guard.md")), another);
+        assert!(loaded.chose(bench.at(wolf)));
+        assert!(!loaded.chose(bench.at("Ash Scout.md")));
+
+        // Redo removes the disputed link. Only restoring it needs a check.
+        bench.write(copy, &text);
+        assert_eq!(bench.history(true), None);
+        assert_eq!(read(), format!("{whole}{prose}"));
+        assert!(bench.history(false).is_some_and(|why| why.contains(wolf)));
+        assert_eq!(read(), format!("{whole}{prose}"));
+        assert_eq!(bench.files(), files);
+    }
+
     let mut bench = Bench::new(&["Ash"]);
     bench.write("Wolf.md", note_text("Wolf", "creature", None));
     let fight = bench.campaign.path.join("Bridge.md");
@@ -4147,6 +4275,63 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         "the choice followed the ID to a different file"
     );
     fs::rename(bench.file(copy), bench.file("Ash.md")).unwrap();
+
+    // Two choices in one package change one row in sequence. Later prose stays in both directions.
+    bench.open("Ash.md");
+    bench.choose();
+    bench.frame();
+    let first_choice = read(&file);
+    assert_ne!(first_choice, before);
+
+    // Sync can copy an entry after Undo and before the Library hears about it.
+    assert_eq!(bench.history(false), None);
+    assert_eq!(read(&file), before);
+    let twin = "Ash (conflict).md";
+    bench.write(twin, bench.read("Ash.md"));
+    assert!(bench.library.acts.next(true).is_some());
+    let refused = bench.history(true);
+    assert_eq!(read(&file), before, "Redo chose a disputed entry");
+    assert!(
+        refused.is_some_and(|why| why.contains("Ash.md")),
+        "Redo must name the disputed file"
+    );
+    fs::remove_file(bench.file(twin)).unwrap();
+    assert_eq!(bench.history(true), None);
+    assert_eq!(read(&file), first_choice);
+    let loaded = bench.library.loaded.as_ref().unwrap();
+    assert!(loaded.chose(bench.at("Ash.md")));
+    assert!(!loaded.chose(bench.at("Wolf.md")));
+
+    bench.open("Wolf.md");
+    bench.choose();
+    bench.frame();
+    let both = read(&file);
+    assert_ne!(both, first_choice);
+    fs::write(&file, format!("{both}{prose}")).unwrap();
+    assert_eq!(bench.history(false), None);
+    assert_eq!(read(&file), format!("{first_choice}{prose}"));
+    assert!(
+        bench.library.acts.next(false).is_some(),
+        "Ash still has an Undo"
+    );
+    assert_eq!(bench.history(false), None);
+    assert_eq!(read(&file), format!("{before}{prose}"));
+    for expected in [&first_choice, &both] {
+        assert_eq!(bench.history(true), None);
+        assert_eq!(read(&file), format!("{expected}{prose}"));
+    }
+    let first = "Undo package choice · Ash · Test/Ash.md";
+    assert!(
+        bench
+            .undo(first)
+            .is_some_and(|why| why.contains("Campaign.md"))
+    );
+    assert_eq!(read(&file), format!("{both}{prose}"));
+    assert_eq!(bench.history(false), None);
+    assert_eq!(bench.undo(first), None, "the original row is back");
+    assert_eq!(read(&file), format!("{before}{prose}"));
+    fs::write(&file, &before).unwrap();
+
     // What a saved entry needs is required at once.
     bench.open("Ash.md");
     bench.choose();
@@ -4161,7 +4346,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     let (wolf, loaded) = (bench.at("Wolf.md"), bench.library.loaded.as_ref().unwrap());
     assert!(loaded.in_scope(wolf, Scope::Uses));
     assert_eq!(loaded.users_of(wolf).requires, ["Ash"]);
-    assert_eq!(bench.undo("Undo package choice"), None);
+    assert_eq!(bench.undo("Undo package choice · Ash · Test/Ash.md"), None);
 
     let chosen = |bench: &Bench, id: Uuid| {
         let document = CampaignDocument::load(&bench.campaign).unwrap();
@@ -4187,7 +4372,10 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         bench.choose();
         assert!(chosen(&bench, bench.module.id));
         fs::write(&file, read(&file) + outside).unwrap();
-        assert_eq!(bench.undo("Undo package choice"), None);
+        assert_eq!(
+            bench.undo("Undo package choice · Every entry in Test"),
+            None
+        );
         let before = before.replace("\r\n", "\n");
         assert_eq!(read(&file), format!("{before}{outside}"));
     }
@@ -4199,7 +4387,10 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     bench.open("Package.md");
     bench.choose();
     fs::write(&file, read(&file) + "- [ ] More games\n").unwrap();
-    assert_eq!(bench.undo("Undo package choice"), None);
+    assert_eq!(
+        bench.undo("Undo package choice · Every entry in Test"),
+        None
+    );
     assert_eq!(read(&file), format!("{last}\n- [ ] More games\n"));
     // An act on one package changes no word of another.
     let mut builtin = content::builtin::entries().iter();
@@ -4218,7 +4409,10 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     assert!(
         chosen(&bench, id) && written.contains(&linked.replace(&rest, &rest.replace("[ ]", "[x]")))
     );
-    assert_eq!(bench.undo("Undo package choice"), None);
+    assert_eq!(
+        bench.undo("Undo package choice · Every entry in Test"),
+        None
+    );
     assert!(read(&file).contains(&format!("\n{rest}\n")));
     fs::write(&file, &before).unwrap();
     bench.frame();
@@ -4241,7 +4435,9 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     crate::content_workspace::use_in_campaign(&campaign, id, "Test", None).unwrap();
     let whole = read(&file);
     assert!(
-        bench.undo("Undo package choice").is_some(),
+        bench
+            .undo("Undo package choice · Ash · Test/Ash.md")
+            .is_some(),
         "another choice"
     );
     assert_eq!(read(&file), whole);

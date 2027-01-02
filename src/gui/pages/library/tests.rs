@@ -5203,9 +5203,9 @@ fn package_about() {
         "the whole package is already chosen",
     );
     shell.capture("package-about__02-package-every-entry-used__1200x800");
-    shell.click("Undo package choice");
+    shell.click("Undo package choice · Every entry in Ashen Marches");
     loaded(&mut shell);
-    assert!(!shell.has_target("Undo package choice"));
+    assert!(!shell.has_target("Undo package choice · Every entry in Ashen Marches"));
     let folder = package_folder(&mut shell);
     shell.click("Markdown");
     let original = shell.library_draft();

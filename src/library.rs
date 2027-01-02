@@ -335,7 +335,7 @@ impl Library {
         undo: impl Fn(&mut Self, &mut Campaigns) -> Result<(), String> + 'static,
     ) -> design::ResultOrder {
         self.leave(&object);
-        let undo = self.undoes(files, undo);
+        let mut undo = self.undoes(files, undo);
         let id = design::ResultOrder::step(design::HasUndo::Now);
         self.acts.done_at(id, object, words, label, move |desk| {
             check(desk)?;
@@ -361,8 +361,8 @@ impl Library {
     fn undoes(
         &self,
         files: Vec<PathBuf>,
-        undo: impl Fn(&mut Self, &mut Campaigns) -> Result<(), String> + 'static,
-    ) -> impl Fn(&mut World) -> Result<(), String> + 'static {
+        mut undo: impl FnMut(&mut Self, &mut Campaigns) -> Result<(), String> + 'static,
+    ) -> impl FnMut(&mut World) -> Result<(), String> + 'static {
         // Capture only the affected roots. Removing a package ends its reader,
         // but its named Undo can still be on screen.
         let owners = self.loaded.iter().flat_map(|loaded| &loaded.owners);
