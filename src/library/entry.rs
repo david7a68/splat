@@ -46,7 +46,7 @@ pub(super) enum NextEdit {
 }
 
 impl NextEdit {
-    fn move_id(self) -> Option<MoveId> {
+    pub(super) fn move_id(self) -> Option<MoveId> {
         match self {
             Self::Refreshing(id) | Self::Checked(id) => id,
         }
@@ -441,6 +441,19 @@ fn links_object(path: &Path) -> String {
     format!("links {}", path.display())
 }
 
+/// A result can outlive the entry. Capture its source before the list changes.
+fn history_source(loaded: &Loaded, note: &Note) -> String {
+    let owners = loaded
+        .owners
+        .iter()
+        .filter_map(|owner| Some((owner, owner.root()?)));
+    let named = owners.clone().map(|(owner, root)| (owner.source(), root));
+    let mut labels = owners.zip(crate::campaigns::folder_labels(named));
+    labels
+        .find(|((owner, _), _)| owner.key() == note.owner.key())
+        .map_or_else(|| note.owner.source().to_owned(), |(_, label)| label)
+}
+
 impl Library {
     pub fn parsed(&self) -> Option<Arc<Parsed>> {
         let note = self.open_note()?;
@@ -633,6 +646,16 @@ impl Library {
         }
     }
 
+    pub(super) fn draft_name(&self, note: &Note) -> String {
+        if let Some(loaded) = &self.loaded
+            && loaded.has_editable_namesake(note)
+        {
+            let source = history_source(loaded, note);
+            return format!("{} · {source}/{}", note.name(), note.path);
+        }
+        note.name().to_owned()
+    }
+
     /// An Undo that puts a draft back over its file as it is now.
     fn undo_loss(&mut self, words: String, label: String) {
         let (Some(source), Some(file)) = (self.unsaved_source(), self.open_file()) else {
@@ -658,7 +681,7 @@ impl Library {
         let Some(note) = self.open_note().filter(|_| self.dirty()) else {
             return;
         };
-        let (name, text) = (note.name().to_owned(), note.text.to_string());
+        let (name, text) = (self.draft_name(note), note.text.to_string());
         let (file, id) = (note.file(), draft_id(note));
         self.undo_loss(
             design::discarded_draft(&name),
@@ -709,7 +732,11 @@ impl Library {
         if let DraftOrigin::Checked(id) = self.draft_origin {
             return Some(NextEdit::Checked(id));
         }
-        let (loaded, at) = (self.loaded.as_ref()?, self.open?);
+        self.catalogue_origin(self.open?)
+    }
+
+    pub(super) fn catalogue_origin(&self, at: usize) -> Option<NextEdit> {
+        let loaded = self.loaded.as_ref()?;
         let note = &loaded.notes[at];
         let id = draft_id(note)?;
         if let Some(edit) = self.next_edits.get(&(note.file(), id)) {
@@ -1191,7 +1218,7 @@ impl Library {
             return;
         };
         let Some(loaded) = &self.loaded else { return };
-        let name = note.name().to_owned();
+        let name = self.draft_name(&note);
         let (words, label) = match &change {
             DiskChange::Missing => {
                 let words = format!("Closed “{name}” and discarded its draft.");
@@ -1693,18 +1720,22 @@ impl Library {
         let before = self.draft.as_str().to_owned();
         let shown_with = links_object(&path);
         if self.editing() {
+            let name = self.draft_name(note);
             self.draft.replace(after.clone());
-            let object = draft_object(&path);
-            let undo = move |desk: &mut World| {
-                let (library, _) = desk.library();
-                let here = library.open_file().as_ref() == Some(&path);
-                if !here || library.draft.as_str() != after {
-                    return Err("The draft changed. Nothing was undone.".into());
-                }
-                library.draft.replace(before.clone());
-                Ok(())
-            };
-            self.acts.done(object, words, label, undo);
+            let (mut expected, mut replacement) = (after, before);
+            self.remember_edit(
+                draft_object(&path),
+                format!("{name} · {words}"),
+                format!("{label} in {name}"),
+                move |text, _| {
+                    if *text != expected {
+                        return false;
+                    }
+                    std::mem::swap(&mut expected, &mut replacement);
+                    text.clone_from(&expected);
+                    true
+                },
+            );
         } else {
             self.check_file_owners(std::slice::from_ref(&path))?;
             let locked = ReadOnly::of(&root, &path);
@@ -2250,7 +2281,12 @@ impl Library {
             root: root.to_owned(),
         };
         let name = note.name().to_owned();
-        let mut words = left_words(format!("Deleted “{name}”."), &loaded.users_of(at));
+        let source = history_source(loaded, note);
+        let place = format!("{source}/{}", note.path);
+        let mut words = left_words(
+            format!("Deleted “{name}” from {place}."),
+            &loaded.users_of(at),
+        );
         let campaign = loaded.owners.iter().find_map(|owner| match owner {
             Owner::Campaign(campaign) => Some(&campaign.name),
             _ => None,
@@ -2274,7 +2310,7 @@ impl Library {
             Arc::make_mut(found).remove(at);
         }
         self.wrote();
-        let label = format!("Undo delete {name}");
+        let label = format!("Undo delete {name} · {place}");
         self.deleted(path, words, label, move |library, campaigns| {
             if let OwnerKey::Campaign(id) = key.owner {
                 campaigns.still_open(&Some((id, key.root.clone())))?;

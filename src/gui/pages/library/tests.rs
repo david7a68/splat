@@ -1651,10 +1651,11 @@ fn library_scope() {
         Some(&bytes),
         "the deleted entry stays in the Trash"
     );
-    shell.expect_contains("Deleted “Fireball”.");
+    let relative = file.strip_prefix(&campaign_root).unwrap().display();
+    shell.expect_contains(&format!("Deleted “Fireball” from Campaign/{relative}."));
     assert!(shown(&mut shell, "Splat could not read Torn Page.md"));
     std::fs::remove_file(&broken).unwrap();
-    shell.click("Undo delete Fireball");
+    shell.click(&format!("Undo delete Fireball · Campaign/{relative}"));
     loaded(&mut shell);
     assert_eq!(std::fs::read(&file).unwrap(), bytes);
     assert_eq!(
@@ -4118,6 +4119,20 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
         assert!(open.is_some());
         assert_eq!(active, open);
     };
+    let undo_entry = |shell: &mut Shell, name: &str| {
+        let path = shell.read_app(|app| {
+            let loaded = app.library.loaded.as_ref().unwrap();
+            loaded
+                .notes
+                .iter()
+                .find(|note| note.name() == name && note.owner.source() == "Campaign")
+                .unwrap()
+                .path
+                .clone()
+        });
+        format!("Undo delete {name} · Campaign/{path}")
+    };
+    let undo_vale = undo_entry(&mut shell, "Brannoch Vale");
     let listed = names(&mut shell);
     for from_row in [true, false] {
         let names = names(&mut shell);
@@ -4145,7 +4160,7 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
             shell.press("alt-left");
             shell.expect_library_entry("Captain Varra");
         }
-        shell.click("Undo delete Brannoch Vale");
+        shell.click(&undo_vale);
         loaded(&mut shell);
         shell.expect_library_entry("Brannoch Vale");
     }
@@ -4159,10 +4174,11 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
     shell.tab_to_active_row("id:library-search");
     shell.press("end space");
     has_keyboard(&mut shell, last);
+    let undo_last = undo_entry(&mut shell, last);
     reader_action(&mut shell, "Delete entry");
     loaded(&mut shell);
     has_keyboard(&mut shell, before);
-    shell.click(&format!("Undo delete {last}"));
+    shell.click(&undo_last);
     loaded(&mut shell);
     search(&mut shell, "Brannoch Vale");
     assert_eq!(names(&mut shell), ["Brannoch Vale"]);
@@ -4173,7 +4189,7 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
     assert_eq!(names(&mut shell).len(), 0);
     shell.type_text("x");
     assert_eq!(shell.library_search(), "Brannoch Valex");
-    shell.click("Undo delete Brannoch Vale");
+    shell.click(&undo_vale);
     loaded(&mut shell);
 
     // A menu that is open while the file changes acts on no other entry.
@@ -4232,7 +4248,7 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
     reader_action(&mut shell, "Delete entry");
     shell.click("Delete for good");
     assert!(!file.exists());
-    shell.click("Undo delete Brannoch Vale");
+    shell.click(&undo_vale);
     assert_eq!(read(&file), changed);
     set_test_trash(TestTrash {
         data: Some(shell.home().join(".data")),
@@ -4860,8 +4876,8 @@ fn the_active_row_shows_when_the_keyboard_comes() {
         );
         shell.press("delete");
         loaded(&mut shell);
-        shell.expect_contains(&format!("Deleted “{name}”."));
-        shell.click(&format!("Undo delete {name}"));
+        shell.expect_contains(&format!("Deleted “{name}” from Campaign/{name}.md."));
+        shell.click(&format!("Undo delete {name} · Campaign/{name}.md"));
         loaded(&mut shell);
     }
 
@@ -5309,10 +5325,10 @@ fn package_rename() {
     shell.click("Use 24");
     let fixed = shell.library_draft();
     assert!(fixed.contains("| Hit Points | 24 (4d8 + 4) |") && fixed != typed);
-    let result = "The stat block now says Hit Points 24.";
+    let result = "Cinder Wolf · The stat block now says Hit Points 24.";
     shell.expect_unclipped(Query::under("window-results", result));
     shell.capture("package-rename__04-stat-fix-undo-message__1200x800");
-    shell.click("Undo stat change");
+    shell.click("Undo stat change in Cinder Wolf");
     assert_eq!(shell.library_draft(), typed);
     let renamed =
         crate::content_workspace::patch_fields(&draft, &[("splat_name", Some("Ash Wolf".into()))])
@@ -8191,6 +8207,17 @@ fn copy_to_two_folders() {
     loaded(&mut shell);
     assert!(!root.join("South/Aboleth.md").exists());
 
+    shell.press("ctrl-shift-z");
+    loaded(&mut shell);
+    assert_eq!(
+        std::fs::read_to_string(root.join("South/Aboleth.md")).ok(),
+        Some(words),
+        "Redo restores this copy and its ID"
+    );
+    shell.press("ctrl-z");
+    loaded(&mut shell);
+    assert!(!root.join("South/Aboleth.md").exists());
+
     // Only the part that differs, so the name keeps its room.
     let halls = "The sunken halls of the drowned kings";
     let folders = ["Northern Reach/East", &format!("Northern Reach/{halls}")];
@@ -8703,7 +8730,7 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
     assert!(!shell.library_dirty());
 
     // A copy at a conflict includes the Markdown and every field outside it.
-    shell.click("Undo discard of Gear");
+    shell.click("Undo discard of Gear in Captain Varra");
     shell.click("Edit");
     shell.scroll_into_view(field("Immunities").as_str());
     shell.replace_in(field("Immunities").as_str(), "Cold from [[Winter");
@@ -8740,7 +8767,7 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
         &format!("{draft}\n\n{immunities}"),
         "only Gear was discarded",
     );
-    shell.click("Undo discard of Gear");
+    shell.click("Undo discard of Gear in Captain Varra");
     shell.expect_words(gear);
     shell.click("Discard words in Immunities");
     shell.click("Copy my draft");
@@ -8748,8 +8775,18 @@ fn a_creature_a_spell_and_an_item_have_a_form() {
         &format!("{draft}\n\n{gear}"),
         "only Immunities was discarded",
     );
-    shell.click("Undo discard of Immunities");
+    shell.click("Undo discard of Immunities in Captain Varra");
     shell.expect_words(immunities);
+    shell.click("Discard words in Gear");
+    shell.click("Discard words in Immunities");
+    shell.click("Copy my draft");
+    shell.expect_clipboard(&draft, "both unfinished fields are gone");
+    shell.click("Undo discard of Immunities in Captain Varra");
+    shell.press("ctrl-z");
+    shell.expect_words(gear);
+    shell.expect_words(immunities);
+    shell.click("Copy my draft");
+    shell.expect_clipboard(&whole, "the earlier discard still has its own Undo");
     assert_eq!(read(&file), disk);
     shell.click("Use disk version");
     loaded(&mut shell);

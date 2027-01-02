@@ -508,17 +508,7 @@ impl Library {
         Ok(())
     }
 
-    /// Keep the result of new notes. Their Undo deletes them again, unless a roster uses one, and
-    /// opens the `original` of a copy that is open.
-    fn made(
-        &mut self,
-        object: String,
-        (id, name): (Uuid, &str),
-        made: Made,
-        (words, label): (String, String),
-        original: Option<EntryFile>,
-    ) {
-        self.leave(&object);
+    fn offer_choice_retry(&mut self, made: &Made, id: Uuid, name: &str) {
         if let Some((campaign, package, why)) = made.failed_choice() {
             let owner = failed_choice(package, id);
             let words =
@@ -541,37 +531,71 @@ impl Library {
                     library.choose(at, campaigns);
                 });
         }
-        self.acts
-            .done(object.clone(), words, label, move |desk: &mut World| {
-                let files = made.act().files();
-                let changing: Vec<_> = files.iter().map(|file| file.path.clone()).collect();
-                let new = files.iter().filter(|file| file.before.is_none());
-                let new: Vec<_> = new
-                    .filter_map(|file| crate::content_workspace::note_id(&file.after))
-                    .collect();
-                Self::check_retiring_ids(desk, Retiring::Removed(&new), &changing)?;
-                let waiting = load_advice(desk);
+    }
+
+    /// Keep the result of new notes. Their Undo deletes them again, unless a roster uses one, and
+    /// opens the `original` of a copy that is open.
+    fn made(
+        &mut self,
+        object: String,
+        (id, name): (Uuid, &str),
+        mut made: Made,
+        (words, label): (String, String),
+        original: Option<EntryFile>,
+    ) {
+        self.leave(&object);
+        self.offer_choice_retry(&made, id, name);
+        let name = name.to_owned();
+        let step = design::ResultOrder::step(design::HasUndo::Now);
+        let files = made.act().files();
+        let text = files
+            .iter()
+            .map(|file| file.after.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut changing: Vec<_> = files.iter().map(|file| file.path.clone()).collect();
+        changing.extend(made.choice_file());
+        let redo = design::acts::Redo::Note(design::acts::RedoWords::Retry(text.into()));
+        let owner = object.clone();
+        let swap = move |desk: &mut World| {
+            if desk.library().0.acts.applied(step) == Some(false) {
                 let (library, campaigns) = desk.library();
                 library.may_undo(&changing)?;
-                if made.failed_choice().is_some() {
-                    let loaded = library.current_catalogue(waiting)?;
-                    if loaded.only_entry(id).is_some_and(|at| loaded.chose(at)) {
-                        return Err("Undo the package choice before removing this entry.".into());
-                    }
-                }
-                made.undo(campaigns)?;
-                if let Some((_, package, _)) = made.failed_choice() {
-                    library.acts.changed(failed_choice(package, id));
-                }
-                library.wanted = None;
+                made.redo(campaigns)?;
+                library.leave(&object);
+                library.offer_choice_retry(&made, id, &name);
                 library.wrote();
-                let open = library.open_file().map(|file| entry::file_object(&file));
-                let original = original.as_ref().filter(|_| open.as_ref() == Some(&object));
-                if let Some(at) = original.and_then(|original| library.entry_at(original)) {
-                    library.open_beside_search(at);
+                return Ok(());
+            }
+            let files = made.act().files();
+            let new = files.iter().filter(|file| file.before.is_none());
+            let new: Vec<_> = new
+                .filter_map(|file| crate::content_workspace::note_id(&file.after))
+                .collect();
+            Self::check_retiring_ids(desk, Retiring::Removed(&new), &changing)?;
+            let waiting = load_advice(desk);
+            let (library, campaigns) = desk.library();
+            library.may_undo(&changing)?;
+            if made.failed_choice().is_some() {
+                let loaded = library.current_catalogue(waiting)?;
+                if loaded.only_entry(id).is_some_and(|at| loaded.chose(at)) {
+                    return Err("Undo the package choice before removing this entry.".into());
                 }
-                Ok(())
-            });
+            }
+            made.undo(campaigns)?;
+            if let Some((_, package, _)) = made.failed_choice() {
+                library.acts.changed(failed_choice(package, id));
+            }
+            library.wanted = None;
+            library.wrote();
+            let open = library.open_file().map(|file| entry::file_object(&file));
+            let original = original.as_ref().filter(|_| open.as_ref() == Some(&object));
+            if let Some(at) = original.and_then(|original| library.entry_at(original)) {
+                library.open_beside_search(at);
+            }
+            Ok(())
+        };
+        self.acts.swap_at(step, owner, words, label, redo, swap);
     }
 
     /// Keep the result of a copy. The copy goes to the editor, with the original one press away. The

@@ -355,6 +355,21 @@ impl Bench {
         refused
     }
 
+    /// Use the same ordered step as the keyboard, including a retry after a refusal.
+    fn history(&mut self, redo: bool) -> Option<String> {
+        let acts = &mut self.library.acts;
+        let step = acts
+            .next(redo)
+            .or_else(|| if redo { acts.refused_redo() } else { None });
+        let Some(step) = step else {
+            return Some("No history step in this direction.".into());
+        };
+        let id = step.id;
+        let refused = design::acts::undo(self as &mut World, |desk| &mut desk.library().0.acts, id);
+        self.frame();
+        refused
+    }
+
     fn press_offer(&mut self) {
         let mut acts = self.library.acts.newest_first();
         let act = acts.find(|act| !act.offers.is_empty()).unwrap();
@@ -1605,8 +1620,21 @@ fn a_line_that_differs_from_its_entry_is_corrected_in_one_press() {
     let corrected = guard.replace("| Hit Points | 52 |", "| Hit Points | 45 |");
     assert_eq!(bench.library.draft_text(), corrected);
     assert!(bench.library.corrections().is_empty() && bench.read("Guard.md") == guard);
-    assert_eq!(bench.undo("Undo stat change"), None);
+    assert_eq!(bench.undo("Undo stat change in Guard"), None);
     assert_eq!(bench.library.draft_text(), guard);
+    bench.library.correct(&found(&bench, vital));
+    assert_eq!(bench.library.draft_text(), corrected);
+    let other = bench.draft("Birch.md", "Leave this draft open.");
+    assert_eq!(bench.history(false), None, "the correction waits on Guard");
+    assert_eq!(bench.library.draft_text(), other);
+    assert!(!bench.library.unsaved(bench.at("Guard.md")));
+    assert_eq!(bench.history(true), None);
+    assert_eq!(bench.library.draft_text(), other);
+    bench.open("Guard.md");
+    assert_eq!(bench.library.draft_text(), corrected);
+    assert_eq!(bench.read("Guard.md"), guard);
+    bench.open("Birch.md");
+    assert_eq!(bench.library.draft_text(), other);
 }
 
 #[test]
@@ -2080,6 +2108,7 @@ fn undo_checks_the_campaign_that_received_the_copy() {
     bench.copy_to(bench.source("Ash.md"), "Birch", (true, other.id));
     let birch = other.path.join("Rules/Birch.md");
     assert!(birch.exists());
+    let saved = fs::read_to_string(&birch).unwrap();
     let game = birch.with_file_name("Game.md");
     fs::write(&game, note_text("Third", "campaign", Some("third"))).unwrap();
     let files = bench.files();
@@ -2092,13 +2121,82 @@ fn undo_checks_the_campaign_that_received_the_copy() {
     assert_eq!(bench.undo(undo), None);
     assert!(!birch.exists());
 
+    assert!(
+        bench.library.acts.next(true).is_some(),
+        "the copy has a Redo"
+    );
+    fs::write(&birch, "The other campaign’s own rule.").unwrap();
+    let outside = bench.files();
+    let refused = bench.history(true).expect("the path is taken");
+    assert!(refused.contains("Birch.md"), "{refused}");
+    assert_eq!(bench.files(), outside);
+    let kept = bench.library.acts.copies().next().expect("Copy text");
+    assert_eq!(kept.2.as_ref(), saved);
+    fs::remove_file(&birch).unwrap();
+    let moved = other.path.join("Moved.md");
+    fs::write(&moved, &saved).unwrap();
+    assert!(
+        bench
+            .history(true)
+            .is_some_and(|why| why.contains("Moved.md"))
+    );
+    assert!(!birch.exists());
+    fs::remove_file(&moved).unwrap();
+    assert_eq!(bench.history(true), None);
+    assert_eq!(fs::read_to_string(&birch).unwrap(), saved);
+    assert_eq!(bench.history(false), None);
+    assert!(!birch.exists());
+
+    let manifest = bench.campaign.path.join("Campaign.md");
+    let before = fs::read_to_string(&manifest).unwrap();
     bench.copy_to(bench.source("Ash.md"), "Elm", (false, bench.module.id));
     let copied = "Rules/Elm.md";
     assert!(bench.file(copied).exists());
+    let copied_text = bench.read(copied);
+    let chosen = fs::read_to_string(&manifest).unwrap();
+    assert_ne!(before, chosen, "the package copy was chosen");
     let undo = "Undo copy Elm to Test/Rules";
     bench.refuses_protected_undo(undo, copied);
     bench.undo_package_after_sync(undo, copied);
     assert!(!bench.file(copied).exists());
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), before);
+    let unrelated = "\nMeet at the bridge.\n";
+    fs::write(&manifest, format!("{before}{unrelated}")).unwrap();
+    bench.write(copied, rule("Outside"));
+    let blocked = bench.files();
+    assert!(
+        bench
+            .history(true)
+            .is_some_and(|why| why.contains("Elm.md"))
+    );
+    assert_eq!(bench.files(), blocked, "Redo left the package row alone");
+    fs::remove_file(bench.file(copied)).unwrap();
+    crate::content_workspace::use_in_campaign(&bench.campaign, bench.module.id, "Test", None)
+        .unwrap();
+    let whole = bench.files();
+    assert!(
+        bench
+            .history(true)
+            .is_some_and(|why| why.contains("Campaign.md"))
+    );
+    assert_eq!(
+        bench.files(),
+        whole,
+        "the new choice prevented restoring the copy"
+    );
+    fs::write(&manifest, format!("{before}{unrelated}")).unwrap();
+    assert_eq!(bench.history(true), None);
+    assert_eq!(bench.read(copied), copied_text);
+    assert_eq!(
+        fs::read_to_string(&manifest).unwrap(),
+        format!("{chosen}{unrelated}")
+    );
+    assert_eq!(bench.undo(undo), None);
+    assert!(!bench.file(copied).exists());
+    assert_eq!(
+        fs::read_to_string(&manifest).unwrap(),
+        format!("{before}{unrelated}")
+    );
 }
 
 #[test]
@@ -2520,9 +2618,15 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
                 .any(|act| { act.words == words && act.undo.as_deref() == Some(undo.as_str()) })
         );
     }
+    let court = fs::read(&other).unwrap();
     assert_eq!(bench.undo("Undo create Oath in Marches/Court"), None);
     assert!(!other.exists());
     assert_eq!(fs::read(&file).unwrap(), created);
+    assert_eq!(bench.history(true), None);
+    assert_eq!(fs::read(&other).unwrap(), court);
+    assert_eq!(fs::read(&file).unwrap(), created);
+    assert_eq!(bench.history(false), None);
+    assert!(!other.exists());
     bench.open("House/Oath.md");
     bench.library.set_source(true);
     bench.library.edit_draft("Unsent words.");
@@ -2575,18 +2679,25 @@ fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     assert_eq!(bench.library.delete(bench.at("House/Oath.md")), Ok(()));
     assert!(!file.exists());
     fs::write(&file, "A new file.").unwrap();
-    assert!(bench.undo("Undo delete Oath").is_some());
+    assert!(
+        bench
+            .undo("Undo delete Oath · Campaign/House/Oath.md")
+            .is_some()
+    );
     assert_eq!(fs::read(&file).unwrap(), b"A new file.");
     fs::remove_file(&file).unwrap();
     fs::write(&game, &foreign).unwrap();
-    let refused = bench.undo("Undo delete Oath");
+    let refused = bench.undo("Undo delete Oath · Campaign/House/Oath.md");
     assert!(
         !file.exists(),
         "Undo would restore the entry in another campaign"
     );
     assert!(refused.is_some_and(|why| why.contains("House/Oath.md")));
     fs::remove_file(&game).unwrap();
-    assert_eq!(bench.undo("Undo delete Oath"), None);
+    assert_eq!(
+        bench.undo("Undo delete Oath · Campaign/House/Oath.md"),
+        None
+    );
     assert_eq!(fs::read_to_string(&file).unwrap(), crlf);
     assert_eq!(bench.library.open_name(), Some("Oath"));
 
@@ -2784,7 +2895,7 @@ fn a_linked_copy_checks_its_package_host_before_writing_either_file() {
     assert_eq!(bench.library.acts.next(false).unwrap().id, step);
     assert_eq!(bench.undo(undo), None);
     assert_eq!(bench.files(), before);
-    assert!(bench.undos().contains(&"Undo delete Oak"));
+    assert!(bench.undos().contains(&"Undo delete Oak · Test/Oak.md"));
 
     // A free-standing edit to the host hides the offer, even though the new
     // file is untouched. An edit to a different rule leaves it available.
@@ -3075,7 +3186,7 @@ fn an_entry_of_a_package_is_deleted_and_comes_back() {
     assert_eq!(bench.library.delete(bench.at("Ash.md")), Ok(()));
     set_test_trash(TestTrash::default());
     assert_eq!(fs::read_to_string(&trashed).ok(), Some(ash));
-    let words = "Deleted “Ash”. Bridge and Shrine now need a missing entry. \
+    let words = "Deleted “Ash” from Test/Ash.md. Bridge and Shrine now need a missing entry. \
         Links to it in Birch now lead nowhere. Marches chose it.";
     let newest = bench.library.acts.newest_first().next();
     assert_eq!(newest.map(|act| act.words.clone()).as_deref(), Some(words));
@@ -3085,11 +3196,11 @@ fn an_entry_of_a_package_is_deleted_and_comes_back() {
     let module = bench.module.clone();
     bench.campaigns.unregister_module(&module).unwrap();
     bench.frame();
-    assert!(bench.undo("Undo delete Ash").is_some());
+    assert!(bench.undo("Undo delete Ash · Test/Ash.md").is_some());
     assert!(!bench.file("Ash.md").exists());
     bench.campaigns.register_module(module).unwrap();
     bench.frame();
-    bench.undo_package_after_sync("Undo delete Ash", "Ash.md");
+    bench.undo_package_after_sync("Undo delete Ash · Test/Ash.md", "Ash.md");
     assert!(!trashed.exists());
     assert_eq!(bench.files(), before);
     assert_eq!(bench.library.open_name(), Some("Ash"));
@@ -3110,8 +3221,44 @@ fn an_entry_of_a_package_is_deleted_and_comes_back() {
     let newest = bench.library.acts.newest_first().next().unwrap();
     assert_eq!(newest.words, kept);
     bench.frame();
-    assert_eq!(bench.undo("Undo delete Ash"), None);
+    assert_eq!(bench.undo("Undo delete Ash · Test/Ash.md"), None);
     fs::remove_file(other).unwrap();
+
+    // The second deletion can leave no namesake in the list. Both results still need a path.
+    let east = "East/Guard.md";
+    let west = "West/Guard.md";
+    let first = rule("Guard");
+    let second = rule("Guard");
+    assert_ne!(first, second);
+    bench.write(east, &first);
+    bench.write(west, &second);
+    bench.watch();
+    for path in [east, west] {
+        bench.draft(path, "A different patrol.");
+        bench.library.discard();
+        let label = format!("Undo discard of Guard · Test/{path}");
+        assert!(bench.undos().contains(&label.as_str()), "{label}");
+    }
+    for path in [east, west] {
+        bench.library.delete(bench.at(path)).unwrap();
+        bench.frame();
+        assert!(!bench.file(path).exists());
+    }
+    for path in [east, west] {
+        let label = format!("Undo delete Guard · Test/{path}");
+        assert!(
+            bench.library.acts.newest_first().any(|act| {
+                act.words.contains(&format!("Test/{path}"))
+                    && act.undo.as_deref() == Some(label.as_str())
+            }),
+            "{label}"
+        );
+    }
+    assert_eq!(bench.undo("Undo delete Guard · Test/East/Guard.md"), None);
+    assert_eq!(bench.read(east), first);
+    assert!(!bench.file(west).exists());
+    assert_eq!(bench.undo("Undo delete Guard · Test/West/Guard.md"), None);
+    assert_eq!(bench.read(west), second);
 
     // Another entry of the name takes the links.
     fs::write(bench.campaign.path.join("Own ash.md"), rule("Ash")).unwrap();
@@ -4927,7 +5074,7 @@ fn a_draft_comes_back_after_a_crash_over_the_file_as_it_is_now() {
         !bench.library.draft_text().contains("Rope"),
         "no part stays"
     );
-    assert_eq!(bench.undo("Undo discard of Gear"), None);
+    assert_eq!(bench.undo("Undo discard of Gear in Wolf"), None);
     whole(&mut bench, "Undo of the words");
     bench.library.set_field("Gear", gear);
     bench.library.drop_words("Gear");
@@ -4954,6 +5101,77 @@ fn a_draft_comes_back_after_a_crash_over_the_file_as_it_is_now() {
     bench.library.set_field("Gear", "Rope");
     bench.library.save();
     assert_eq!(bench.read("Wolf.md"), saved);
+    // No other change holds this draft. Undo can still put it back while Ash is open.
+    bench.library.set_field("Gear", gear);
+    bench.library.drop_words("Gear");
+    assert!(!bench.library.dirty());
+    let other = bench.draft("Ash.md", "My other draft.");
+    assert_eq!(
+        bench.history(false),
+        None,
+        "a clean entry has no waiting draft"
+    );
+    assert_eq!(bench.library.draft_text(), other);
+    bench.library.recover(&mut drafts, &bench.campaigns);
+    assert_eq!(bench.history(true), None);
+    assert!(!bench.library.unsaved(bench.at("Wolf.md")));
+    assert_eq!(bench.history(false), None);
+    restart(&mut bench, &mut drafts, |_| {});
+    assert_eq!(bench.library.draft_text(), other);
+    bench.open("Wolf.md");
+    assert_eq!(bench.library.typed("Gear"), Some((gear, true)));
+    assert_eq!(bench.library.draft_text(), saved);
+    let cold = "Cold from [[Winter";
+    for (first, last) in [("Gear", "Immunities"), ("Immunities", "Gear")] {
+        bench.library.set_field("Immunities", cold);
+        bench.library.drop_words(first);
+        bench.open("Ash.md");
+        bench.library.recover(&mut drafts, &bench.campaigns);
+        assert_eq!(bench.library.draft_text(), other);
+        assert_eq!(bench.history(false), None, "restore a parked field");
+        restart(&mut bench, &mut drafts, |_| {});
+        assert_eq!(bench.library.draft_text(), other);
+        bench.open("Wolf.md");
+        assert_eq!(bench.library.typed("Gear"), Some((gear, true)));
+        assert_eq!(bench.library.typed("Immunities"), Some((cold, true)));
+        bench.library.drop_words(first);
+        bench.library.drop_words(last);
+        assert!(!bench.library.dirty());
+        bench.open("Ash.md");
+        bench.open("Wolf.md");
+        assert_eq!(bench.history(false), None);
+        assert_eq!(bench.library.typed(first), None);
+        assert_eq!(
+            bench.history(false),
+            None,
+            "the first discard survives reopening"
+        );
+        let all = format!("{saved}\n\nGear: {gear}\n\nImmunities: {cold}");
+        assert_eq!(&*bench.library.draft_for_review(), all);
+        assert_eq!(bench.read("Wolf.md"), saved);
+    }
+    bench.library.drop_words("Gear");
+    let newer = saved.replace("| Gear | Rope |", "| Gear | A lantern |");
+    assert_ne!(newer, saved);
+    bench.library.edit_draft(&newer);
+    let refused = bench
+        .undo("Undo discard of Gear in Wolf")
+        .expect("the field changed");
+    assert!(refused.contains("Wolf.md"));
+    assert_eq!(bench.library.draft_text(), newer);
+    assert_eq!(bench.library.typed("Gear"), None);
+    assert_eq!(bench.library.typed("Immunities"), Some((cold, true)));
+    bench.library.edit_draft(&saved);
+    assert_eq!(bench.undo("Undo discard of Gear in Wolf"), None);
+    assert_eq!(bench.library.typed("Gear"), Some((gear, true)));
+    bench.library.drop_words("Gear");
+    bench.library.set_field("Gear", "New [[link");
+    assert!(!bench.undos().contains(&"Undo discard of Gear in Wolf"));
+    assert_eq!(bench.library.typed("Gear"), Some(("New [[link", true)));
+    bench.library.drop_words("Gear");
+    bench.library.drop_words("Immunities");
+    assert!(!bench.library.dirty());
+
     // Also after the save of an empty score, its modifier follows the next one.
     for (score, row) in [
         ("15", "| Dex | 15 | +2 | +2 |"),

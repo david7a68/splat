@@ -4843,7 +4843,14 @@ impl Made {
         }
     }
 
-    pub fn undo(&self, campaigns: &Campaigns) -> Result<(), String> {
+    pub fn choice_file(&self) -> Option<PathBuf> {
+        match &self.usage {
+            EntryUse::Active(_, Some(choice)) => Some(choice.file()),
+            _ => None,
+        }
+    }
+
+    fn check_files(&self, campaigns: &Campaigns) -> Result<Vec<&str>, String> {
         campaigns.still_open(&self.campaign)?;
         let root = &self.destination.root;
         let mut paths = Vec::new();
@@ -4851,9 +4858,77 @@ impl Made {
             let relative = file.path.strip_prefix(root).ok();
             let relative = relative.and_then(Path::to_str).unwrap_or_default();
             note_path(root, relative)?;
-            paths.push(Path::new(relative));
+            paths.push(relative);
         }
-        self.destination.check_undo(campaigns, paths.into_iter())?;
+        self.destination
+            .check_undo(campaigns, paths.iter().map(Path::new))?;
+        for (file, path) in self.act.files().iter().zip(&paths) {
+            writable(Some(root), &file.path).map_err(|why| match why {
+                crate::file_act::Refusal::ReadOnly(why) => format!("{path}: {}", why.reason()),
+                why => why.note_words(path),
+            })?;
+        }
+        Ok(paths)
+    }
+
+    /// Restore only the new files, with the same IDs. A new package choice must go back
+    /// with them in the same batch, over the current campaign text.
+    pub fn redo(&mut self, campaigns: &Campaigns) -> Result<(), String> {
+        let paths = self.check_files(campaigns)?;
+        let RepairKey { root, owner } = &self.destination;
+        let (id, private) = match *owner {
+            OwnerKey::Campaign(id) => (id, true),
+            OwnerKey::Package(id) => (id, false),
+            OwnerKey::Builtin => return Err("Choose a writable destination.".into()),
+        };
+        // All files in a copy share a folder. Check its manifest once and look for
+        // any of the IDs that sync could have put back at a different path.
+        check_destination(
+            root,
+            id,
+            private,
+            paths.first().ok_or("Nothing to restore.")?,
+        )?;
+        let mut files = self.act.files().to_vec();
+        let mut group = CopyGroup::default();
+        for (file, path) in files.iter().zip(paths) {
+            if file.before.is_some() {
+                return Err(format!("{path} was not a new file."));
+            }
+            group.ids.insert(Entry::parse(path, &file.after)?.id);
+        }
+        let packages = campaigns.modules().iter().map(|module| RepairKey {
+            owner: OwnerKey::Package(module.id),
+            root: module.path.clone(),
+        });
+        let campaign = if private {
+            Some(self.destination.clone())
+        } else {
+            campaigns.open_at().map(|(id, root)| RepairKey {
+                owner: OwnerKey::Campaign(id),
+                root,
+            })
+        };
+        group.check(packages.chain(campaign))?;
+        if let EntryUse::Active(_, Some(choice)) = &self.usage {
+            let now = CampaignDocument::read(&choice.campaign, &choice.path)?;
+            let [before, after] = &choice.row;
+            let edit = choice.replace_row(now, &campaigns.package_names(), [before, after])?;
+            let pending = PendingEdits::new(vec![edit])?;
+            files.extend(pending.changes.into_iter().map(|row| Change {
+                path: row.path,
+                before: Some(row.before),
+                after: row.after,
+            }));
+        }
+        crate::file_batch::apply(&files)?;
+        files.truncate(self.act.files().len());
+        self.act = FileAct::completed(files);
+        Ok(())
+    }
+
+    pub fn undo(&self, campaigns: &Campaigns) -> Result<(), String> {
+        self.check_files(campaigns)?;
         let EntryUse::Active(_, Some(choice)) = &self.usage else {
             return self.act.undo();
         };
@@ -4895,8 +4970,17 @@ impl ChoiceWrite {
 
     fn undone_in(&self, now: CampaignDocument, names: &PackageNames) -> Result<FileEdit, String> {
         let [before, after] = &self.row;
+        self.replace_row(now, names, [after, before])
+    }
+
+    fn replace_row(
+        &self,
+        now: CampaignDocument,
+        names: &PackageNames,
+        row: [&str; 2],
+    ) -> Result<FileEdit, String> {
         let package = (self.package.0, self.package.1.as_str());
-        let text = swap_package_row(&now.text, package, [after, before], names)?
+        let text = swap_package_row(&now.text, package, row, names)?
             .ok_or_else(|| choice_changed(package.1))?;
         now.checked(package, &text, &names.known)?;
         Ok((self.campaign.path.clone(), now.path, now.text, text))
