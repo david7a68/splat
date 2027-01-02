@@ -112,6 +112,11 @@ Words or choices the DM would have to recreate, or an operation that needs a
 decision before closing. A local draft keeps unfinished work on this computer
 without submitting it.
 
+**Earlier version**:
+What a file or a local draft held before Splat replaced or removed it. This
+computer keeps it for 30 days, outside the campaign.
+_Avoid_: Backup, archive, snapshot
+
 **Draft entry**:
 An incomplete or invalid entry retained for editing. Simulations that require
 its unresolved content cannot run until the issues are corrected.

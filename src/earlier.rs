@@ -121,6 +121,26 @@ pub(crate) fn places(found: Vec<Version>, owners: &Owners) -> Vec<Place> {
     places
 }
 
+/// A plain file can have the path that a note had before. The versions of that note stay with it
+/// while `holder` finds its file.
+pub(crate) fn drop_moved(
+    found: &mut Vec<Version>,
+    file: &Path,
+    holder: impl Fn(Uuid) -> Option<PathBuf>,
+) {
+    let text = std::fs::read_to_string(file);
+    if !text.is_ok_and(|text| claimed_id(&text).is_none()) {
+        return;
+    }
+    let mut moved = HashMap::new();
+    found.retain(|version| {
+        let moved = version
+            .note
+            .map(|note| *moved.entry(note).or_insert_with(|| holder(note).is_some()));
+        moved != Some(true)
+    });
+}
+
 impl Place {
     pub fn name(&self) -> String {
         self.name_at(&self.path)

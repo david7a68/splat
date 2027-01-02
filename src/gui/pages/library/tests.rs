@@ -3909,12 +3909,15 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
             if name == "Aboleth" {
                 items.remove(at);
             } else {
-                assert!(at + 3 <= items.len(), "{items:?}");
-                assert_eq!(
-                    &items[at..at + 3],
-                    ["Copy link", "Edit in Obsidian", "Show file"]
-                );
-                items.drain(at..at + 3);
+                let file = [
+                    "Copy link",
+                    "Edit in Obsidian",
+                    "Show file",
+                    "Earlier versions",
+                ];
+                assert!(at + file.len() <= items.len(), "{items:?}");
+                assert_eq!(&items[at..at + file.len()], file);
+                items.drain(at..at + file.len());
             }
             assert_eq!(items, acts, "{name}");
             shell.press("escape");
@@ -3939,6 +3942,7 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
         "Copy link",
         "Edit in Obsidian",
         "Show file",
+        "Earlier versions",
         "Delete entry",
     ];
     assert_eq!(menu_items(&mut shell, "Copy link"), acts);

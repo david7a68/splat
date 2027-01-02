@@ -6029,6 +6029,7 @@ fn world_rows_go_to_another_place() {
         "Copy link",
         "Edit in Obsidian",
         "Show file",
+        "Earlier versions",
         "Rename…",
         "Delete note",
     ];

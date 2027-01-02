@@ -53,8 +53,9 @@ write of `file_batch` takes away. A mistake in Splat then takes no words for goo
   that an ordinary save writes later. The Undo of a fight and of a package update write at once, so they run
   in `history::or_stop`: each write of `file_batch` in it stops at a fault.
   A page that overwrites an outside edit calls `history::keep_first` before it takes the DM's choice.
-- **Restore.** **Earlier versions** in Settings compares a version with the file, copies it, or puts it back
-  when no file is at its path and no other file has its note. It never replaces a file.
+- **Restore.** **Earlier versions** in Settings compares a version with the file, copies it, or puts it back.
+  It puts a file only into the open campaign, its session folder or a package, when no file is at the path
+  and no other file has the note. Undo and Redo make the same checks. It never replaces a file.
 
 These are the limits:
 
@@ -64,6 +65,7 @@ These are the limits:
   a draft key has the same gap.
 - The history has what Splat takes away. What Obsidian or a sync tool takes away is not there.
 - A recording, and any file larger than 32 MB, has the Trash alone.
+- A clock that is wrong by a month can end versions early. That needs two faults at once, so nothing guards it.
 - In a JSON or canvas file, a change of numbers or of the order makes no version: it is the state of a fight
   or the place of a card, not words.
 - A private note that the DM deletes stays in the history for 30 days.

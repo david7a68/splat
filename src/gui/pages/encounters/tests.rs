@@ -2074,6 +2074,11 @@ fn a_row_is_deleted_renamed_and_planned() {
 fn ledger_menu_fits(shell: &mut Shell) {
     let search = shell.expect_unclipped("Search encounters, groups and fights by name");
     let right = search.right() - crate::gui::theme::SCROLL_BAR_WIDTH;
+    // In a low window the menu is longer than the space below its row, and scrolls.
+    match shell.size().height > px(640.) {
+        true => _ = shell.expect_unclipped(Query::menu("Delete encounter")),
+        false => shell.press("end"),
+    }
     for action in ["Edit encounter", "Duplicate", "Delete encounter"] {
         let item = shell.expect_unclipped(Query::menu(action));
         assert!(

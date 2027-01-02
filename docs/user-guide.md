@@ -9,5 +9,6 @@
 | Plan a session, track story time, or record and process audio | [Sessions and the timeline](sessions-and-timeline.md) |
 | Prepare a fight, add reinforcements, or resume combat | [Encounters and runs](encounters-and-runs.md) |
 | Write World notes, roll tables, run house-rule trackers, or award loot | [World notes, trackers and loot](world-and-loot.md) |
+| Get back words that a save or a delete took away | [Files and recovery](app-behavior.md#get-words-back) |
 | Browse content, register a package, or repair an entry | [Library and packages](library-and-packages.md) |
 | Check a vault or edit Splat files in Obsidian | [Obsidian file layouts](obsidian-file-layouts.md) |

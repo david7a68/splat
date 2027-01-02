@@ -4,8 +4,9 @@ Splat reads `splat_schema: 2` and `timeline_version: 3`. It leaves files with
 other versions on disk and reports the path and reason. The reader hides
 Splat's own front matter. A flagged row stays in its file with a line warning.
 
-Splat keeps no version history for a note. To find an earlier version, check
-**File recovery** in Obsidian or the version history in Obsidian Sync.
+Splat keeps what it replaces or removes for 30 days, in [Earlier versions](app-behavior.md#get-words-back).
+For a change by Obsidian or Obsidian Sync, check **File recovery** in Obsidian or the version history in
+Obsidian Sync.
 
 ## Plain notes
 

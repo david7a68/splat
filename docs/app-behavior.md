@@ -168,6 +168,23 @@ This reference describes how Splat behaves across pages. The
 
 ## Files and recovery
 
+### Get words back
+
+Splat keeps the old version of a file for 30 days each time a save or a delete takes words away. The versions
+are on this computer only.
+
+1. Open **Settings → Earlier versions**, or choose **Earlier versions** under **⋯** on a note.
+2. Search for some of the words, or for the name of the file.
+3. Use the arrows beside **Version 2 of 3** to find the version that you want. The words that changed are marked.
+4. Select **Copy this version**, or the copy button above a marked change. **Open in Lookup** opens the note
+   beside it, so that you can paste. If the file is gone, open its campaign and select **Put the file back**.
+
+Splat does not have words that another program, such as Obsidian or a sync tool, took away. A recording or
+a file larger than 32 MB has no earlier version: look for it in the Trash of your computer. If the rail says
+**Earlier versions not kept**, select it to see the reason. Your notes still save.
+
+### Changes and repairs
+
 - On window focus, Splat checks campaign notes and registered packages for disk
   changes. Library, Lookup and encounter search reload changed content. If
   a file changed under an unsaved note, Splat keeps both versions and you choose. **Compare
