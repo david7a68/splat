@@ -1,6 +1,7 @@
 //! The scrolling plane of a canvas and its cards.
 mod arrows;
 mod geometry;
+mod routes;
 
 use super::{AutoPan, Mode, Placement, Site};
 use crate::canvas::{Board, Card, Clip, Content, Edge, Frame, Side};
