@@ -2017,13 +2017,16 @@ impl Library {
         let (Some(package), Some(entry)) = (note.owner.package_id(), &note.entry) else {
             return;
         };
-        let chosen = (entry.kind != "package").then_some(entry.id);
-        let what = chosen.map_or("Every entry in this package", |_| &entry.name);
+        let chosen =
+            (entry.kind != "package").then(|| crate::content_workspace::PackageEntry::of(entry));
+        let what = chosen
+            .as_ref()
+            .map_or("Every entry in this package", |_| &entry.name);
         let words = format!("{what} is now chosen for this campaign.");
-        match campaigns.choose_in_campaign(campaign.id, package, chosen) {
+        match campaigns.choose_in_campaign(campaign.id, package, chosen.as_ref()) {
             Ok(choice) => {
-                if let Some(id) = chosen {
-                    self.acts.changed(failed_choice(package, id));
+                if let Some(target) = chosen {
+                    self.acts.changed(failed_choice(package, target.id));
                 }
                 let open = campaigns.open_at();
                 self.wrote();

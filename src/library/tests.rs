@@ -3979,6 +3979,27 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     let file = bench.campaign.path.join("Campaign.md");
     let read = |path: &Path| fs::read_to_string(path).unwrap();
     let (before, prose) = (read(&file), "\nWe meet on Sunday.\n");
+    // The finder or Library can still show the entry that sync has just copied or moved.
+    bench.open("Ash.md");
+    let copy = "Ash (conflict).md";
+    bench.write(copy, bench.read("Ash.md"));
+    bench.choose();
+    assert_eq!(read(&file), before, "a disputed entry was chosen");
+    assert!(
+        bench
+            .library
+            .acts
+            .refusal()
+            .is_some_and(|why| why.contains("Ash.md"))
+    );
+    fs::remove_file(bench.file("Ash.md")).unwrap();
+    bench.choose();
+    assert_eq!(
+        read(&file),
+        before,
+        "the choice followed the ID to a different file"
+    );
+    fs::rename(bench.file(copy), bench.file("Ash.md")).unwrap();
     // What a saved entry needs is required at once.
     bench.open("Ash.md");
     bench.choose();

@@ -3,7 +3,7 @@
 mod creatures;
 
 use super::*;
-use crate::content_workspace::DuplicateCopy;
+use crate::content_workspace::{DuplicateCopy, PackageEntry};
 use crate::lookup::{ContentIndex, EntryFile, Folder, Origin};
 use crate::matching::shelf::Shelf;
 use crate::matching::{Rank, SearchIndex, asked};
@@ -103,7 +103,7 @@ pub struct DuplicateRepair {
 pub struct UnusedCreature {
     pub name: String,
     pub package: Uuid,
-    pub entry: Uuid,
+    pub entry: PackageEntry,
     pub words: String,
 }
 
@@ -445,24 +445,38 @@ impl Encounters {
         index
             .unused_creatures(ctx, &name.unwrap_or_default())
             .iter()
-            .map(|(package, entry, name, owner)| UnusedCreature {
-                package: *package,
-                name: name.clone(),
-                entry: *entry,
-                words: format!("{name} is in {owner}, which this campaign does not use."),
+            .filter_map(|&at| {
+                let item = &index.items[at];
+                let Folder::Package(package) = item.folder else {
+                    return None;
+                };
+                let name = &item.entry.name;
+                let owner = &item.owner;
+                Some(UnusedCreature {
+                    package,
+                    name: name.clone(),
+                    entry: PackageEntry::of(&item.entry),
+                    words: format!("{name} is in {owner}, which this campaign does not use."),
+                })
             })
             .collect()
     }
 
     /// Choose a creature of another package for this campaign.
-    pub fn choose_entry(&mut self, campaigns: &Campaigns, package: Uuid, entry: Uuid, name: &str) {
+    pub fn choose_entry(
+        &mut self,
+        campaigns: &Campaigns,
+        package: Uuid,
+        entry: &PackageEntry,
+        name: &str,
+    ) {
         let Some(active) = &self.active else { return };
         match campaigns.choose_in_campaign(active.id, package, Some(entry)) {
             Ok(write) => {
                 let words = format!("{name} is now chosen for this campaign.");
                 let undo = format!("Undo choose {name}");
                 self.acts
-                    .done(format!("choice:{entry}"), words, undo, move |world| {
+                    .done(format!("choice:{}", entry.id), words, undo, move |world| {
                         write.undo()?;
                         world.read_after_write();
                         Ok(())

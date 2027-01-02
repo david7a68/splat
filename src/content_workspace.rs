@@ -1324,29 +1324,87 @@ impl Campaigns {
         same.then_some(()).ok_or_else(why)
     }
 
-    /// Choose one entry of the package, or all of it.
+    /// A choice carries the file the DM saw, even if the page has not reloaded yet.
     pub fn choose_in_campaign(
         &self,
         owner: Uuid,
         package: Uuid,
-        entry: Option<Uuid>,
+        entry: Option<&PackageEntry>,
     ) -> Result<ChoiceWrite, String> {
         let campaign = self.choice_campaign(owner)?;
         let module = self
             .registered_module(package)
             .ok_or("This package is no longer in Splat.")?;
+        if let Some(entry) = entry {
+            let (document, catalogue) = entry.checked(&campaign, self.modules(), package)?;
+            return document.take(
+                (Some(package), &module.name),
+                Take::Also(entry.id),
+                catalogue.links(),
+                &catalogue.package_names(),
+            );
+        }
         let document = CampaignDocument::load(&campaign)?;
         let folder = content::read_folder(&module.path)?;
         let entries = content::formats::Readable::new(&folder.entries);
-        // A name in the file can be the name of any registered package.
-        let names = self.package_names();
-        let take = entry.map_or(Take::All, Take::Also);
-        document.take((Some(module.id), &module.name), take, &entries, &names)
+        document.take(
+            (Some(package), &module.name),
+            Take::All,
+            &entries,
+            &self.package_names(),
+        )
     }
 
     /// The names of the packages for one act, from the package files as they are now.
     pub fn package_names(&self) -> PackageNames {
         PackageNames::read(registered(self.modules()))
+    }
+}
+
+/// The identity of a single choice. Changes to the entry’s body do not move it.
+#[derive(Clone)]
+pub struct PackageEntry {
+    pub id: Uuid,
+    kind: String,
+    path: String,
+}
+
+impl PackageEntry {
+    pub fn of(entry: &Entry) -> Self {
+        Self {
+            id: entry.id,
+            kind: entry.kind.clone(),
+            path: entry.path.clone(),
+        }
+    }
+
+    pub fn checked(
+        &self,
+        campaign: &Campaign,
+        modules: &[Module],
+        package: Uuid,
+    ) -> Result<(CampaignDocument, Arc<Catalogue>), String> {
+        modules
+            .iter()
+            .find(|module| module.id == package)
+            .ok_or("This package is no longer in Splat.")?
+            .check_entry_owner()?;
+        let (document, catalogue) = Catalogue::load_with_document(modules, campaign)?;
+        if !catalogue
+            .unique_entry(&Reference::Id(self.id))
+            .is_some_and(|found| {
+                !found.private
+                    && found.owner == package
+                    && found.entry.path == self.path
+                    && found.entry.kind == self.kind
+            })
+        {
+            return Err(format!(
+                "Check {} in Library. The entry changed or another file has its ID.",
+                self.path
+            ));
+        }
+        Ok((document, catalogue))
     }
 }
 
@@ -2293,8 +2351,12 @@ impl Catalogue {
     }
     /// A claim from another owner can leave a usable entry with a disputed ID.
     pub(crate) fn resolves_once(&self, reference: &Reference) -> bool {
-        self.resolved_entry(reference)
-            .is_some_and(|(id, _)| !self.claimed.contains_key(&id))
+        self.unique_entry(reference).is_some()
+    }
+
+    fn unique_entry(&self, reference: &Reference) -> Option<&IndexedEntry> {
+        let (id, entry) = self.resolved_entry(reference)?;
+        (!self.claimed.contains_key(&id)).then_some(entry)
     }
     fn resolved_entry(&self, reference: &Reference) -> Option<(Uuid, &IndexedEntry)> {
         let id = match reference {
@@ -3295,11 +3357,14 @@ impl WholePackages {
             }
             (OwnerKey::Package(package), Some(campaign)) if choose => {
                 let entry = write()?;
-                let used =
-                    match campaigns.choose_in_campaign(campaign.id, package, Some(entry.0.id)) {
-                        Ok(choice) => EntryUse::Active(campaign.id, Some(Box::new(choice))),
-                        Err(error) => EntryUse::ChoiceFailed(campaign.id, error),
-                    };
+                let used = match campaigns.choose_in_campaign(
+                    campaign.id,
+                    package,
+                    Some(&PackageEntry::of(&entry.0)),
+                ) {
+                    Ok(choice) => EntryUse::Active(campaign.id, Some(Box::new(choice))),
+                    Err(error) => EntryUse::ChoiceFailed(campaign.id, error),
+                };
                 return Ok((entry, used));
             }
             (OwnerKey::Campaign(id), Some(active)) if id == active.id => EntryUse::Active(id, None),

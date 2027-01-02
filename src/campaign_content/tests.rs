@@ -532,7 +532,10 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
                 content.choose_found(guide.id, true);
             }
             "add one" => {
-                let write = campaigns.choose_in_campaign(active.id, guide.id, Some(wolf));
+                let target = crate::content_workspace::PackageEntry::of(
+                    &content.current().unwrap().catalogue.entries[&wolf].entry,
+                );
+                let write = campaigns.choose_in_campaign(active.id, guide.id, Some(&target));
                 return write.err();
             }
             "clear one" | "clear the last" => content.toggle_entry(guide.id, scout, false),

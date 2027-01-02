@@ -304,7 +304,7 @@ fn offers(
             .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
                 let app = &mut root.app;
                 app.encounters
-                    .choose_entry(&app.campaigns, package, entry, &name);
+                    .choose_entry(&app.campaigns, package, &entry, &name);
             }));
         let words = kit::secondary_text(creature.words).min_w_0();
         let line = kit::wrapping_row().items_baseline().gap(S);
