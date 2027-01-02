@@ -71,13 +71,21 @@ pub enum Showing {
     Nothing,
 }
 
+/// A link can point into the results without choosing a search match.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum RowSource {
+    #[default]
+    None,
+    Link,
+    Search,
+}
+
 /// What the panel shows beside its search. Back returns all of it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Seen {
     /// The words in the search beside the entry.
     words: String,
-    /// The words found the entry. A link did not use them.
-    found: bool,
+    row: RowSource,
     results_open: bool,
     /// The DM chose the entry, which closed the list. The entry comes back without the list.
     chosen: bool,
@@ -89,7 +97,7 @@ pub struct Seen {
 impl Seen {
     fn forget_words(&mut self) {
         self.words.clear();
-        self.found = false;
+        self.row = RowSource::None;
     }
 }
 
@@ -350,7 +358,7 @@ pub struct Lookup {
     view: View,
     pub focus_search: SearchFocus,
     pub reader: Reader,
-    pub npc: Option<OpenCard<GeneratedCard>>,
+    npc: Option<OpenCard<GeneratedCard>>,
     pub acts: design::Acts<Lookup>,
     index: Option<Arc<ContentIndex>>,
     pub error: Option<String>,
@@ -1127,46 +1135,55 @@ impl Lookup {
         self.check_target();
     }
 
-    /// The entries and notes opened last, with a title and a detail.
-    pub fn recent(&self) -> Vec<(Shown, String, String)> {
-        let here = self.place_of(self.showing());
-        let mut found: Vec<(Shown, String, String)> = Vec::new();
-        let mut entries = Vec::new();
+    /// The last visits, with a clue when another file could have the same title.
+    pub fn recent(&self) -> Vec<(Shown, String, Option<String>)> {
+        let here = self.showing();
+        let mut found: Vec<(Shown, String, Showing)> = Vec::new();
         let kept = self.kept_here().iter().filter_map(|kept| self.shown(kept));
         for place in self.here.recent.iter().cloned().chain(kept) {
-            if Some(&place) == here.as_ref() || found.iter().any(|(other, ..)| *other == place) {
+            let Some(to) = self.find(&place).filter(|&to| to != here) else {
+                continue;
+            };
+            if found.iter().any(|(_, _, other)| *other == to) {
                 continue;
             }
-            let (title, detail) = match (self.find(&place), &self.index) {
-                (Some(Showing::Entry(at)), Some(index)) => {
-                    let title = index.name_of(&index.items[at]).to_owned();
-                    entries.push((found.len(), at));
-                    (title, index.result_detail(at))
-                }
-                (Some(Showing::Written(at)), _) => {
-                    let note = &self.here.written.notes[at];
-                    (note.title.clone(), note.detail.clone())
-                }
+            let Some(place) = self.place_of(to) else {
+                continue;
+            };
+            let title = match (to, &self.index) {
+                (Showing::Entry(at), Some(index)) => index.name_of(&index.items[at]),
+                (Showing::Written(at), _) => &self.here.written.notes[at].title,
                 _ => continue,
             };
-            found.push((place, title, detail));
+            found.push((place, title.to_owned(), to));
             if found.len() == RECENT_SHOWN {
                 break;
             }
         }
-        // Only compare the entries in Recent. A large campaign can have many more of one name.
-        if let Some(index) = &self.index {
-            for &(row, at) in &entries {
-                let named = entries
-                    .iter()
-                    .filter(|(other, _)| found[*other].1 == found[row].1);
-                if let Some(folder) = index.shared_folder_among(at, named.map(|(_, at)| *at)) {
-                    let detail = &mut found[row].2;
-                    *detail = format!("{folder} · {detail}");
-                }
-            }
-        }
+        let titles: Vec<_> = found.iter().map(|(_, title, _)| title.clone()).collect();
         found
+            .into_iter()
+            .map(|(place, title, to)| {
+                let shared = titles.iter().filter(|other| **other == title).count() > 1;
+                let detail = match (to, &self.index) {
+                    (Showing::Entry(at), Some(index)) => {
+                        let item = &index.items[at];
+                        if item.duplicate_identity.is_some() || item.creature_file.is_some() {
+                            Some(index.result_detail(at))
+                        } else if let Some(folder) = index.shared_folder(at) {
+                            Some(format!("{folder} · {}", index.result_detail(at)))
+                        } else {
+                            shared.then(|| index.result_detail(at))
+                        }
+                    }
+                    (Showing::Written(at), _) if shared => {
+                        Some(self.here.written.notes[at].detail.clone())
+                    }
+                    _ => None,
+                };
+                (place, title, detail)
+            })
+            .collect()
     }
 
     fn kept_here(&self) -> &[Kept] {
@@ -1198,9 +1215,20 @@ impl Lookup {
         let Some(campaign) = &self.campaign else {
             return all;
         };
-        let places = self.here.recent.iter().filter_map(Kept::of);
+        // Keep a missing visit in case its file comes back. For a moved file,
+        // compare and save the same current path that Recent opens.
+        let places = self.here.recent.iter().filter_map(|place| {
+            let current = self.find(place).and_then(|to| self.place_of(to));
+            Kept::of(current.as_ref().unwrap_or(place))
+        });
+        let kept = self.kept_here().iter().map(|old| {
+            self.shown(old)
+                .as_ref()
+                .and_then(Kept::of)
+                .unwrap_or_else(|| old.clone())
+        });
         let mut recent: Vec<Kept> = Vec::new();
-        for place in places.chain(self.kept_here().iter().cloned()) {
+        for place in places.chain(kept) {
             if recent.len() == RECENT_KEPT {
                 break;
             }
@@ -1215,12 +1243,17 @@ impl Lookup {
     }
 
     pub fn open_recent(&mut self, recent: &Shown) {
-        let last = self.here.trail.peek(Step::Back).map(|visit| &visit.shown);
-        if last == Some(recent) && self.showing() == Showing::Nothing {
+        let Some(to) = self.find(recent) else {
+            return;
+        };
+        let last = self.here.trail.peek(Step::Back);
+        if self.showing() == Showing::Nothing
+            && last.and_then(|visit| self.find(&visit.shown)) == Some(to)
+        {
             self.go(Step::Back);
             self.replace_query("");
             self.here.seen.forget_words();
-        } else if let Some(to) = self.find(recent) {
+        } else {
             self.show_now(to, false);
         }
         self.here.seen.results_open = false;
@@ -1280,7 +1313,7 @@ impl Lookup {
             _ => return,
         };
         if found.is_none() {
-            self.here.seen.found = false;
+            self.here.seen.row = RowSource::None;
         }
         self.here.seen.target = found;
     }
@@ -1427,6 +1460,7 @@ impl Lookup {
     fn navigate(&mut self, position: usize) {
         let target = self.reader.passage.clone().map(|(_, target)| target);
         self.show_now(Showing::Entry(position), target.is_some());
+        self.here.seen.row = RowSource::Link;
         self.jump_to(target);
         self.here.seen.results_open = false;
     }
@@ -1514,11 +1548,10 @@ impl Lookup {
 
     /// The first searched word in the result's line, for the reader that opens elsewhere.
     fn automatic_match(&self, item: &Item) -> Option<ReaderMatch> {
-        let matches = self.matches()?;
+        let (matches, row) = self.found_row()?;
         if item.in_world() || item.lower.contains(&matches.query) {
             return None;
         }
-        let row = self.here.highlight?;
         let line = matches.excerpt(row)?.0;
         let hit = matching::first_found(&line, &matches.line_words(row))?;
         let words = line[hit].to_owned();
@@ -1649,7 +1682,9 @@ impl Lookup {
     }
 
     fn found_row(&self) -> Option<(&Matches, usize)> {
-        self.matches().zip(self.here.highlight)
+        self.matches()
+            .zip(self.here.highlight)
+            .filter(|_| self.here.seen.row == RowSource::Search)
     }
 
     pub fn has_found_row(&self) -> bool {
@@ -1661,9 +1696,13 @@ impl Lookup {
         Some((found, found.hit(row)?))
     }
 
-    fn keep_matches(&mut self, found: Matches) {
+    fn mark_open_row(&mut self) {
+        let Some(found) = self.matches() else {
+            return;
+        };
         let highlight = match self.here.open {
-            _ if !self.here.seen.found => None,
+            _ if self.here.seen.row == RowSource::None => None,
+            _ if self.here.seen.row == RowSource::Link && !self.here.seen.results_open => None,
             _ if self.here.seen.words.trim().to_lowercase() != found.query => None,
             Showing::Written(at) => found.hits.row_of(Hit::Written(at)),
             Showing::Entry(at) => {
@@ -1674,8 +1713,15 @@ impl Lookup {
             _ => None,
         };
         self.here.seen.show_all |= highlight >= Some(rows_shown(found.hits.len(), false));
+        self.here.requested |= self.here.seen.row == RowSource::Link
+            && highlight.is_some()
+            && highlight != self.here.highlight;
         self.here.highlight = highlight;
+    }
+
+    fn keep_matches(&mut self, found: Matches) {
         self.here.search = Search::Ready(Box::new(found));
+        self.mark_open_row();
         self.open_requested_match();
     }
 
@@ -1738,7 +1784,7 @@ impl Lookup {
             self.jump_to(target);
         }
         self.here.highlight = Some(row);
-        self.here.seen.found = true;
+        self.here.seen.row = RowSource::Search;
         true
     }
 
@@ -1812,11 +1858,12 @@ impl Lookup {
         self.here.seen.results_open = true;
         self.here.seen.chosen = false;
         self.here.requested = true;
+        self.mark_open_row();
     }
 
     pub fn close_results(&mut self) {
         let ambiguous = self.matches().is_some_and(|found| found.ambiguous);
-        if self.match_count() != 0 && (self.here.highlight.is_some() || !ambiguous) {
+        if self.match_count() != 0 && (self.has_found_row() || !ambiguous) {
             self.finish_search();
             self.here.seen.results_open = false;
             self.here.seen.chosen = true;
@@ -1833,7 +1880,7 @@ impl Lookup {
         }
         // After a link no result is open. Enter opens the best one, as it does for new words.
         let ambiguous = self.matches().is_some_and(|found| found.ambiguous);
-        if self.here.highlight.is_none() && !ambiguous {
+        if !self.has_found_row() && !ambiguous {
             self.preview_row(0);
         }
         self.close_results();
@@ -2012,7 +2059,7 @@ impl Lookup {
         saved: Option<SavedCard>,
         files: &mut world::files::Files,
     ) {
-        let Some(campaign) = &self.campaign else {
+        let Some(campaign) = self.campaign.clone() else {
             return;
         };
         let npc = matches!(saved, Some(SavedCard::Lookup(_)));
@@ -2020,10 +2067,10 @@ impl Lookup {
             Ok(made) => {
                 let change = Changed::note(campaign.id, &made.relative);
                 if npc {
-                    self.npc = None;
+                    self.take_generated();
                 }
-                let focus = world::TextFocus::after_create(campaign, &made, self.index_read());
-                files.record(campaign, made, saved);
+                let focus = world::TextFocus::after_create(&campaign, &made, self.index_read());
+                files.record(&campaign, made, saved);
                 self.replace_query("");
                 self.here.seen.results_open = false;
                 self.files_written(change);
@@ -2070,6 +2117,21 @@ impl Lookup {
 
     pub fn generated_card(&self) -> Option<&GeneratedCard> {
         self.npc.as_ref().map(OpenCard::current)
+    }
+
+    pub fn can_undo_reroll(&self) -> bool {
+        self.npc.as_ref().is_some_and(OpenCard::can_undo)
+    }
+
+    /// A generated visit belongs to the one card held here. Saving, discarding or
+    /// handing it to World ends those visits on both sides of the current entry.
+    pub fn take_generated(&mut self) -> Option<OpenCard<GeneratedCard>> {
+        let card = self.npc.take()?;
+        self.here.npc_shown = false;
+        self.here
+            .trail
+            .retain_mut(|visit| visit.shown != Shown::Card);
+        Some(card)
     }
 
     pub fn generated_on_screen(&self) -> bool {
@@ -2162,7 +2224,7 @@ impl Lookup {
 
     pub fn discard_generated(&mut self) {
         self.here.create_error = None;
-        let Some(card) = self.npc.take().map(OpenCard::into_current) else {
+        let Some(card) = self.take_generated().map(OpenCard::into_current) else {
             return;
         };
         let name = card.npc.name.clone();

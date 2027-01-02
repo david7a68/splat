@@ -1462,31 +1462,42 @@ impl Splat {
             if let Some(name) = self.lookup.generated().map(|npc| npc.name.as_str()) {
                 self.world_page.refuse_lookup_npc(name);
             }
-        } else if let Some(card) = self.lookup.npc.take() {
+        } else if let Some(card) = self.lookup.take_generated() {
             self.world_page.show_generated(card);
         }
         self.lookup.close();
         self.page = Page::World;
     }
 
-    fn open_written(&mut self, place: lookup::WrittenIn, excerpt: Option<&lookup::Excerpt>) {
+    fn open_written(
+        &mut self,
+        place: lookup::WrittenIn,
+        excerpt: Option<&lookup::Excerpt>,
+    ) -> bool {
         match place {
             lookup::WrittenIn::Session(id) => {
                 self.open_session(id);
+                if self.sessions.gv_selected() != Some(id)
+                    || self.sessions.gv_selected_note().is_none()
+                {
+                    return false;
+                }
                 match excerpt {
                     Some(excerpt) => self.sessions.gv_show_excerpt(id, excerpt),
                     None => self.sessions.gv_show_match(id, self.lookup.query()),
                 }
+                true
             }
             lookup::WrittenIn::Event(id) => {
                 let (words, book) = (self.lookup.query(), &mut self.timeline);
                 self.timeline_page.open_written(&id, book, words, excerpt);
                 self.page = Page::Timeline;
+                self.timeline_page.selected.as_ref() == Some(&id)
             }
         }
     }
 
-    fn open_from_lookup(&mut self, open: lookup::OpenEntry) {
+    fn open_from_lookup(&mut self, open: lookup::OpenEntry) -> bool {
         let campaign = self.campaigns.active_id();
         let note = open.entry.kind == "world" || open.entry.kind == world::NOTE_KIND;
         if campaign.is_some() && note {
@@ -1494,13 +1505,14 @@ impl Splat {
             if let Some(target) = open.passage {
                 self.world_page.open_passage(open.entry.id, Some(target));
             }
-            self.lookup.close();
         } else if !self.library.draft_stays() {
             self.page = Page::Library;
             self.library
                 .read_from_lookup(open.file, &open.entry, campaign, open.find);
-            self.lookup.close();
+        } else {
+            return false;
         }
+        true
     }
 
     fn follow_packages(&mut self) {

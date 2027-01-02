@@ -119,8 +119,19 @@ pub(crate) fn view(
         focus == SearchFocus::Selected || (host == Host::Panel && page < root.pages.lookup.listed);
     let keys = result_keys(root, page, reveal);
     let recent = Recent::of(root);
+    // A link marks its row, but Enter in the search still asks for the best match.
+    let search_keys = keys.clone().keeps_enter(|root| {
+        let lookup = &mut root.app.lookup;
+        if lookup.here.highlight.is_none() || lookup.has_found_row() {
+            return false;
+        }
+        if lookup.accept_search() {
+            lookup.focus_search = SearchFocus::Reader;
+        }
+        true
+    });
     let listed = if root.app.lookup.results_shown() {
-        Some(&keys)
+        Some(&search_keys)
     } else {
         recent.as_ref().and_then(|recent| recent.keys.as_ref())
     };
@@ -450,10 +461,10 @@ fn open_shown(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatR
     cx.notify();
     let panel = root.app.lookup.open;
     let shown = root.app.lookup.visit();
-    open_page(root, cx);
-    if root.app.lookup.open {
+    if !open_page(root, cx) {
         return;
     }
+    root.app.lookup.close();
     if panel {
         root.places.left_lookup(shown);
     }
@@ -464,11 +475,9 @@ fn open_shown(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatR
     }
 }
 
-fn open_page(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+fn open_page(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> bool {
     if let Some(id) = member(&root.app) {
-        root.app.lookup.close();
-        crate::gui::pages::party::open_member(root, id, cx);
-        return;
+        return crate::gui::pages::party::open_member(root, id, cx);
     }
     let state = &mut root.pages.lookup;
     let lookup = &root.app.lookup;
@@ -478,7 +487,7 @@ fn open_page(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         return root.app.open_written(place, excerpt.as_ref());
     }
     let Some(mut open) = root.app.lookup.entry_to_open() else {
-        return;
+        return false;
     };
     if let Some(found) = state.jump.find.current_match() {
         if let Some(campaign) = root.app.campaigns.active_id()
@@ -489,7 +498,7 @@ fn open_page(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         }
         open.find = Some(found);
     }
-    root.app.open_from_lookup(open);
+    root.app.open_from_lookup(open)
 }
 
 pub(crate) fn open_action(
@@ -743,7 +752,7 @@ fn generate(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<Button> {
 
 /// What stands under a search with no words.
 struct Recent {
-    shown: Vec<(Shown, String, String)>,
+    shown: Vec<(Shown, String, Option<String>)>,
     /// The keys of the open list, also from the search. None while it is folded or empty.
     keys: Option<kit::Keys<SplatRoot>>,
 }
@@ -811,21 +820,10 @@ impl Recent {
                 kit::button::flush_line([open].into_iter().chain(generate)).into_any_element(),
             );
         };
-        let titles: Vec<_> = shown.iter().map(|(_, title, _)| title.clone()).collect();
-        let index = root.app.lookup.index();
         let rows = shown
             .into_iter()
             .enumerate()
-            .map(|(at, (place, title, detail))| {
-                let shared = titles.iter().filter(|other| **other == title).count() > 1;
-                // The other creature can still be open, or have fallen out of Recent.
-                let file = match (&index, place) {
-                    (Some(index), Shown::Entry(file)) => index
-                        .position(file.id)
-                        .is_some_and(|at| index.items[at].creature_file.is_some()),
-                    _ => false,
-                };
-                let detail = (shared || file).then_some(detail);
+            .map(|(at, (_, title, detail))| {
                 let name = match &detail {
                     Some(detail) => format!("{title} · {detail}"),
                     None => title.clone(),
@@ -874,14 +872,11 @@ fn result_keys(root: &mut SplatRoot, page: usize, reveal: bool) -> kit::Keys<Spl
     let requested = std::mem::take(&mut lookup.here.requested) || reveal;
     let shown = lookup.results();
     let state = &mut root.pages.lookup;
-    if state.result_index.replace(shown) != Some(shown) || requested {
-        let keys = &mut state.result_keys;
-        let row = lookup.here.highlight.filter(|&row| row < shown.count);
-        let row = row.map(|row| (row, kit::RowIds::id(&shown, row)));
-        keys.replace_results(row, requested);
-    }
+    let replace = state.result_index.replace(shown) != Some(shown) || requested;
+    let row = lookup.here.highlight.filter(|&row| row < shown.count);
+    let linked = row.is_some() && !lookup.has_found_row();
     let rows = std::rc::Rc::new(shown);
-    kit::Keys::new(
+    let keys = kit::Keys::new(
         shown.count,
         page,
         |root: &mut SplatRoot| &mut root.pages.lookup.result_keys,
@@ -906,7 +901,17 @@ fn result_keys(root: &mut SplatRoot, page: usize, reveal: bool) -> kit::Keys<Spl
     .commands(move |root, id| match kit::RowIds::row_of(&shown, id) {
         Some(row) if root.app.lookup.results() == shown => result_commands(root, shown, id, row),
         _ => Vec::new(),
-    })
+    });
+    if replace {
+        if linked {
+            state.result_keys.reset();
+            keys.suggest(root, row, requested);
+        } else {
+            let row = row.map(|row| (row, kit::RowIds::id(&shown, row)));
+            state.result_keys.replace_results(row, requested);
+        }
+    }
+    keys
 }
 
 /// What the reader offers for the same entry, then the acts on the row.
@@ -1221,7 +1226,7 @@ fn card(
         "lookup-discard-npc",
         "lookup-undo-reroll",
     ];
-    let undo = lookup.npc.as_ref().is_some_and(|card| card.can_undo());
+    let undo = lookup.can_undo_reroll();
     let actions = kit::npc_card::actions(
         ids.map(Into::into),
         &destination,

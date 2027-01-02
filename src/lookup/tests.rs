@@ -2550,6 +2550,30 @@ fn a_row_acts_on_its_own_file_or_says_why_not() {
         (open.file, open.passage),
         (section, Some(Passage::Heading("Floodgate".into())))
     );
+    // A link should reveal the exact heading again after the index changes.
+    let at = lookup.index().unwrap().at_path("Gate.md").unwrap();
+    let before = lookup.visit().unwrap();
+    let row = lookup.here.highlight.unwrap();
+    let link = lookup.reader.go(at, Some("Floodgate".into())).unwrap();
+    lookup.follow_nav(link);
+    lookup.open_results();
+    let marked = |lookup: &Lookup| {
+        assert_eq!(lookup.here.highlight, Some(row), "the linked heading");
+        let file = lookup.result_row(row).unwrap().file.unwrap();
+        assert_eq!(file.heading.as_deref(), Some("Floodgate"));
+        assert!(!lookup.has_found_row(), "a link did not accept the search");
+    };
+    marked(&lookup);
+    lookup.take_index(ContentIndex::load(&modules, Some(&campaign)).unwrap());
+    lookup.refresh_matches();
+    marked(&lookup);
+    lookup.go(Step::Back);
+    assert_eq!(
+        lookup.visit(),
+        Some(before),
+        "expansion did not add a visit"
+    );
+    lookup.refresh_matches();
     // The heading goes. The note stays open, and the next press names the note alone.
     put(dir.path(), "Gate.md", "# Gate\n\nThe floodgate rusts.\n");
     let changed = BTreeSet::from(["Gate.md".to_owned()]);
@@ -3811,6 +3835,93 @@ fn back_and_forward_return_to_what_was_on_screen() {
     lookup.refresh_matches();
     assert!(count > RESULTS_LISTED);
     assert_eq!(lookup.result_count(), count);
+
+    // A later card must not take the place of a discarded card in Back or Forward.
+    lookup.set_query("");
+    lookup.open_position(qorvax);
+    lookup.keep_generated(card(&campaign, "Nell"));
+    lookup.search_for("bay");
+    assert!(lookup.accept_search());
+    lookup.show_generated();
+    assert_eq!(place(&lookup), "NPC Nell");
+    lookup.discard_generated();
+    lookup.set_query("");
+    lookup.keep_generated(card(&campaign, "Orla"));
+    lookup.go(Step::Back);
+    assert_eq!(place(&lookup), "Bay");
+    // The visits to Bay with and without the search can both stand in the trail.
+    if lookup.query().is_empty() {
+        lookup.go(Step::Back);
+        assert_eq!((place(&lookup).as_str(), lookup.query()), ("Bay", "bay"));
+    }
+    lookup.go(Step::Back);
+    assert_eq!(place(&lookup), "Qorvax", "Nell is gone");
+    assert_eq!(lookup.generated().unwrap().name, "Orla");
+    lookup.go(Step::Forward);
+    assert_eq!(place(&lookup), "Bay");
+}
+
+#[test]
+fn a_moved_note_has_one_place_in_recent() {
+    let npc = new_world("Harper", "type: npc", "Keeps the bridge.");
+    let wolf = creature("Ash Wolf", "");
+    let (dir, campaign) = campaign_with(&[
+        ("Harper.md", &npc),
+        ("Bay.md", "Wet."),
+        ("Pier.md", "Busy."),
+        ("Wolf.md", &wolf),
+        ("Wolf copy.md", &wolf),
+    ]);
+    let mut lookup = lookup_in(load(&campaign), &campaign);
+    let open = |lookup: &mut Lookup, path: &str| {
+        let at = lookup.index().unwrap().at_path(path).unwrap();
+        lookup.open_position(at);
+    };
+    for path in ["Bay.md", "Pier.md", "Wolf.md", "Wolf copy.md", "Harper.md"] {
+        open(&mut lookup, path);
+    }
+    let old = lookup.recent_to_keep();
+    let id = lookup.current_id().unwrap();
+    std::fs::create_dir_all(dir.path().join("NPCs")).unwrap();
+    let moved = "NPCs/Harper.md";
+    std::fs::rename(dir.path().join("Harper.md"), dir.path().join(moved)).unwrap();
+    lookup.take_index(load(&campaign));
+    let recent = |lookup: &Lookup| {
+        lookup
+            .recent()
+            .into_iter()
+            .map(|(place, ..)| {
+                let Shown::Entry(file) = place else {
+                    panic!("a file visit")
+                };
+                file.path
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(lookup.current_id(), Some(id));
+    assert_eq!(
+        recent(&lookup),
+        ["Wolf copy.md", "Wolf.md", "Pier.md", "Bay.md"]
+    );
+    // The UI state can also contain a visit from before the move.
+    lookup.restore_recent(&old);
+    open(&mut lookup, "Pier.md");
+    lookup.search_for("Harper");
+    assert!(lookup.accept_search());
+    open(&mut lookup, "Pier.md");
+    assert_eq!(
+        recent(&lookup),
+        [moved, "Wolf copy.md", "Wolf.md", "Bay.md"]
+    );
+    let saved = lookup.recent_to_keep();
+    assert_eq!(saved[&campaign.id].len(), 5);
+    assert_eq!(saved[&campaign.id][1], Kept::Entry(id, moved.into()));
+    let mut reopened = lookup_in(load(&campaign), &campaign);
+    reopened.restore_recent(&saved);
+    assert_eq!(
+        recent(&reopened),
+        ["Pier.md", moved, "Wolf copy.md", "Wolf.md", "Bay.md"]
+    );
 }
 
 /// More notes than one frame may read, so each answer comes later.

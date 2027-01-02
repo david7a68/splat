@@ -386,6 +386,15 @@ fn a_search_by_keys_and_the_way_back() {
     let kept = shell.read_app(|app| app.lookup.recent()).into_iter();
     assert_eq!(kept.map(|row| row.1).collect::<Vec<_>>(), recent);
     shell.expect_unclipped("Generate NPC");
+    shell.screen_reader();
+    let file = &opened.as_ref().unwrap().path;
+    let bounds = shell.expect_unclipped("id:lookup-recent-0");
+    assert!(
+        shell.drawn_in(bounds).contains(file.as_str()),
+        "show the chosen Ash Wolf file"
+    );
+    let wolf = shell.target_starting(&format!("Ash Wolf · {file} · "));
+    shell.accessible("ListBoxOption", &wolf);
     shell.capture("run-lookup__06-recent-after-a-restart__1200x800");
     // The search passes its arrows and Enter to Recent.
     shell.press("ctrl-k down");
@@ -423,7 +432,6 @@ fn a_search_by_keys_and_the_way_back() {
     assert!(shell.read_app(|app| app.lookup.results_shown()), "Down");
 
     // Recent must tell the two places apart even after a third visit.
-    shell.screen_reader();
     let places = ["North", "South"].map(|folder| {
         let file = format!("{folder}/Reed Ford.md");
         (folder, shell.flat_note(&file, "splat_type: location", ""))
@@ -458,6 +466,24 @@ fn a_search_by_keys_and_the_way_back() {
         shell.read_app(|app| app.lookup.current_id()),
         Some(places[0].1)
     );
+    // North is now open. The lone Reed Ford still needs its folder.
+    shell.click("id:lookup-recent-open");
+    for (width, height) in [
+        (960., 640.),
+        (960., 1080.),
+        (1920., 1080.),
+        (1920., 2160.),
+        (3840., 2160.),
+        (1200., 800.),
+    ] {
+        shell.resize(width, height);
+        shell.settle();
+        let south = shell.target_starting("Reed Ford · South · ");
+        shell.accessible("ListBoxOption", &south);
+        let bounds = shell.expect_unclipped(&south);
+        assert!(shell.drawn_in(bounds).contains("South"));
+        shell.capture_layout("lookup-recent-one-namesake");
+    }
     shell.press("ctrl-k");
     shell.type_text("fire");
     shell.press("tab");
@@ -526,6 +552,18 @@ press ctrl-k                | [wolf] Wolf, row 0, search
 click id:lookup-result-1    | [wolf] Cinder Wolf, row 1, entry
 press ctrl-k end space      | [wolf ] Cinder Wolf, row 1, search",
     );
+    // A link to the second result marks it without accepting it for Enter.
+    shell.update_and_notify(|root| {
+        let lookup = &mut root.app.lookup;
+        let file = lookup.result_row(1).unwrap().file.unwrap();
+        let at = lookup.index().unwrap().at_entry_file(&file).unwrap();
+        lookup.open_position(at);
+    });
+    shell.press("ctrl-k");
+    shell.expect_entry("Cinder Wolf", "linked row");
+    assert_eq!(shell.read_app(|app| app.lookup.here.highlight), Some(1));
+    shell.press("enter");
+    shell.expect_entry("Wolf", "the best match after a link");
     shell.press("escape");
     shell.click("Library");
     // As in Lookup, a link keeps the words, and no row is marked when the results do not hold the entry.

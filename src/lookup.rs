@@ -1640,11 +1640,7 @@ impl ContentIndex {
 
     /// For a note that shares its name, the end of the folder that tells it apart.
     pub fn shared_folder(&self, at: usize) -> Option<&str> {
-        self.shared_folder_among(at, self.titled(&self.items[at].lower))
-    }
-
-    fn shared_folder_among(&self, at: usize, named: impl Iterator<Item = usize>) -> Option<&str> {
-        self.shared_path(at, self.folder_ends(named).as_ref())
+        self.tables.shared_folders.get(&at).map(String::as_str)
     }
 
     fn parent_folder(&self, at: usize) -> &str {
@@ -1655,55 +1651,24 @@ impl ContentIndex {
             .map_or("", |(folder, _)| folder)
     }
 
-    fn folder_ends(&self, named: impl Iterator<Item = usize>) -> Option<PathEnds<'_>> {
-        let folders: Vec<_> = named
-            .filter(|&at| self.items[at].is_private() && self.items[at].in_world())
-            .map(|at| self.parent_folder(at))
-            .collect();
-        (folders.len() >= 2).then(|| PathEnds::new(&folders))
-    }
-
-    fn shared_path<'a>(&'a self, at: usize, ends: Option<&PathEnds<'_>>) -> Option<&'a str> {
-        let item = &self.items[at];
-        if !item.is_private() || !item.in_world() {
-            return None;
-        }
-        let path = &item.entry.path;
-        Some(ends?.own(self.parent_folder(at)).unwrap_or(path))
-    }
-
     pub(crate) fn plain_properties(&self, path: &str) -> Option<&Arc<world::properties::Cached>> {
         let item = &self.items[self.position(world::note_id(path))?];
         item.properties.as_ref()
     }
 
     pub fn shown_name(&self, at: usize) -> String {
-        self.with_folder(at, self.shared_folder(at))
+        match self.shared_folder(at) {
+            Some(folder) => format!("{} ({folder})", self.items[at].entry.name),
+            None => self.name_of(&self.items[at]).to_owned(),
+        }
     }
 
-    /// While indexing a batch, count shared folder endings once for each title.
     pub fn shared_folders<'a>(&'a self) -> impl FnMut(usize) -> Option<&'a str> + 'a {
-        let mut titles = HashMap::new();
-        move |at| {
-            let lower = &self.items[at].lower;
-            let ends = titles
-                .entry(lower)
-                .or_insert_with(|| self.folder_ends(self.titled(lower)));
-            self.shared_path(at, ends.as_ref())
-        }
+        move |at| self.shared_folder(at)
     }
 
     pub(crate) fn shown_names(&self) -> impl FnMut(usize) -> String + '_ {
-        let mut folder = self.shared_folders();
-        move |at| self.with_folder(at, folder(at))
-    }
-
-    fn with_folder(&self, at: usize, folder: Option<&str>) -> String {
-        let entry = &self.items[at].entry;
-        match folder {
-            Some(folder) => format!("{} ({folder})", entry.name),
-            None => self.name_of(&self.items[at]).to_owned(),
-        }
+        move |at| self.shown_name(at)
     }
 
     pub fn shared_link_name(&self, words: &str) -> bool {

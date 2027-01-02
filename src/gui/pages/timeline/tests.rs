@@ -1572,6 +1572,7 @@ fn a_search_reads_days_and_shows_the_line_that_it_found() {
         shell.right_click(&format!("id:lookup-result-{open}"));
         shell.click(Query::menu("Open on the timeline"));
         shell.settle();
+        assert!(!shell.lookup_open(), "the event gets the whole page");
         assert_eq!(selected(&mut shell).as_ref(), Some(id));
         let mark =
             shell.read_root_window(|root, _, cx| root.pages.timeline.notes.editor().marked(cx));
@@ -1581,6 +1582,40 @@ fn a_search_reads_days_and_shows_the_line_that_it_found() {
         );
     }
     shell.capture_step("timeline-hits__lookup-opens-short-event");
+
+    // Rail Back returns to the visit that sent us here, even after a different search.
+    shell.show_page(crate::Page::World);
+    for (words, button, page) in [
+        ("tollkeeper", "Open on the timeline", crate::Page::Timeline),
+        ("Harbor", "Open this session", crate::Page::Sessions),
+    ] {
+        shell.press("ctrl-k ctrl-a backspace");
+        shell.type_text(words);
+        shell.press("enter");
+        shell.settle();
+        let visit = shell.read_app(|app| app.lookup.visit().unwrap());
+        shell.expect_unclipped(button);
+        shell.click("id:lookup-open");
+        shell.settle();
+        assert_eq!(
+            (shell.page(), shell.lookup_open()),
+            (page, false),
+            "{button}"
+        );
+        shell.press("ctrl-k");
+        shell.type_text("Moonbeam");
+        shell.expect_entry("Moonbeam", "another search");
+        shell.click("Close Lookup");
+        shell.click("id:nav-back");
+        shell.settle();
+        assert_eq!(
+            (shell.page(), shell.lookup_open()),
+            (crate::Page::World, true)
+        );
+        assert_eq!(shell.lookup_query(), words);
+        assert_eq!(shell.read_app(|app| app.lookup.visit()), Some(visit));
+        shell.click("Close Lookup");
+    }
 }
 
 /// A short hint fits even when it wraps between Outline and Lookup.
