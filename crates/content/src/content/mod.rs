@@ -1185,6 +1185,8 @@ pub struct Folder {
     // If a save found different owners, reuse individual notes only.
     walked: Option<Vec<Diagnostic>>,
     by_path: HashMap<String, usize>,
+    /// Manifest paths found by the last complete read, including renamed files.
+    package_paths: Vec<String>,
     pub entries: Vec<Entry>,
     pub errors: Vec<Diagnostic>,
     broken: std::collections::BTreeMap<String, Entry>,
@@ -1785,6 +1787,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
 }
 
 struct FolderRead {
+    aliases: Mutex<Option<crate::watch::Watch>>,
     parsed: Mutex<Option<Arc<Folder>>>,
     paths: Mutex<Option<CampaignPaths>>,
 }
@@ -1935,6 +1938,7 @@ fn cached_slot(slots: &FolderCache, root: &Path, owner: Option<Uuid>) -> Arc<Fol
             .map(|i| cache.remove(i).1)
             .unwrap_or_else(|| {
                 Arc::new(FolderRead {
+                    aliases: Mutex::default(),
                     parsed: Mutex::default(),
                     paths: Mutex::new(owner.map(|_| CampaignPaths::cold(root))),
                 })
@@ -2068,6 +2072,7 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
     } else {
         texts.par_iter().enumerate().map(parse).collect()
     };
+    let mut package_paths = Vec::new();
     let mut entries = Vec::new();
     let mut broken = BTreeMap::new();
     let mut entry_at = HashMap::new();
@@ -2080,6 +2085,9 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
             Some(Ok(entry)) => {
                 if let Some((path, claim)) = Manifest::at_path(&entry) {
                     manifests.insert(path, claim);
+                }
+                if entry.kind == "package" {
+                    package_paths.push(path.clone());
                 }
                 entry_at.insert(path.clone(), entries.len());
                 entries.push(entry);
@@ -2157,6 +2165,7 @@ pub fn read_campaign(root: &Path, owner: Option<Uuid>) -> Result<Arc<Folder>, St
         texts,
         by_path,
         entries,
+        package_paths,
         entry_at,
         broken,
         errors,

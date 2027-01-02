@@ -339,18 +339,107 @@ impl OwnerKey {
     }
 }
 
+impl Module {
+    /// The registration names the expected package even after sync reuses its folder.
+    pub(crate) fn check_manifest(&self, manifest: &Entry) -> Result<(), String> {
+        if manifest.id != self.id {
+            let why = crate::content_workspace::OTHER_ID;
+            return Err(format!(
+                "{} {why}. It belongs to “{}”. Restore the folder of “{}” and try again.",
+                self.path.join(&manifest.path).display(),
+                manifest.name,
+                self.name
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn check_identity(&self) -> Result<(), String> {
+        let file = content::package_names::current_manifest(&self.path)
+            .map_err(|why| format!("{} for “{}”.", why, self.name))?
+            .ok_or_else(|| format!("Repair Package.md for “{}” in Library first.", self.name))?;
+        self.check_manifest(&file)
+    }
+
+    /// Entries still belong to the registered folder while its manifest is
+    /// missing, damaged or duplicated. Only a readable replacement changes that.
+    pub(crate) fn check_entry_owner(&self) -> Result<(), String> {
+        // The usual case needs just the registered file, even in a large library.
+        if let Ok(text) = fs::read_to_string(self.path.join("Package.md"))
+            && let Ok(entry) = Entry::parse("Package.md", &text)
+            && entry.kind == "package"
+            && entry.id == self.id
+        {
+            return Ok(());
+        }
+        // A renamed manifest can be anywhere in the folder.
+        let folder = package_folder(self)?;
+        match self.replacement(&folder) {
+            Some(why) => Err(why),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn manifest_in<'a>(&self, entries: &'a [Entry]) -> Option<&'a Entry> {
+        entries
+            .iter()
+            .filter(|entry| entry.kind == "package")
+            .min_by_key(|entry| (entry.id != self.id, entry.path != "Package.md"))
+    }
+
+    pub(crate) fn replacement(&self, folder: &content::Folder) -> Option<String> {
+        self.check_manifest(self.manifest_in(&folder.entries)?)
+            .err()
+    }
+}
+
 impl Owner {
     pub fn checked_file<'a>(&'a self, relative: &'a str) -> Result<CheckedFile<'a>, String> {
         let root = self.root().ok_or("Built-in entries have no file.")?;
-        CheckedFile::new(root, self.key().campaign_id(), relative)
+        let file = CheckedFile::new(root, self.key().campaign_id(), relative)?;
+        if let Self::Package(module) = self {
+            module.check_entry_owner()?;
+        }
+        Ok(file)
     }
 
     pub fn check_files(&self, files: &[PathBuf]) -> Result<(), String> {
         let Some(root) = self.root() else {
             return Ok(());
         };
-        let paths = files.iter().filter_map(|path| path.strip_prefix(root).ok());
-        content::check_file_owners(root, self.key().campaign_id(), paths)
+        let mut paths = files
+            .iter()
+            .filter_map(|path| path.strip_prefix(root).ok())
+            .peekable();
+        if paths.peek().is_none() {
+            return Ok(());
+        }
+        content::check_file_owners(root, self.key().campaign_id(), paths)?;
+        if let Self::Package(module) = self {
+            module.check_entry_owner()?;
+        }
+        Ok(())
+    }
+}
+
+impl Note {
+    /// A manifest may have disappeared or become unreadable since editing began.
+    /// Check the destination before comparing the draft with what is there now.
+    pub fn checked_file(&self) -> Result<CheckedFile<'_>, String> {
+        if let Owner::Package(module) = &self.owner
+            && self.is_manifest()
+        {
+            let folder = content::read_folder(&module.path)?;
+            // A changed baseline must still reach the comparison. A creation
+            // cannot replace any bytes, even before the comparison opens.
+            if !self.manifest_gone() || !module.path.join(&self.path).exists() {
+                module.check_manifest_path(&folder, &self.path, self.entry.as_ref())?;
+            } else if let Some(why) = module.replacement(&folder) {
+                return Err(why);
+            }
+            return CheckedFile::new(&module.path, None, &self.path);
+        }
+        self.owner.checked_file(&self.path)
     }
 }
 
@@ -481,17 +570,30 @@ fn package_folder(module: &Module) -> Result<std::sync::Arc<content::Folder>, St
 fn package_notes(module: &Module, folder: &content::Folder) -> Result<Vec<Note>, String> {
     let owner = Owner::Package(module.clone());
     let mut notes = Vec::new();
-    let mut errors = folder.errors.clone();
     let path = crate::content_workspace::manifest_path_in(folder, module);
+    if let Some(message) = module.replacement(folder) {
+        let error = content::Diagnostic { path, message };
+        let mut note = problem_note(&module.path, folder, error, owner)?;
+        note.manifest_path = ManifestPath::Occupied;
+        return Ok(vec![note]);
+    }
+    let mut errors = folder.errors.clone();
     if !folder.entries.iter().any(|entry| entry.kind == "package") {
         if !module.path.join(&path).exists() {
             notes.push(Note {
                 path,
                 error: Some(crate::content_workspace::DELETED_MANIFEST.into()),
-                manifest_gone: true,
+                manifest_path: ManifestPath::Missing,
                 owner: owner.clone(),
                 ..Note::default()
             });
+        } else if folder.note(&path).is_none()
+            && let Some(message) = crate::content_workspace::occupied_manifest(folder, &path)
+        {
+            let error = content::Diagnostic { path, message };
+            let mut note = problem_note(&module.path, folder, error, owner.clone())?;
+            note.manifest_path = ManifestPath::Occupied;
+            notes.push(note);
         } else if errors.iter().all(|error| error.path != path)
             && let Err(message) =
                 loaded_text(&module.path, folder, &path).and_then(|text| Entry::parse(&path, &text))
@@ -499,19 +601,23 @@ fn package_notes(module: &Module, folder: &content::Folder) -> Result<Vec<Note>,
             errors.push(content::Diagnostic { path, message });
         }
     }
+    let own = folder
+        .entries
+        .iter()
+        .find(|e| e.kind == "package" && e.id == module.id);
     for entry in &folder.entries {
         let text = loaded_text(&module.path, folder, &entry.path)?;
         let mut note = Note::from_entry(entry.clone(), text, owner.clone());
-        if entry.kind == "package" && entry.id != module.id {
-            let own = |entry: &&Entry| entry.kind == "package" && entry.id == module.id;
+        if entry.kind == "package"
+            && entry.id != module.id
+            && let Some(own) = own
+        {
             note.entry = None;
-            note.error = Some(match folder.entries.iter().find(own) {
-                Some(own) => format!(
-                    "This is a second package file. Splat uses {}. Move this one out of the folder.",
-                    own.path
-                ),
-                None => "This file has another splat_id than the package. Put the first splat_id back, or replace the file.".into(),
-            });
+            note.manifest_path = ManifestPath::Occupied;
+            note.error = Some(format!(
+                "This is a second package file. Splat uses {}. Move this one out of the folder.",
+                own.path
+            ));
         }
         notes.push(note);
     }

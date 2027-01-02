@@ -31,6 +31,44 @@ impl PackageNames {
         Self::read_with(registered, None)
     }
 
+    /// Only a single manifest can supply an alias. A second one may have
+    /// arrived under any filename since the page read the folder.
+    pub(super) fn check_alias(&self, id: Uuid, words: &str) -> Result<(), Unusable> {
+        let Some(package) = self.registered.iter().find(|p| p.id == id) else {
+            return Ok(());
+        };
+        if super::links::fold(Readable::bare(words)) == super::links::fold(&package.name) {
+            return Ok(());
+        }
+        let root = &package.path;
+        let slot = super::folder_slot(root, None);
+        let mut verified = slot.aliases.lock().unwrap_or_else(|e| e.into_inner());
+        // Keep a watch only after a successful check. A missed event, a
+        // changed file or an unsupported filesystem requires another read.
+        if let Some(watch) = verified.as_mut()
+            && watch.paths(root).is_some_and(|paths| paths.is_empty())
+        {
+            return Ok(());
+        }
+        *verified = None;
+        let watch = crate::watch::Watch::start(root);
+        let folder = super::read_folder(root).ok();
+        let mut files = folder.iter().flat_map(|folder| packages(&folder.entries));
+        if let Some(file) = files.next()
+            && files.next().is_none()
+            && file.id == id
+            && Readable::new([&file]).package(words) == Some(id)
+        {
+            *verified = Some(watch);
+            return Ok(());
+        }
+        Err(Unusable {
+            id,
+            name: package.name.clone(),
+            repair: "Check the package file in its folder",
+        })
+    }
+
     /// A copied package and the campaign choice that uses it will be saved together.
     pub fn with_copy(registered: Vec<Registered>, copy: &Entry) -> Self {
         Self::read_with(registered, Some(copy))
@@ -85,20 +123,26 @@ fn packages(entries: &[Entry]) -> impl Iterator<Item = Entry> + '_ {
 
 /// The one package file of the folder, or what the DM must do first.
 fn manifest(package: &Registered) -> Result<Entry, &'static str> {
-    if !package.path.is_dir() {
+    current_manifest(&package.path)?
+        .filter(|manifest| manifest.id == package.id)
+        .ok_or("Repair its Package.md")
+}
+
+/// Read the current package identity without walking a whole package for each edit.
+pub fn current_manifest(root: &Path) -> Result<Option<Entry>, &'static str> {
+    if !root.is_dir() {
         return Err("Bring the folder back");
     }
-    let mut found = package_files(&package.path);
-    if found.is_empty() && !unreadable(&package.path.join("Package.md")) {
+    let mut found = package_files(root);
+    if found.is_empty() && !unreadable(&root.join("Package.md")) {
         // The file can have another name. Only this rare case reads all the notes.
-        let folder = super::read_folder(&package.path).ok();
+        let folder = super::read_folder(root).ok();
         found.extend(folder.iter().flat_map(|folder| packages(&folder.entries)));
     }
     if found.len() > 1 {
         return Err("Keep one package file in its folder");
     }
-    let own = found.pop().filter(|manifest| manifest.id == package.id);
-    own.ok_or("Repair its Package.md")
+    Ok(found.pop())
 }
 
 /// The file is there, and Splat cannot tell what it is. A note of another kind is no fault.
@@ -112,15 +156,28 @@ fn unreadable(path: &Path) -> bool {
     }
 }
 
-/// `Package.md`, and the copies that a sync puts beside it.
+/// Recheck the files the catalogue found, plus new sync copies of Package.md.
+/// Only the paths come from the previous read. Always parse today's contents.
 fn package_files(root: &Path) -> Vec<Entry> {
+    let slot = super::folder_slot(root, None);
+    let prior = slot
+        .parsed
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let known = prior
+        .iter()
+        .flat_map(|folder| folder.package_paths.iter().cloned());
     let files = std::fs::read_dir(root).into_iter().flatten().flatten();
-    let notes = files.filter_map(|file| {
+    let copies = files.filter_map(|file| {
         let name = file.file_name().to_string_lossy().into_owned();
-        if !is_note_file(Path::new(&name)) || !name.to_lowercase().contains("package") {
-            return None;
-        }
-        let text = std::fs::read_to_string(file.path()).ok()?;
+        (is_note_file(Path::new(&name)) && name.to_lowercase().contains("package")).then_some(name)
+    });
+    let paths = known
+        .chain(copies)
+        .collect::<std::collections::BTreeSet<_>>();
+    let notes = paths.into_iter().filter_map(|name| {
+        let text = std::fs::read_to_string(root.join(&name)).ok()?;
         Entry::parse(&name, &text).ok()
     });
     notes.filter(|entry| entry.kind == "package").collect()

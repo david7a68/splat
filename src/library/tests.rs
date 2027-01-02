@@ -2898,6 +2898,114 @@ fn choosing_a_new_package_entry_again_changes_only_the_campaign() {
 }
 
 #[test]
+fn a_replacement_package_cannot_receive_an_entry_or_its_undo() {
+    let path = "Rules/Oath.md";
+    let ready = || {
+        let mut bench = Bench::new(&["Ash"]);
+        bench.campaigns.choose(None);
+        bench.frame();
+        assert_eq!(bench.campaigns.active_id(), None);
+        let owner = OwnerKey::Package(bench.module.id);
+        bench.library.open_new_entry();
+        bench.library.edit_new_entry(|form| {
+            form.set_kind("rule");
+            form.name = "Oath".into();
+            form.destination = Some(owner);
+        });
+        assert_eq!(bench.library.new_entry.path(), path);
+        assert_eq!(bench.library.create_blocked(&bench.campaigns), None);
+        (bench, owner)
+    };
+    let (mut bench, owner) = ready();
+    let original = bench.read("Package.md");
+    let other = note_text("Winter", "package", Some("winter"));
+    bench.write("Package.md", &other);
+    let before = bench.files();
+    bench.library.create_entry(&bench.campaigns);
+    assert_eq!(bench.files(), before, "Create wrote into Winter");
+    let why = bench.refusal().unwrap();
+    assert!(
+        why.contains("Test") && why.contains("Winter") && why.contains("Package.md"),
+        "{why}"
+    );
+    assert_eq!(bench.library.new_entry.name, "Oath");
+    assert!(bench.library.form == Form::Entry);
+    bench.write("Package.md", &original);
+    bench.library.create_entry(&bench.campaigns);
+    bench.frame();
+    assert!(bench.file(path).exists());
+    let label = "Undo create Oath in Test/Rules";
+    bench.write("Package.md", &other);
+    let before = bench.files();
+    assert!(bench.undo(label).is_some_and(|why| why.contains("Winter")));
+    assert_eq!(bench.files(), before);
+    assert!(
+        bench
+            .library
+            .plan_delete(bench.at("Ash.md"))
+            .is_err_and(|why| why.contains("Winter"))
+    );
+    let words = bench.draft("Ash.md", "My revision.");
+    bench.library.save();
+    assert_eq!(bench.library.draft_text(), words);
+    assert!(
+        bench
+            .library
+            .failure()
+            .is_some_and(|why| why.contains("Winter"))
+    );
+    assert_eq!(bench.files(), before);
+    bench.write("Package.md", &original);
+    bench.library.save();
+    bench.frame();
+    assert_eq!(bench.read("Ash.md"), words);
+    assert_eq!(bench.undo(label), None);
+    assert!(!bench.file(path).exists());
+    assert_eq!(bench.read("Ash.md"), words);
+    bench.write("Package.md", &other);
+    bench.watch();
+    assert_eq!(
+        bench.library.loaded.as_ref().unwrap().file(owner, "Ash.md"),
+        None
+    );
+
+    // A fault in the package file alone must not stop work on its entries.
+    let changes: [(&str, Outside); 3] = [
+        ("same ID", |b| {
+            b.write(
+                "Package (conflict).md",
+                b.read("Package.md") + "Sync copy.\n",
+            );
+        }),
+        ("damaged", |b| b.write("Package.md", BROKEN)),
+        ("missing", |b| {
+            fs::remove_file(b.file("Package.md")).unwrap()
+        }),
+    ];
+    for (case, change) in changes {
+        let (mut bench, _) = ready();
+        bench.library.create_entry(&bench.campaigns);
+        bench.frame();
+        assert!(bench.file(path).exists());
+        let words = bench.draft("Ash.md", "My revision.");
+        change(&bench);
+        let mut expected = bench.files();
+        bench.library.save();
+        bench.frame();
+        expected.insert(bench.file("Ash.md"), words.into_bytes());
+        assert_eq!(bench.files(), expected, "Save Ash with {case}");
+        assert_eq!(bench.undo(label), None, "Undo Oath with {case}");
+        expected.remove(&bench.file(path));
+        assert_eq!(
+            bench.files(),
+            expected,
+            "Undo must remove only Oath with {case}"
+        );
+        assert_eq!(bench.library.draft_text(), bench.read("Ash.md"));
+    }
+}
+
+#[test]
 fn a_package_entry_and_its_undo_stay_out_of_a_synced_campaign() {
     let mut bench = Bench::new(&[]);
     let destination = OwnerKey::Package(bench.module.id);
@@ -4291,13 +4399,34 @@ fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
     assert!(bench.library.manifest_repair().is_none());
     let front = "---\nsplat_id: [\nlicense: CC\ntags:\n  - house\n---\n";
     let own = "\n# House\n\nThe rules of my table.\n";
+    for seen in [
+        "My README.\n\n---\n\nMore.\n",
+        "",
+        "---\ntags: [mine]\n---\nMy README.",
+    ] {
+        bench.write("Package.md", seen);
+        bench.watch();
+        bench.open("Package.md");
+        assert!(
+            bench.library.manifest_repair().is_none(),
+            "a plain note is not a damaged manifest"
+        );
+        let why = bench.library.problem().unwrap();
+        assert!(
+            why.contains("Package.md") && why.contains("Move it"),
+            "{why}"
+        );
+        assert!(!bench.library.editable());
+        bench.library.write_manifest();
+        assert_eq!(bench.read("Package.md"), seen);
+        let catalogue = Catalogue::load(bench.campaigns.modules(), None).unwrap();
+        let repair = &catalogue.manifest_problems[&bench.module.id];
+        assert!(repair.write().is_err_and(|why| why.contains("Move it")));
+        assert_eq!(bench.read("Package.md"), seen);
+    }
     for (seen, own, lost) in [
-        (
-            "My README.\n\n---\n\nMore.\n".to_owned(),
-            "My README.\n\n---\n\nMore.\n",
-            None,
-        ),
-        (String::new(), "", None),
+        (format!("{BROKEN}{own}"), own, None),
+        (BROKEN.to_owned(), "", None),
         (
             format!("{front}{own}"),
             own,
@@ -4374,6 +4503,49 @@ fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
     bench.library.keep_draft();
     bench.frame();
     assert_eq!(bench.read("Package.md"), valid);
+
+    // This time the manifest parsed when the DM started the draft.
+    for (path, disk) in [
+        ("Package.md", "missing"),
+        ("Package.md", "changed"),
+        ("Core.md", "missing"),
+        ("Core.md", "changed"),
+    ] {
+        let mut bench = Bench::new(&["Ash"]);
+        if path != "Package.md" {
+            fs::rename(bench.file("Package.md"), bench.file(path)).unwrap();
+            bench.watch();
+        }
+        bench.library.choose_scope(Scope::Package(bench.module.id));
+        bench.frame();
+        assert!(bench.library.open_about());
+        assert!(bench.library.about_open());
+        bench.library.set_source(true);
+        let draft = format!("{}\nMy table rules.\n", bench.library.draft_text());
+        bench.library.edit_draft(&draft);
+        let note = bench.library.open_note().unwrap();
+        assert_eq!(note.path, path);
+        assert_eq!(note.entry.as_ref().unwrap().id, bench.module.id);
+        if disk == "missing" {
+            fs::remove_file(bench.file(path)).unwrap();
+        } else {
+            bench.write(path, format!("{BROKEN}\nOutside words.\n"));
+        }
+        let mut expected = bench.files();
+        bench.library.save();
+        bench.frame();
+        assert_eq!(bench.disk(), disk, "{path} after {disk}");
+        assert_eq!(bench.library.draft_text(), draft);
+        assert_eq!(bench.files(), expected, "Save must wait for a choice");
+        bench.library.keep_draft();
+        bench.frame();
+        expected.insert(bench.file(path), draft.into_bytes());
+        assert_eq!(bench.files(), expected, "Keep draft with {disk}");
+        assert!(bench.library.about_open());
+        assert_eq!(bench.library.draft_text(), bench.read(path));
+        assert_eq!(bench.disk(), "none");
+        assert!(!bench.library.dirty());
+    }
 }
 
 #[test]

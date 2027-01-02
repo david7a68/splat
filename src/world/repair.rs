@@ -236,7 +236,7 @@ mod tests {
         let cases = [
             (
                 BROKEN.to_owned(),
-                "Line 3 opens a list with [ that never closes. Add ] at its end.",
+                "Line 3 opens a list with [ that never closes. Use the original ID without brackets.",
             ),
             ("---\nsplat_schema: 2\nsplat_id: \n---\n".into(), ""),
             (

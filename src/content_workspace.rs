@@ -79,9 +79,14 @@ pub(crate) fn bracket_problem(yaml: &str, path: &str, text: &str) -> Option<(Str
         '[' => ("list", ']'),
         _ => ("group", '}'),
     };
-    let key = row.split_once(':');
-    let repair = if key.is_some_and(|(name, _)| name.trim() == "splat_kind") {
-        match path {
+    let key = row.split_once(':').map(|(name, _)| name.trim());
+    let repair = match key {
+        Some("splat_schema") => "Use splat_schema: 2.".to_owned(),
+        Some("splat_id") => "Use the original ID without brackets.".to_owned(),
+        Some("splat_name" | "splat_namespace" | "splat_key") => {
+            "Use one text value in quotes.".to_owned()
+        }
+        Some("splat_kind") => match path {
             "Campaign.md" => "For a campaign, use splat_kind: campaign.",
             "Package.md" => "For a package, use splat_kind: package.",
             _ if note_property(text, "splat_namespace:").is_some() => {
@@ -89,9 +94,8 @@ pub(crate) fn bracket_problem(yaml: &str, path: &str, text: &str) -> Option<(Str
             }
             _ => "Use one kind, for example splat_kind: rule.",
         }
-        .to_owned()
-    } else {
-        format!("Add {end} at its end.")
+        .to_owned(),
+        _ => format!("Add {end} at its end."),
     };
     let words = format!("Line {line} opens a {thing} with {bracket} that never closes. {repair}");
     Some((words, line))
@@ -130,7 +134,7 @@ fn note_property(text: &str, property: &str) -> Option<String> {
         .find_map(|line| serde_yaml_ng::from_str(line.strip_prefix(property)?).ok())
 }
 
-const OTHER_ID: &str = "has another splat_id than the one that Splat knows";
+pub(crate) const OTHER_ID: &str = "has another splat_id than the one that Splat knows";
 pub const DELETED_MANIFEST: &str = "The package manifest was deleted. Entries are still available. Write it again, or restore it from a backup.";
 pub fn manifest_fault_tone(on_disk: bool) -> crate::design::Tone {
     if on_disk {
@@ -141,10 +145,20 @@ pub fn manifest_fault_tone(on_disk: bool) -> crate::design::Tone {
 }
 
 pub(crate) fn manifest_path_in(folder: &content::Folder, module: &Module) -> String {
-    let read = folder.entries.iter().find(|entry| entry.kind == "package");
+    manifest_path_or(folder, module, None).to_owned()
+}
+
+// Only a new repair starts at Package.md. A draft has its own original path.
+fn manifest_path_or<'a>(
+    folder: &'a content::Folder,
+    module: &Module,
+    original: Option<&'a Entry>,
+) -> &'a str {
+    let read = module.manifest_in(&folder.entries);
     let read = read.map(|entry| entry.path.as_str());
     let path = read.or_else(|| unread_manifest(folder, &module.path));
-    path.unwrap_or("Package.md").to_owned()
+    path.or_else(|| original.map(|entry| entry.path.as_str()))
+        .unwrap_or("Package.md")
 }
 
 /// The file of the folder that says that it is a package, and that Splat cannot read.
@@ -179,13 +193,18 @@ impl RepairKey {
     ) -> Result<(), String> {
         let mut files = files.peekable();
         if let Some(path) = files.peek()
-            && matches!(self.owner, OwnerKey::Package(_))
-            && !self.current(campaigns)
+            && let OwnerKey::Package(id) = self.owner
         {
-            return Err(format!(
-                "Add the package with {} to Splat again, then undo.",
-                path.display()
-            ));
+            let module = campaigns
+                .registered_module(id)
+                .filter(|m| m.path == self.root)
+                .ok_or_else(|| {
+                    format!(
+                        "Add the package with {} to Splat again, then undo.",
+                        path.display()
+                    )
+                })?;
+            module.check_entry_owner()?;
         }
         content::check_file_owners(&self.root, self.owner.campaign_id(), files)
     }
@@ -1110,6 +1129,42 @@ pub struct ManifestRepair {
     pub problem: String,
 }
 
+pub(crate) fn occupied_manifest(folder: &content::Folder, path: &str) -> Option<String> {
+    let occupied = folder.is_plain_note(path)
+        || folder
+            .note(path)
+            .is_some_and(|entry| entry.kind != "package");
+    occupied
+        .then(|| format!("{path} holds another note. Move it before writing the manifest again."))
+}
+
+impl Module {
+    pub(crate) fn check_repair(&self, folder: &content::Folder, path: &str) -> Result<(), String> {
+        self.check_manifest_path(folder, path, None)
+    }
+
+    pub(crate) fn check_manifest_path(
+        &self,
+        folder: &content::Folder,
+        path: &str,
+        original: Option<&Entry>,
+    ) -> Result<(), String> {
+        if let Some(why) = self.replacement(folder) {
+            return Err(why);
+        }
+        if let Some(why) = occupied_manifest(folder, path) {
+            return Err(why);
+        }
+        if manifest_path_or(folder, self, original) != path {
+            let reload = crate::design::RELOAD;
+            return Err(format!(
+                "The package files changed. {reload}, then write the manifest."
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl ManifestRepair {
     /// A note's properties, and the words below them.
     fn parts(text: &str) -> (String, String) {
@@ -1160,19 +1215,9 @@ impl ManifestRepair {
     pub fn write(&self) -> Result<ManifestWrite, String> {
         let Self { module, path, .. } = self;
         let folder = content::read_folder(&module.path)?;
-        if manifest_path_in(&folder, module) != *path {
-            let reload = crate::design::RELOAD;
-            return Err(format!(
-                "The package files changed. {reload}, then write the manifest."
-            ));
-        }
+        module.check_repair(&folder, path)?;
         let seen = self.seen.as_deref();
         let text = seen.unwrap_or_default();
-        if Entry::parse(path, text).is_ok_and(|entry| entry.kind != "package") {
-            return Err(format!(
-                "{path} holds another note. Move it before writing the manifest again."
-            ));
-        }
         let namespace = Self::namespace(module, &folder.entries);
         let mut after = patch_fields(
             &note_text(&module.name, "package", Some(&namespace)),
@@ -2397,10 +2442,11 @@ impl Catalogue {
         static BUILTIN: OnceLock<Result<Catalogue, String>> = OnceLock::new();
         let mut result = BUILTIN.get_or_init(Self::with_builtin).clone()?;
         result.built = Default::default();
+        let mut disputed = HashSet::new();
         for (module, read) in modules.iter().zip(folders) {
             match read {
                 Ok(folder) => result
-                    .add_package(module, folder)
+                    .add_package(module, folder, &mut disputed)
                     .map_err(|why| format!("{}: {why}", module.name))?,
                 Err(error) => result.errors.push(format!("{}: {error}", module.name)),
             }
@@ -2419,7 +2465,11 @@ impl Catalogue {
         let readable = content::formats::Readable::new(result.entries.values().map(|e| &e.entry));
         result.registered = registered(modules);
         let packages = result.entries.values().map(|item| &item.entry);
-        let packages = packages.filter(|entry| entry.kind == "package").cloned();
+        // A sync copy leaves the entries available. Only the registered name
+        // can identify the package in Campaign.md until one manifest remains.
+        let packages = packages
+            .filter(|entry| entry.kind == "package" && !disputed.contains(&entry.id))
+            .cloned();
         result.packages = known_names(packages.collect(), &result.registered);
         let mut repairs = HashMap::<Uuid, crate::library::RepairUsers>::new();
         for IndexedEntry { entry, .. } in result.entries.values_mut() {
@@ -2456,25 +2506,32 @@ impl Catalogue {
     }
 
     /// Add the package's notes. Without a manifest that can be read, a stand-in has its place.
-    fn add_package(&mut self, module: &Module, folder: &content::Folder) -> Result<(), String> {
+    fn add_package(
+        &mut self,
+        module: &Module,
+        folder: &content::Folder,
+        disputed: &mut HashSet<Uuid>,
+    ) -> Result<(), String> {
         let mut entries = folder.entries.clone();
         let path = manifest_path_in(folder, module);
+        let replaced = module.replacement(folder);
         let own = |entry: &Entry| entry.kind == "package" && entry.id == module.id;
         if !entries.iter().any(own) && module.path.is_dir() {
             let text = folder.text(&path).map(str::to_owned);
             let text = text.or_else(|| fs::read_to_string(module.path.join(&path)).ok());
             let exists = module.path.join(&path).exists();
-            let problem = match &text {
+            let problem = match &replaced {
+                Some(why) => why.clone(),
                 _ if !exists => DELETED_MANIFEST.to_owned(),
-                Some(text) if Entry::parse(&path, text).is_ok() => {
-                    format!("{path} {OTHER_ID}")
-                }
-                _ => {
+                _ => occupied_manifest(folder, &path).unwrap_or_else(|| {
                     let line = text.as_ref().and_then(|text| repair_problem(&path, text).1);
                     format!("{path} cannot be read{}", in_line(line))
-                }
+                }),
             };
-            let rest = if exists {
+            let rest = if replaced.is_some() {
+                entries.clear();
+                ""
+            } else if exists {
                 ". Entries are still available."
             } else {
                 ""
@@ -2500,31 +2557,33 @@ impl Catalogue {
             entries.retain(|entry| entry.kind != "package");
             entries.push(manifest);
         }
-        self.name_errors(&module.path, folder, &format!("{} / ", module.name));
-        let manifest = entries.iter().filter(|entry| own(entry));
-        let manifest = manifest.min_by_key(|entry| entry.path != "Package.md");
-        let mut others = entries.iter().filter(|entry| {
-            entry.kind == "campaign" || entry.kind == "package" && Some(*entry) != manifest
-        });
-        let problem = match (manifest, others.next()) {
-            (Some(manifest), None) => Ok(manifest),
-            (_, Some(other)) if other.kind == "campaign" => Err(format!(
-                "{} is the file of a campaign. Move it out of this package folder.",
-                other.path
-            )),
-            (Some(manifest), Some(other)) => Err(format!(
-                "{} is a second package file. Keep {}, and move the other one out of this folder.",
-                other.path, manifest.path
-            )),
-            (None, _) => Err(format!("{path} {OTHER_ID}.")),
+        if replaced.is_none() {
+            self.name_errors(&module.path, folder, &format!("{} / ", module.name));
+        }
+        if let Some(other) = entries.iter().find(|entry| entry.kind == "campaign") {
+            self.errors.push(format!(
+                "{}: {} is the file of a campaign. Move it out of this package folder.",
+                module.name, other.path
+            ));
+            return Ok(());
+        }
+        let Some(manifest) = module.manifest_in(&entries) else {
+            self.errors
+                .push(format!("{}: {path} {OTHER_ID}.", module.name));
+            return Ok(());
         };
-        let manifest = match problem {
-            Ok(manifest) => manifest,
-            Err(why) => {
-                self.errors.push(format!("{}: {why}", module.name));
-                return Ok(());
+        let manifest = manifest.clone();
+        entries.retain(|entry| {
+            if entry.kind != "package" || entry.path == manifest.path {
+                return true;
             }
-        };
+            disputed.insert(module.id);
+            self.errors.push(format!(
+                "{}: {} is a second package file. Keep {}, and move the other one out of this folder.",
+                module.name, entry.path, manifest.path
+            ));
+            false
+        });
         let namespace = manifest
             .fields
             .get("splat_namespace")
@@ -5010,13 +5069,20 @@ mod tests {
             );
         }
         let other = before.replace(&module.id.to_string(), &Uuid::new_v4().to_string());
-        fs::write(&manifest, other).unwrap();
+        fs::write(&manifest, &other).unwrap();
         let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
         assert!(
             catalogue.manifest_problems[&module.id]
                 .problem
                 .contains(OTHER_ID)
         );
+        assert!(
+            !catalogue.entries.contains_key(&id),
+            "a replacement supplied its entries under the registered ID"
+        );
+        let repair = &catalogue.manifest_problems[&module.id];
+        assert!(repair.write().is_err());
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), other);
         fs::write(&manifest, &before).unwrap();
         for (path, kind, words) in [
             (
@@ -5032,6 +5098,14 @@ mod tests {
             let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
             let errors = catalogue.errors.join("\n");
             assert!(errors.contains(&format!("{path} {words}")), "{errors}");
+            if path == "Package copy.md" {
+                assert!(catalogue.entries.contains_key(&id), "a sync copy hid Wolf");
+                assert_eq!(catalogue.entries[&module.id].entry.path, "Package.md");
+                fs::write(&extra, &other).unwrap();
+                let folder = content::read_folder(temp.path()).unwrap();
+                assert!(module.check_repair(&folder, path).is_err());
+                assert!(module.check_repair(&folder, "Package.md").is_ok());
+            }
             fs::remove_file(&extra).unwrap();
         }
         fs::write(&manifest, before).unwrap();
@@ -7129,6 +7203,21 @@ mod tests {
                 expected,
                 "{editor}: the DM reads which line to correct, and how"
             );
+        }
+        for (field, repair) in [
+            ("splat_schema: [2 # version", "Use splat_schema: 2."),
+            ("splat_schema: {2", "Use splat_schema: 2."),
+            ("splat_id: [", "Use the original ID"),
+            ("splat_name: [Winter", "Use one text value"),
+            ("splat_namespace: {winter", "Use one text value"),
+            ("splat_key: [winter:rule", "Use one text value"),
+            ("splat_requires: [", "Add ] at its end."),
+        ] {
+            let text = format!("---\n{field}\n---\n");
+            let (why, line) = repair_problem("Campaign.md", &text);
+            assert_eq!(line, Some(2), "{field}");
+            let why = why.unwrap();
+            assert!(why.contains(repair), "{field}: {why}");
         }
         for (path, kind) in [("Package.md", "package"), ("Campaign.md", "campaign")] {
             let manifest = note_text("Harbour", kind, Some("harbour"));

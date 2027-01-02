@@ -454,7 +454,7 @@ fn an_act_stops_when_the_folder_as_it_is_now_does_not_allow_it() {
     let mut content = loaded_page(&active, &[]);
     fs::write(&file, "---\nsplat_id: [\n---\n").unwrap();
     content.toggle_package(package, false);
-    let why = "Campaign.md: Line 2 opens a list with [ that never closes. Add ] at its end.";
+    let why = "Campaign.md: Line 2 opens a list with [ that never closes. Use the original ID without brackets.";
     assert_eq!(content.acts.refusal(), Some(why));
 }
 
@@ -560,6 +560,53 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
         );
     }
     fs::rename(&named, &manifest).unwrap();
+    // A second manifest may have any filename. Saving a task by alias
+    // must agree with the catalogue even after the next reload.
+    if other != "Guide" {
+        let north = std::slice::from_ref(&northern);
+        let before = with_row("- [ ] Guide\n");
+        let after = with_row("- [x] Guide\n");
+        for case in ["root", "nested", "moved", "new", "changed"] {
+            let path = if case == "root" {
+                "Core.md"
+            } else {
+                "Old/Core.md"
+            };
+            let mut extra = northern.path.join(path);
+            fs::create_dir_all(extra.parent().unwrap()).unwrap();
+            match case {
+                "new" => {}
+                "changed" => fs::write(&extra, "# An ordinary note").unwrap(),
+                _ => fs::write(&extra, &good).unwrap(),
+            }
+            fs::write(&file, &before).unwrap();
+            let mut content = loaded_page(&active, north);
+            match case {
+                "moved" => {
+                    let moved = extra.with_file_name("Guide.md");
+                    fs::rename(&extra, &moved).unwrap();
+                    extra = moved;
+                }
+                "new" | "changed" => fs::write(&extra, &good).unwrap(),
+                _ => {}
+            }
+            for _ in 0..2 {
+                content.toggle_package(northern.id, true);
+                assert_eq!(read(), before, "{case}: wrote a disputed alias");
+                assert!(content.acts.refusal().unwrap().contains("Guide"));
+            }
+            fs::remove_file(extra).unwrap();
+            read_files(&mut content, &active, north);
+            content.toggle_package(northern.id, true);
+            assert_eq!(read(), after, "{path}");
+            read_files(&mut content, &active, north);
+            assert_eq!(
+                content.current().unwrap().chosen(northern.id),
+                Some(&Selection::All)
+            );
+        }
+        fs::write(&file, &original).unwrap();
+    }
     for kind in ["away", "broken", "two files"] {
         if other != "Guide" {
             // The only owner of the alias goes away. The history is still there, even if

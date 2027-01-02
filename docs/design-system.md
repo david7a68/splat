@@ -2214,6 +2214,9 @@ file line has the path. Offer `Try again` when the disk refused the file, and `F
 are at fault. The editor opens with the caret on the line to fix. If `splat_kind` opens a list or a group,
 show a valid single kind at the first error. For a campaign or package file, show its kind.
 When only the namespace identifies it as one of the two, give both examples.
+For an unclosed bracket on a single value, show the expected value or type. The schema takes the number 2.
+If the campaign file under repair has lost its ID, show the registered ID with a reminder to check the file
+and a Copy campaign ID action. Leave the replacement to the DM.
 If only the letter case of `splat_kind` is wrong, show the exact spelling. In the editor, name up to three broken
 links, each with `Go to line <N>`. The state of a repair draft comes from the draft, checked as Save checks
 it: `Unsaved` means that Save would take it. A draft that Save would refuse (another UUID, kind or key)
@@ -2223,7 +2226,8 @@ try again.`
 A manifest that cannot be read offers `Replace with a basic <file>`, with help that names the fields which
 the replacement removes. A deleted one offers `Write the manifest again`. Both leave an Undo. Write to
 `Package.md` only when the path is free. A README stays a README: prose with no Splat field is not a broken
-manifest, even in `Package.md`.
+manifest, even in `Package.md`. Name the occupied path and ask the DM to move that file first.
+Keep the file read-only in this repair view, including when it is empty.
 
 A missing entry is named with up to three notes that need it, then a count (`Lost Patrol needs Scout, which
 was deleted.`). Its repair opens the note's source at the line of the link, and that line keeps the longer
@@ -2840,6 +2844,10 @@ known package folders. One match gets `Use this folder` first, and a package tha
 again`. `Find the folder…` starts beside the old folder and checks the ID: `The folder <folder>/ holds a
 different package. Choose the folder that holds Ashen Marches.` `Remove from this campaign` comes last and
 waits while choices are unsaved. Recovery and removal have Undo. Only Technical details shows the ID.
+Before writing an entry or undoing a change, check that the folder still holds the registered package.
+If a different package has taken its place, name both packages and keep the draft or Undo.
+Do not list the other package’s entries as part of this one. Undo of a recovery can restore a missing
+location. If a different package is there, keep the working location until the DM moves it.
 Check the namespace before adding or recovering a package. Moving the same package keeps its namespace.
 If two packages use the same namespace, name both manifests. Explain how to remove one registration
 in Library’s Manage packages without deleting its files.
