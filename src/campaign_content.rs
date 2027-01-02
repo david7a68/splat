@@ -958,10 +958,9 @@ impl CampaignContent {
         let label = snapshot.catalogue.package_label(package);
         let name = snapshot.catalogue.package_name(package);
         let whole = snapshot.chosen(package) == Some(&Selection::All);
-        let mut cleared = match &choose {
-            Choose::All => Vec::new(),
-            Choose::Nothing | Choose::Only(_) => snapshot.chosen_with(package, |_| None),
-        };
+        // A whole package has no individual links. Switching to it removes
+        // every link. Switching from it writes each remaining link anew.
+        let mut cleared = snapshot.chosen_with(package, |_| None);
         let target = |id: &Uuid| PackageEntry::of(&snapshot.catalogue.entries[id].entry);
         let mut changes = EntryChanges::default();
         if let Choose::Only(entries) = &choose {
@@ -969,14 +968,16 @@ impl CampaignContent {
             cleared.retain(|id| !kept.contains(id));
             changes.added = entries
                 .iter()
-                .filter(|id| !snapshot.closure.direct.contains(*id))
+                .filter(|id| whole || !snapshot.closure.direct.contains(*id))
                 .map(target)
                 .collect();
         }
-        // Clearing the entire row can also remove individual choices.
-        // Restoring a whole package needs no individual entry.
         if !whole {
             changes.removed = cleared.iter().map(target).collect();
+        }
+        // The links went away, but the whole package still includes the entries.
+        if matches!(choose, Choose::All) {
+            cleared.clear();
         }
         let owner = (Some(package), name.as_str());
         let (write, names) = match self.write(owner, &choose, tick, &changes.added) {

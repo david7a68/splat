@@ -2005,7 +2005,7 @@ impl ContentIndex {
         format!("{prefix}{target}")
     }
 
-    /// Creatures of packages that the campaign does not use: package, id, name and owner.
+    /// Positions in this index of creatures from packages the campaign does not use.
     pub fn unused_creatures(&self, ctx: &StateContext, query: &str) -> Arc<Vec<usize>> {
         let key = crate::state_context::Slot::<(u64, String, Arc<Vec<_>>)>::new("unused_creatures");
         if let Some((generation, words, found)) = ctx.get(key)

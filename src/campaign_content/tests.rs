@@ -614,6 +614,75 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
             assert_eq!(read(), before);
             fs::remove_file(&conflict).unwrap();
         }
+
+        // Both using the whole package and clearing it replace the individual
+        // choice. Undo must check Wolf before restoring that choice.
+        if !bulk {
+            choose(&mut page);
+        }
+        assert_eq!(read(), chosen);
+        let wolf_link = format!("[[Ash Wolf|Ash Wolf]] %% splat id={wolf} %%");
+        assert!(chosen.contains(&wolf_link), "{chosen}");
+        let unchanged = |expected: &str| {
+            assert_eq!(read(), expected);
+            assert_eq!(fs::read(&source).unwrap(), wolf_text);
+            assert_eq!(fs::read(&conflict).unwrap(), wolf_text);
+        };
+        for all in [true, false] {
+            page.toggle_package(guide.id, all);
+            let switched = read();
+            assert_ne!(switched, chosen);
+            assert_eq!(switched.contains(&wolf_link), !all);
+            assert_eq!(page.found().chosen, if all { 3 } else { 0 });
+            let id = page.acts.of(guide.id).unwrap().id;
+            let undo = |page: &mut CampaignContent| design::acts::undo(page, |p| &mut p.acts, id);
+            fs::write(&conflict, &wolf_text).unwrap();
+            let why = undo(&mut page).expect("Undo must check the individual Wolf choice");
+            assert!(why.contains("Ash Wolf.md"), "{why}");
+            unchanged(&switched);
+            fs::remove_file(&conflict).unwrap();
+            assert_eq!(undo(&mut page), None);
+            assert_eq!(read(), chosen);
+            assert!(page.entry_row(wolf).unwrap().checked);
+            assert_eq!(page.entry_row(scout).unwrap().checked, bulk);
+        }
+
+        // Unticking Scout needs a new individual link for Wolf.
+        page.toggle_package(guide.id, true);
+        let whole = read();
+        assert_eq!(
+            page.current().unwrap().chosen(guide.id),
+            Some(&Selection::All)
+        );
+        assert!(!whole.contains(&wolf_link));
+        fs::write(&conflict, &wolf_text).unwrap();
+        page.toggle_entry(guide.id, scout, false);
+        let why = page
+            .acts
+            .refusal()
+            .expect("unticking Scout must check Wolf");
+        assert!(why.contains("Ash Wolf.md"), "{why}");
+        unchanged(&whole);
+        assert!(page.entry_row(scout).unwrap().checked);
+
+        fs::remove_file(&conflict).unwrap();
+        page.toggle_entry(guide.id, scout, false);
+        let individual = read();
+        assert_eq!(page.acts.refusal(), None);
+        assert!(individual.contains(&wolf_link), "{individual}");
+        assert!(!individual.contains(&scout.to_string()), "{individual}");
+        assert!(individual.contains("# From the laptop.\n"));
+        assert!(page.entry_row(wolf).unwrap().checked);
+        assert!(!page.entry_row(scout).unwrap().checked);
+        assert_eq!(page.found().chosen, 2);
+        assert_eq!(press(&mut page, "Undo"), None);
+        assert_eq!(read(), whole);
+        fs::write(&conflict, &wolf_text).unwrap();
+        let why = press(&mut page, "Redo").expect("Redo must check Wolf again");
+        assert!(why.contains("Ash Wolf.md"), "{why}");
+        unchanged(&whole);
+        assert!(page.entry_row(scout).unwrap().checked);
+        fs::remove_file(&conflict).unwrap();
         fs::write(&file, &original).unwrap();
     }
     // The package file can have another name, beside a `Package.md` that is a plain note.
