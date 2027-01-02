@@ -7078,9 +7078,14 @@ name = "splat-trackers"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_yaml_ng",
  "splat-campaign",
  "splat-content",
+ "splat-content-ui",
  "splat-design",
+ "splat-encounters-ui",
+ "splat-session-records",
+ "tempfile",
  "uuid",
 ]
 

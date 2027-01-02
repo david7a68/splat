@@ -1,11 +1,9 @@
-use crate::{lookup::ContentIndex, persistence::Campaign, timeline::Book};
+use super::{Clock, RuleSource, Trackers};
+use crate::timeline::Book;
+use splat_campaign::campaign::Campaign;
+use splat_content_ui::lookup::ContentIndex;
 use std::sync::Arc;
 use uuid::Uuid;
-
-#[path = "form.rs"]
-pub(crate) mod form;
-
-pub use splat_trackers::trackers::*;
 
 pub fn clock(book: &Book) -> Clock<'_> {
     Clock {
@@ -22,7 +20,7 @@ pub fn clock_now(book: &mut Book) -> Clock<'_> {
     clock(book)
 }
 
-pub(super) fn poll(
+pub fn poll(
     trackers: &mut Trackers,
     index: Option<Arc<ContentIndex>>,
     campaign: Option<&Campaign>,
@@ -40,7 +38,3 @@ pub(super) fn poll(
     }
     again
 }
-
-#[cfg(test)]
-#[path = "tests.rs"]
-mod tests;

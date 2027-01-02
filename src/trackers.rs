@@ -1,4 +1,11 @@
 //! The house rules' trackers: the notes in play, the ledger's replay, and the acts that write it.
+#[path = "trackers/app.rs"]
+mod app;
+pub use app::{clock, clock_now, poll};
+#[cfg(test)]
+#[path = "trackers/tests.rs"]
+mod tests;
+
 #[path = "trackers/choices.rs"]
 mod choices;
 #[path = "trackers/history.rs"]

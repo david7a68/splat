@@ -8,6 +8,13 @@ publish = false
 serde = { version = "1", features = ["derive"] }
 splat-campaign = { path = "../../crates/campaign" }
 splat-content = { path = "../../crates/content" }
+splat-content-ui = { path = "../content_ui" }
 splat-design = { path = "../design" }
+splat-session-records = { path = "../session_records" }
 uuid = { version = "1", features = ["v4"] }
 
+[dev-dependencies]
+serde_yaml_ng = "0.10"
+splat-campaign = { path = "../../crates/campaign", features = ["test-support"] }
+splat-encounters-ui = { path = "../encounters_ui", features = ["test-support"] }
+tempfile = "3"
