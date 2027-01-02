@@ -318,6 +318,13 @@ impl WatchedNote {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What another program does during the next reading, after its look for the session folder.
+    pub(super) static WHILE_READING: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
 impl ContentIndex {
     pub(crate) fn belongs_to(&self, campaign: &Campaign) -> bool {
         self.campaign.as_ref().map(Campaign::place) == Some(campaign.place())
@@ -328,6 +335,19 @@ impl ContentIndex {
     }
 
     pub(super) fn load_after(
+        modules: &[Module],
+        campaign: Option<&Campaign>,
+        before: Option<&Self>,
+    ) -> Result<Self, String> {
+        // The session folder can come during a long reading, after its look for the folder. A rename
+        // must not miss the links in there, so read once more.
+        match Self::read(modules, campaign, before)? {
+            index if index.session_folder_came() => Self::read(modules, campaign, before),
+            index => Ok(index),
+        }
+    }
+
+    fn read(
         modules: &[Module],
         campaign: Option<&Campaign>,
         before: Option<&Self>,
@@ -364,6 +384,10 @@ impl ContentIndex {
         });
         let builtin = catalogue.modules.first().map(|module| module.id);
         let timeline_folder = document.and_then(|doc| template_folder.current(&doc.campaign).ok());
+        #[cfg(test)]
+        if let Some(act) = WHILE_READING.take() {
+            act();
+        }
         let sessions_folder = timeline_folder.clone().or_else(|| {
             campaign.map(|campaign| campaign.path.join(crate::session_notes::DEFAULT_FOLDER))
         });
@@ -737,6 +761,15 @@ impl ContentIndex {
         (moved, watched)
     }
 
+    /// A drive or a sync can bring the session folder after the reading that looked for it. Only a
+    /// campaign with readable settings has one, so a full reading always ends this.
+    fn session_folder_came(&self) -> bool {
+        let is_there = |campaign| self.template_folder.current(campaign).is_ok();
+        self.timeline_folder.is_none()
+            && matches!(self.manifest, Some(Ok(_)))
+            && self.campaign.as_ref().is_some_and(is_there)
+    }
+
     pub(super) fn changed_on_disk(
         &self,
         watches: Option<&mut watch::Watches>,
@@ -762,6 +795,9 @@ impl ContentIndex {
             let path = path.replace(std::path::MAIN_SEPARATOR, "/");
             changed.add(Changed::file(owner, &path));
         }
+        if self.session_folder_came() {
+            return (Changed::Everything, None);
+        }
         if let Some(campaign) = &self.campaign {
             // The session folder may be outside the folders in moved_files.
             if self.read_templates() != self.template_hints {
@@ -786,9 +822,10 @@ impl ContentIndex {
     }
 
     pub(super) fn follow_files(&self, files: &BTreeSet<FileId>) -> Result<Self, String> {
+        // The session folder can come while the files are read.
         match self.follow_in_place(files) {
-            Some(next) => Ok(next),
-            None => Self::load_after(&self.modules, self.campaign.as_ref(), Some(self)),
+            Some(next) if !next.session_folder_came() => Ok(next),
+            _ => Self::load_after(&self.modules, self.campaign.as_ref(), Some(self)),
         }
     }
 

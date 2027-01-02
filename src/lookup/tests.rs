@@ -1315,8 +1315,38 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         std::fs::read_to_string(dir.path().join(made.relative)).unwrap(),
         "# Tide\n"
     );
+    assert_eq!(missing.timeline_folder, None);
+    // A write must not use a reading that the folder came too late for. The sync brings the settings
+    // first, and the folder during the reading that follows them.
+    put(dir.path(), "Campaign.md", &format!("{text}\nA new line.\n"));
+    let found = missing.changed_on_disk(None).0;
+    assert!(matches!(found, Changed::Notes(_)), "{found:?}");
+    let [from, to] = [moved.clone(), away.path().to_owned()];
+    load::WHILE_READING.set(Some(Box::new(move || std::fs::rename(from, to).unwrap())));
+    let late = Arc::new(missing).checked().unwrap();
+    assert_eq!(late.timeline_folder.as_deref(), Some(away.path()));
+    // The same while Splat follows a change to one note.
+    std::fs::rename(away.path(), &moved).unwrap();
+    let parted = load(&campaign);
+    put(dir.path(), "Tide.md", "# Tide\n\nIt is high.\n");
+    let Changed::Notes(files) = parted.changed_on_disk(None).0 else {
+        panic!("one note changed");
+    };
     std::fs::rename(&moved, away.path()).unwrap();
+    let followed = parted.follow_files(&files).unwrap();
+    assert_eq!(followed.timeline_folder.as_deref(), Some(away.path()));
+    std::fs::rename(away.path(), &moved).unwrap();
+    let missing = load(&campaign);
+    std::fs::rename(&moved, away.path()).unwrap();
+    // The folder can come in the middle of a reading, between its look for the folder and for the
+    // templates.
+    let mut between = missing.clone();
     let back = Arc::new(missing).checked().unwrap();
+    between.template_hints = back.template_hints.clone();
+    for index in [Arc::clone(&back), Arc::new(between).checked().unwrap()] {
+        assert_eq!(index.timeline_folder.as_deref(), Some(away.path()));
+        assert!(Arc::ptr_eq(&index.checked().unwrap(), &index), "once");
+    }
     assert_eq!(preview(&back).unwrap(), "NPCs/Rowan.md");
     assert!(make().unwrap().text().contains("## The quay"));
     let invalid = splat::content::formats::patch_model(&saved, &[(field, Some(7.into()))]).unwrap();
@@ -1328,6 +1358,10 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         world::create_made(&campaign, "Sorrel", npc, "").is_err_and(|why| why.contains(problem))
     );
     assert!(!dir.path().join("NPCs/Sorrel.md").exists());
+    // With no settings file there is no session folder to wait for.
+    std::fs::remove_file(dir.path().join("Campaign.md")).unwrap();
+    let none = Arc::new(load(&campaign));
+    assert!(Arc::ptr_eq(&none.checked().unwrap(), &none));
 
     // A new Library NPC needs only its campaign creature, even with a built-in namesake.
     let path = "Creatures/Aboleth.md";
