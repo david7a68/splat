@@ -11,6 +11,9 @@ use splat_content_ui::{
     matching, persistence, roll_table, rolls, session_notes as sessions, world,
 };
 
+#[cfg(feature = "test-support")]
+pub mod tournament_fixtures;
+
 use splat_party::{combat_sync, party};
 use splat_session_records::{difficulty, timeline};
 #[path = "../../encounter_run.rs"]

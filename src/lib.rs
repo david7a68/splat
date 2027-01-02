@@ -25,8 +25,10 @@ mod recovery;
 mod rests;
 mod text_size;
 mod touchpad;
-#[path = "trackers/app.rs"]
-mod trackers;
+mod trackers {
+    pub(crate) mod form;
+    pub use splat_trackers::trackers::*;
+}
 mod ui_state;
 mod unsaved;
 use character::stable_id;

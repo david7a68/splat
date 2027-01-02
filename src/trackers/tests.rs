@@ -3,12 +3,13 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use super::*;
-use crate::content_workspace::{CampaignDocument, Catalogue};
 use crate::design::acts;
-use crate::encounter_settings::{Options, house_rule_note_text};
-use crate::gui::pages::trackers::tests::{write_race, wrong_rule_list};
-use crate::timeline::Kind;
+use crate::timeline::{Book, Kind};
 use ledger::{Delta, Entry, Ledger, NoticeAct, NoticeRef, Op};
+use splat_content_ui::content_workspace::{CampaignDocument, Catalogue};
+use splat_content_ui::lookup::ContentIndex;
+use splat_encounters_ui::encounter_settings::{Options, house_rule_note_text};
+use splat_encounters_ui::tournament_fixtures::{write_race, wrong_rule_list};
 use std::fs;
 use view::{AskedIn, TrackerLine};
 

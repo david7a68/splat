@@ -214,7 +214,7 @@ default target directory. Test both checks with
 | `crates/combat` | Fight rules, saved fights and campaign folder checks (`splat-combat`) |
 | `crates/cli` | Verification tools |
 | `src/design` | Design tokens, icons, the plain-data parts (messages, acts with their Undo, the save state) and the design lint (`splat-design`) |
-| `src/trackers` | Trackers state and history (`splat-trackers`) |
+| `src/trackers` | Tracker state, history and Timeline integration (`splat-trackers`) |
 | `src/content_ui` | Content catalogue, Lookup, Campaign registration, and shared readers (`splat-content-ui`) |
 | `src/note_editor` | Interactive Markdown editing, keyboard commands and tables (`splat-note-editor`) |
 | `src/screen` | DM screen layouts, file changes and Undo (`splat-screen`) |
@@ -260,7 +260,10 @@ the desktop. Content UI owns the shared document format and the checks World nee
 rename or remove a note. It supplies the note for a conversion so Canvas can write both
 files together and undo them in one step.
 Combat changes rebuild the shared Party code, the Party page, Session Records,
-Encounters, Sessions and the desktop.
+Encounters, Trackers, Sessions and the desktop.
+Trackers uses the Timeline book from Session Records. Run its model tests without GPUI
+with `devenv shell -- cargo test --locked -p splat-trackers --lib`.
+The model and desktop tests share the Tournament example through the Encounters test feature.
 Lookup reads the shared condition names from Content. Content UI uses Combat only in tests.
 Encounters UI and Sessions UI share the saved fight records and the Timeline book.
 In an app build, edits to either crate rebuild that crate and the desktop.
