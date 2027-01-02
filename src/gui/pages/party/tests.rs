@@ -2746,6 +2746,19 @@ fn party_sync_editor_edits() {
     shell.capture("signed-in-edits__invalid-hit-dice__1200x2400");
     shell.expect_contains("Send this rest for Brannoch Vale to D&D Beyond?");
     assert!(shell.read_app(|app| app.party.combat().unwrap().form_blocker().is_some()));
+    shell.click("Fighter (d10)");
+    shell.press("escape");
+    shell.expect_unclipped("Take short rest");
+    let spend = shell.read_app(|app| {
+        let sync = app.party.combat().unwrap();
+        assert_eq!(sync.form_blocker(), None);
+        let Some(splat_party::combat_sync::SheetAction::ShortRest { hit_dice, .. }) = &sync.form
+        else {
+            panic!("Escape must keep the short rest open");
+        };
+        hit_dice.get(&sync.hit_dice()[0].class).copied()
+    });
+    assert_eq!(spend, Some(1), "Escape restores the selected Hit Dice");
     shell.click("Cancel");
     // A malformed number and one beyond the limit queue no edit, also after a step, Enter and
     // leaving the field.

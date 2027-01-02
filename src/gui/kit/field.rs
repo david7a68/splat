@@ -304,6 +304,13 @@ enum FieldFocus {
     Typed,
 }
 
+#[derive(Clone, Copy)]
+enum Number {
+    Plain,
+    /// A reviewed number with words to put back before Escape can close a dialog.
+    Rejected,
+}
+
 #[derive(Default)]
 struct FieldSettings {
     placeholder: SharedString,
@@ -319,7 +326,7 @@ struct FieldSettings {
     on_blur: Option<super::OnAct>,
     on_focused: Option<super::OnAct>,
     focus: Option<FieldFocus>,
-    number: bool,
+    number: Option<Number>,
     text_type: Option<Type>,
     search: bool,
     tight: bool,
@@ -500,7 +507,12 @@ impl TextField {
 
     /// Tab or a click selects the whole number.
     pub fn number(mut self) -> Self {
-        self.set.number = true;
+        self.set.number = Some(Number::Plain);
+        self
+    }
+
+    pub(super) fn rejected_number(mut self) -> Self {
+        self.set.number = Some(Number::Rejected);
         self
     }
 
@@ -639,16 +651,16 @@ pub fn stop_composing_escape(event: &gpui::KeyDownEvent, window: &mut Window, cx
     }
 }
 
-/// Escape first ends composition, then clears a search, then leaves the picker or panel.
+/// Escape ends composition, then clears a search or restores a rejected number before leaving.
 pub fn keeps_escape(window: &Window) -> bool {
-    // Only a search inside the open layer can take Escape before that layer closes.
+    // A field behind the open layer cannot take its Escape.
     composing(window)
         || window
             .context_stack()
             .iter()
             .rev()
             .take_while(|context| !context.contains(super::menu::LAYER))
-            .any(|context| context.contains("FilledSearch"))
+            .any(|context| context.contains("FilledSearch") || context.contains("RejectedNumber"))
 }
 
 /// A field or its enclosing form handles Escape.
@@ -674,7 +686,7 @@ impl RenderOnce for TextField {
             state.on_blur = set.on_blur;
             state.on_change = set.on_change;
             state.on_replay = set.on_replay;
-            state.number = set.number;
+            state.number = set.number.is_some();
             state.one_line = true;
             state.show(&value, set.focus == Some(FieldFocus::Typed), window, cx);
         });
@@ -796,7 +808,10 @@ impl RenderOnce for TextField {
         if set.search && !set.keeps_on_escape && !set.disabled && !value.is_empty() {
             context.add("FilledSearch");
         }
-        if set.number && !set.disabled {
+        if set.number.is_some() && !set.disabled {
+            if matches!(set.number, Some(Number::Rejected)) {
+                context.add("RejectedNumber");
+            }
             let (pressed, released) = (state.clone(), state.clone());
             frame = frame
                 .capture_any_mouse_down(move |down, window, cx| {

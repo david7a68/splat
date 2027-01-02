@@ -263,13 +263,24 @@ fn an_unsent_rest_form_survives_a_close_with_its_sheet_and_campaign() {
     assert!(matches!(second.form, Some(SheetAction::LongRest { .. })));
     // A typed amount that is no number survives too, and nothing goes while it stands.
     sync.open_rest(false);
+    sync.set_rest_dice(6, &Err("x".into()));
+    assert_eq!(dice(&sync), None);
     sync.set_rest_dice(6, &Ok(1));
     sync.set_rest_dice(6, &Err("12".into()));
     sync.recover_party_rest(&mut drafts, 11, 7);
     drafts.restart();
     sync = read(true);
     sync.recover_party_rest(&mut drafts, 11, 7);
-    assert_eq!(dice(&sync), None);
+    assert_eq!(
+        dice(&sync),
+        Some(1),
+        "Escape needs the last accepted amount"
+    );
+    assert!(matches!(
+        &sync.form,
+        Some(SheetAction::ShortRest { rejected, .. })
+            if rejected.get(&6).is_some_and(|words| words == "12")
+    ));
     assert_eq!(
         sync.take_rest(),
         Err("Correct the Hit Dice amounts or cancel this rest.")

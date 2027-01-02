@@ -4,7 +4,7 @@ use crate::design;
 use crate::roll_table::{Per, Table};
 use splat::dice::Random;
 use splat_campaign::loot::Tables;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 const MOST_CHECKS: usize = 31;
 
@@ -510,20 +510,8 @@ pub fn block<'a>(view: &View<'a>) -> Block<'a> {
     }
 }
 
-/// The name of each table, with its file and its key where two have one name.
-pub fn table_labels<'a>(tables: impl IntoIterator<Item = &'a Table> + Clone) -> Vec<String> {
-    let mut names = HashMap::new();
-    for table in tables.clone() {
-        *names.entry(table.name()).or_insert(0) += 1;
-    }
-    let label = |table: &Table| match table.name() {
-        name if names[name] == 1 => name.to_owned(),
-        name => format!("{name} · {}", table.source()),
-    };
-    tables.into_iter().map(label).collect()
-}
-
-fn table_label(tables: &Tables, table: &Table) -> String {
+/// Count equal names across the campaign, even on a filtered page.
+pub fn table_label(tables: &Tables, table: &Table) -> String {
     let choice = tables.choices().get(&table.key).expect("a known table");
     match choice.detail {
         Some(splat_content::matching::choices::ChoiceDetail::File(source)) => {
@@ -712,7 +700,9 @@ mod tests {
         }
         let mut ice = table("ice", "Road", Per::Day);
         ice.path = "Ice.md".into();
-        let labels = table_labels(&[road, sea, ice]);
+        let tables: Tables = [road, sea, ice].into_iter().collect();
+        let labels =
+            ["road", "sea", "ice"].map(|key| table_label(&tables, tables.table(key).unwrap()));
         assert_eq!(
             labels,
             ["Road · Road.md · road", "Sea", "Road · Ice.md · ice"]

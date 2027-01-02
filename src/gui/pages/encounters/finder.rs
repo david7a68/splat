@@ -245,6 +245,7 @@ fn search(
     let fits = root.app.encounters.rating_that_fits();
     let filter = filter
         .facts(Filtered::Creature.facets())
+        .keeps_room(true)
         .fits(fits)
         .counts_help("Catalogue counts ignore search and filters.");
     let filter = filter.on_change(kit::on_edit(cx, |root: &mut SplatRoot, filter: &Filter| {
@@ -566,7 +567,7 @@ fn result(
         let focus = kit::focus::own_handle(&button, window, cx);
         let add = kit::Button::row_add(button)
             .name(format!("Add {named}"))
-            .key_when("Enter", active && listens && row.unavailable.is_none())
+            .key_slot("Enter", active && listens && row.unavailable.is_none())
             .focus_handle(&focus)
             .blocked(row.unavailable.clone())
             .on_click(cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {

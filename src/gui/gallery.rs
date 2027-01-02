@@ -850,13 +850,12 @@ fn controls<V: Host>(
                     ),
             ),
         );
-    let players = gallery.layouts.players;
-    let set_players = || {
-        kit::on_edit(cx, |root: &mut V, n: &i64| {
-            root.gallery_mut().layouts.players = *n
-        })
-    };
-    let (shown, set) = (kit::body_text(format!("{players} players")), set_players());
+    // Edit Players, clear it, then press Escape. The last valid count comes back.
+    let (players, rejected) = gallery.layouts.players.field();
+    let set = kit::on_edit(cx, |root: &mut V, n: &i64| {
+        root.gallery_mut().layouts.players.review(&Ok(*n));
+    });
+    let shown = kit::body_text(format!("{players} players"));
     let value = kit::Value::new("g-value-press", "Change the players", shown);
     let value = kit::MenuButton::value("g-value", value, move |window, cx| {
         let first = kit::menu::takes_keyboard(window, cx);
@@ -951,7 +950,12 @@ fn controls<V: Host>(
             Some("Click once to replace the count.".into()),
             None,
             kit::Stepper::new("g-number", "Players", players, 1..=12)
-                .on_enter_or_leave(set_players()),
+                .review(
+                    rejected,
+                    kit::on_edit(cx, |root: &mut V, next| {
+                        root.gallery_mut().layouts.players.review(next);
+                    }),
+                ),
         ))
         .child(value)
         .child(undo_pane("Rook", px(420.), "Undo remove Rook", cx))
@@ -985,7 +989,7 @@ fn controls<V: Host>(
                 kit::DraftComparison::new(
                     "g-players",
                     "Players: 4",
-                    format!("Players: {}", gallery.layouts.players),
+                    format!("Players: {players}"),
                 )
                 .file_first(),
             ),

@@ -1,7 +1,7 @@
 //! `Add to encounter…`: the one question of every page that shows a creature.
 
 use super::*;
-use crate::design::ResultOrder;
+use crate::design::{PendingCount, ResultOrder};
 use crate::gui::theme::{Density, FORM_WIDTH, ICON_SLOT};
 use crate::lookup::ContentIndex;
 use crate::world::StartFight;
@@ -25,7 +25,7 @@ pub(crate) enum From {
 pub(crate) struct State {
     form: Option<Form>,
     /// At most one unfinished count per reader. Selecting another creature ends it.
-    numbers: HashMap<From, (Uuid, Result<i64, String>)>,
+    numbers: HashMap<From, (Uuid, PendingCount)>,
     /// The newest result, for the page that asked. It ends when the DM leaves that page.
     added: Option<(ResultOrder, From, crate::Page)>,
 }
@@ -33,7 +33,7 @@ pub(crate) struct State {
 struct Form {
     creature: Uuid,
     name: String,
-    count: Result<i64, String>,
+    count: PendingCount,
     /// An NPC joins once.
     many: bool,
     places: Vec<AddPlace>,
@@ -150,9 +150,10 @@ fn added(root: &mut SplatRoot, to: Uuid, result: ResultOrder, from: From) {
 
 /// Ask where the creature goes. `creature` is the entry on screen: a creature or an NPC note.
 pub(crate) fn ask(root: &mut SplatRoot, creature: Uuid, from: From, cx: &mut Context<SplatRoot>) {
-    let Ok(count) = number(root, from, creature) else {
+    let count = number(root, from, creature);
+    if count.current().is_none() {
         return;
-    };
+    }
     let Some(index) = root.app.lookup.index() else {
         return;
     };
@@ -166,7 +167,7 @@ pub(crate) fn ask(root: &mut SplatRoot, creature: Uuid, from: From, cx: &mut Con
     root.pages.encounters.add_to.form = Some(Form {
         creature,
         name: index.items[at].name_with_file(),
-        count: Ok(count),
+        count,
         many: root.app.encounters.joins_many(creature),
         places,
         first: cx.focus_handle().tab_stop(true),
@@ -242,20 +243,22 @@ pub(crate) fn results(root: &SplatRoot, from: From, cx: &Context<SplatRoot>) -> 
 
 const WRONG: &str = "Correct the creature count first.";
 
-fn number(root: &SplatRoot, from: From, creature: Uuid) -> Result<i64, String> {
+fn number(root: &SplatRoot, from: From, creature: Uuid) -> PendingCount {
     root.pages
         .encounters
         .add_to
         .numbers
         .get(&from)
         .filter(|(id, _)| *id == creature)
-        .map_or(Ok(1), |(_, n)| n.clone())
+        .map(|(_, n)| n.clone())
+        .unwrap_or_default()
 }
 
 pub(crate) fn count(root: &SplatRoot, from: From, creature: Uuid) -> Result<u64, &'static str> {
     number(root, from, creature)
+        .current()
         .map(i64::unsigned_abs)
-        .map_err(|_| WRONG)
+        .ok_or(WRONG)
 }
 
 pub(crate) fn miscounted(root: &SplatRoot, from: From, creature: Uuid) -> Option<String> {
@@ -280,10 +283,15 @@ fn range() -> std::ops::RangeInclusive<i64> {
     1..=i64::try_from(MAX_COUNT).expect("the largest encounter count fits a stepper")
 }
 
+fn count_well(window: &Window) -> Pixels {
+    kit::stepper::well_for(window, kit::stepper::digits(*range().end()))
+}
+
 pub(crate) fn counter(
     root: &SplatRoot,
     from: From,
     creature: Uuid,
+    window: &Window,
     cx: &Context<SplatRoot>,
 ) -> Option<kit::Stepper> {
     if root.app.encounters.has_run() || !root.app.encounters.joins_many(creature) {
@@ -293,21 +301,25 @@ pub(crate) fn counter(
     let update = kit::on_edit(
         cx,
         move |root: &mut SplatRoot, next: &Result<i64, String>| {
+            let mut count = number(root, from, creature);
+            count.review(next);
             root.pages
                 .encounters
                 .add_to
                 .numbers
-                .insert(from, (creature, next.clone()));
+                .insert(from, (creature, count));
         },
     );
     let id = name_id(format!("start-count-{from:?}-{creature}"));
-    let stepper = kit::Stepper::new(id, "How many to fight", *n.as_ref().unwrap_or(&1), range())
-        .review(n.as_ref().err().map(String::as_str), update);
+    let (accepted, rejected) = n.field();
+    let stepper = kit::Stepper::new(id, "How many to fight", accepted, range())
+        .well(count_well(window))
+        .review(rejected, update);
     Some(stepper)
 }
 
-pub(crate) fn counter_width() -> Pixels {
-    kit::stepper::MIN_WELL + kit::stepper::well_offset() * 2.0
+pub(crate) fn counter_width(window: &Window) -> Pixels {
+    count_well(window) + kit::stepper::well_offset() * 2.0
 }
 
 /// A count travels with its action when the line wraps.
@@ -326,7 +338,7 @@ pub(crate) fn counted(button: AnyElement, counter: Option<kit::Stepper>) -> AnyE
 fn add(root: &mut SplatRoot, to: Option<Uuid>) {
     let state = &mut root.pages.encounters.add_to;
     let Some(form) = &mut state.form else { return };
-    let Ok(count) = &form.count else {
+    let Some(count) = form.count.current() else {
         form.error = Some(WRONG.into());
         return;
     };
@@ -360,13 +372,14 @@ pub(crate) fn dialog(
     let count = form.many.then(|| {
         let set = kit::on_edit(cx, |root: &mut SplatRoot, n: &Result<i64, String>| {
             if let Some(form) = &mut root.pages.encounters.add_to.form {
-                form.count = n.clone();
+                form.count.review(n);
                 form.error = None;
             }
         });
-        let n = *form.count.as_ref().unwrap_or(&1);
+        let (n, rejected) = form.count.field();
         let stepper = kit::Stepper::new("add-to-count", "How many", n, range())
-            .review(form.count.as_ref().err().map(String::as_str), set);
+            .well(count_well(window))
+            .review(rejected, set);
         kit::field("How many", None, None, stepper)
     });
     let mut places = kit::v_flex();

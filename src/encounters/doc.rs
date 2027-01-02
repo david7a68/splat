@@ -952,10 +952,24 @@ impl<M: Kind> Doc<M> {
             ));
         }
         fresh.key = self.key;
+        fresh.loot_fields = std::mem::take(&mut self.loot_fields);
+        fresh
+            .loot_fields
+            .values_mut()
+            .for_each(view::LootFields::reread);
         if self.overwrite_takes_rows() {
             fresh.now.rows = std::mem::take(&mut self.now.rows);
         } else {
             fresh.follow_rows(&self.now.rows);
+            let previous: HashMap<_, _> = self.now.rows.iter().map(|row| (&row.key, row)).collect();
+            for row in &fresh.now.rows {
+                if let Some(fields) = fresh.loot_fields.get_mut(&row.key) {
+                    let before = previous
+                        .get(&row.key)
+                        .map_or_else(Vec::new, |row| row.loot());
+                    fields.replace_lines(&before, &row.loot());
+                }
+            }
         }
         fresh.now.more.take_edits(&self.saved.more, &self.now.more);
         take_edit(&mut fresh.now.name, &self.saved.name, &self.now.name);
@@ -964,13 +978,10 @@ impl<M: Kind> Doc<M> {
         }
         if self.loot_changed() {
             fresh.now.loot = std::mem::take(&mut self.now.loot);
+        } else if let Some(fields) = fresh.loot_fields.get_mut(&self.key.to_string()) {
+            fields.replace_lines(&self.now.loot, &fresh.now.loot);
         }
         fresh.typed = std::mem::take(&mut self.typed);
-        fresh.loot_fields = std::mem::take(&mut self.loot_fields);
-        fresh
-            .loot_fields
-            .values_mut()
-            .for_each(view::LootFields::reread);
         fresh.disk = std::mem::take(&mut self.disk);
         *self = fresh;
         Ok(())

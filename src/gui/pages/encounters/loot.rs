@@ -10,6 +10,7 @@ use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR};
 use splat_content_ui::creature_filter::facet_word;
 use splat_content_ui::lookup::card::Destination;
 use splat_encounters_ui::encounter_run::loot::plain_roll;
+use splat_encounters_ui::encounters::LootField;
 use splat_encounters_ui::loot_editor::{
     self, Catalogue, ItemRows, MAX_QTY, Mode, Reward, Roll, Search,
 };
@@ -43,7 +44,6 @@ pub(crate) struct State {
 
 /// What the DM typed or rolled and did not add yet. The draft keeps it under these names.
 const LOOT: &str = "loot";
-const QUANTITY: &str = "quantity";
 
 impl State {
     pub(super) fn close(&mut self) {
@@ -120,10 +120,8 @@ impl List {
         root.app.encounters.set_loot_roll(&self.key, roll);
     }
 
-    /// How many of the typed item, or the words that the stepper rejected.
-    fn quantity(&self, root: &SplatRoot) -> Result<i64, String> {
-        let kept = root.app.encounters.typed(&self.key, QUANTITY);
-        kept.and_then(loot_editor::quantity).unwrap_or(Ok(1))
+    fn quantity(&self, root: &mut SplatRoot) -> Option<i64> {
+        root.app.encounters.loot_quantity(&self.key).current()
     }
 
     fn typed(&self, root: &SplatRoot) -> String {
@@ -199,9 +197,13 @@ impl List {
         self.change(root, words, "Undo remove loot", Some(at), Vec::new());
     }
 
+    fn separator(&self, line: &str) -> Option<&'static str> {
+        (self.in_cell && line.contains(SEPARATOR)).then_some(loot_editor::NO_SEPARATOR)
+    }
+
     fn add(&self, root: &mut SplatRoot, rewards: Vec<String>, at: Option<usize>) -> bool {
-        if self.in_cell && rewards.iter().any(|line| line.contains(SEPARATOR)) {
-            self.state(root).reason = Some(loot_editor::NO_SEPARATOR.into());
+        if let Some(why) = rewards.iter().find_map(|line| self.separator(line)) {
+            self.state(root).reason = Some(why.into());
             return false;
         }
         let owner = self.destination();
@@ -375,12 +377,12 @@ fn row(
     root: &mut SplatRoot,
     list: &List,
     at: usize,
-    (number, line): &(usize, String),
+    (fields, line): &(LootField, String),
     catalogue: Option<&Catalogue>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let number = *number;
+    let number = fields.number;
     let name = format!("{} loot line {}", list.name, at + 1);
     let id = |part: &str| list.id(&format!("{part}:{number}"));
     // The fields follow the line. After Remove, the keyboard stays at its place.
@@ -519,9 +521,8 @@ fn row(
                 let field = format!("loot line {at}");
                 let state = list.state(root);
                 state.editing = Some((number, count, words.to_owned()));
-                let split = list.in_cell && words.contains(SEPARATOR);
-                state.reason = split.then(|| loot_editor::NO_SEPARATOR.into());
-                let pending = split || words.trim().is_empty();
+                state.reason = list.separator(words).map(String::from);
+                let pending = state.reason.is_some() || words.trim().is_empty();
                 let page = &mut root.app.encounters;
                 let mut lines = page.loot(&list.key);
                 let added = !pending && at < lines.len() && {
@@ -540,7 +541,8 @@ fn row(
                     leaving.remove(root, number, "an empty line");
                 }
             };
-            let mut field = kit::TextField::new(id("field"), words)
+            let description = list.id(&format!("field:{}", fields.description));
+            let mut field = kit::TextField::new(description, words)
                 .name(name.clone())
                 .placeholder("What the party finds")
                 .focus_selected(list.state(root).focus_line.take())
@@ -640,7 +642,7 @@ impl Suggestion {
         };
         let add = kit::Button::row_add(name_id(format!("loot-suggest-{}", self.id)))
             .name(label)
-            .key_when("Enter", selected && listens)
+            .key_slot("Enter", selected && listens)
             .blocked(blocked)
             .selected(selected)
             .on_click(list.press(cx, move |root, list| submit(root, list, Some(line.clone()))));
@@ -690,7 +692,7 @@ fn suggestions(
 /// Add a suggested line, or the typed words.
 pub(super) fn submit(root: &mut SplatRoot, list: &List, picked: Option<String>) {
     let typed = list.typed(root).trim().to_owned();
-    let Ok(count) = list.quantity(root) else {
+    let Some(count) = list.quantity(root) else {
         return;
     };
     let state = list.state(root);
@@ -709,29 +711,26 @@ pub(super) fn submit(root: &mut SplatRoot, list: &List, picked: Option<String>) 
     }
     if list.add(root, vec![Reward::new(&line).line(count as u32)], None) {
         root.app.encounters.set_typed(&list.key, LOOT, None);
-        root.app.encounters.set_typed(&list.key, QUANTITY, None);
+        root.app.encounters.set_loot_quantity(&list.key, &Ok(1));
         list.state(root).turn(0);
     }
 }
 
 /// `enter`: the field has the keyboard, and Enter adds its words.
 fn quantity(root: &mut SplatRoot, list: &List, enter: bool, cx: &mut Context<SplatRoot>) -> Div {
-    let quantity = list.quantity(root);
-    let (quantity, wrong) = (*quantity.as_ref().unwrap_or(&1), quantity.err());
-    let blocked = wrong.as_ref().map(|_| "Correct the count first.");
+    let count = root.app.encounters.loot_quantity(&list.key);
+    let (quantity, wrong) = count.field();
+    let blocked = wrong.map(|_| "Correct the count first.");
     let review = list.edit(cx, |root, list, number: &Result<i64, String>| {
-        let kept = (*number != Ok(1)).then(|| serde_json::to_string(number).ok());
-        let page = &mut root.app.encounters;
-        // These words change nothing until the DM adds them: the older steps stay for Ctrl+Z.
-        page.set_typed(&list.key, QUANTITY, kept.flatten());
+        root.app.encounters.set_loot_quantity(&list.key, number);
     });
     let (id, most) = (list.id("quantity"), i64::from(MAX_QTY));
     let stepper = kit::Stepper::new(id, "loot quantity", quantity, 1..=most)
         .well(XXL + L + S)
-        .review(wrong.as_deref(), review);
+        .review(wrong, review);
     let empty = list.typed(root).trim().is_empty();
     let manual = kit::Button::quiet(list.id("manual"), "Add as text")
-        .key_when("Enter", enter && !empty)
+        .key_slot("Enter", enter && !empty)
         .blocked(blocked.or(empty.then_some("Type a description first.")))
         .on_click(list.press(cx, |root, list| submit(root, list, None)));
     let line = kit::wrapping_row()
@@ -786,8 +785,8 @@ fn items(
         let open = shown && (active.is_some() || !list.state(root).closed);
         if mode == Mode::Quick {
             let count = list.quantity(root);
-            let blocked = count.is_err().then_some("Correct the count first.");
-            if count != Ok(1) || !typed.trim().is_empty() {
+            let blocked = count.is_none().then_some("Correct the count first.");
+            if count != Some(1) || !typed.trim().is_empty() {
                 below = below.child(quantity(root, list, listens && active.is_none(), cx));
             }
             below = below.children(list.state(root).reason.clone().map(kit::secondary_text));
@@ -951,8 +950,8 @@ fn all_items(
     }
     let blocked = list
         .quantity(root)
-        .err()
-        .map(|_| "Correct the count first.");
+        .is_none()
+        .then_some("Correct the count first.");
     let count = rows.len();
     let selected = keys.active(root);
     let state = list.state(root);
@@ -976,15 +975,19 @@ fn all_items(
         Some(kit::list::Item::custom(suggestion.title, row))
     };
     let id = list.id("results");
-    // A short list fits in the roster. Let the roster scroll it so that the
-    // previous search's scroll position cannot hide the only match.
-    if inline && count <= QUICK_ITEMS {
-        let rows = (0..count).filter_map(|at| draw(at, cx)).collect();
-        let items = keys.column(id, "Loot items", root, rows, window, cx);
-        return (head, None, div().child(items));
-    }
     let frame = if inline {
-        div().h(kit::KeyList::height_for_rows(item_height(), QUICK_ITEMS))
+        // Leave half the roster for the creature, its loot and the search.
+        // Even in a short pane, show at least as many items as the suggestions.
+        let height = root.pages.encounters.roster_scroll.bounds().size.height;
+        let capacity = ((height * 0.5 / item_height()) as usize).max(QUICK_ITEMS);
+        if count <= capacity {
+            // Let the roster scroll short lists. A previous search's scroll
+            // position must never hide the only match.
+            let rows = (0..count).filter_map(|at| draw(at, cx)).collect();
+            let items = keys.column(id, "Loot items", root, rows, window, cx);
+            return (head, None, div().child(items));
+        }
+        div().h(kit::KeyList::height_for_rows(item_height(), capacity))
     } else {
         div().size_full()
     };
@@ -1079,12 +1082,30 @@ fn roll_target(root: &SplatRoot, list: &List, roll: &Roll) -> RollTarget {
     }
 }
 
+/// A smaller count hides the remaining results, including their faults.
+struct Preview<'a> {
+    results: &'a [(i64, String)],
+    problem: Option<&'static str>,
+}
+
+fn preview<'a>(list: &List, roll: &'a Roll) -> Preview<'a> {
+    let results = &roll.results[..roll.results.len().min(roll.times as usize)];
+    let problem = results.iter().find_map(|(_, line)| {
+        if line.trim().is_empty() || matches!(Loot::parse(line), Loot::Roll { .. }) {
+            Some("A result is empty or names another roll. Add it by hand.")
+        } else {
+            list.separator(line)
+        }
+    });
+    Preview { results, problem }
+}
+
 /// Put the results in the list, or the roll itself for play.
 fn accept(root: &mut SplatRoot, list: &List, later: bool, shown: RollTarget) {
     let Some(mut roll) = list.roll(root) else {
         return;
     };
-    if roll_target(root, list, &roll) != shown {
+    if roll.wrong.is_some() || roll_target(root, list, &roll) != shown {
         return;
     }
     let at = match shown {
@@ -1095,16 +1116,12 @@ fn accept(root: &mut SplatRoot, list: &List, later: bool, shown: RollTarget) {
         let (times, key) = (roll.times, roll.table.clone());
         vec![Loot::Roll { times, key }.line()]
     } else {
-        let rolled = roll.results.iter().take(roll.times as usize);
-        rolled.map(|(_, line)| line.clone()).collect()
+        let Preview { results, problem } = preview(list, &roll);
+        if problem.is_some() || results.is_empty() {
+            return;
+        }
+        results.iter().map(|(_, line)| line.clone()).collect()
     };
-    let bad =
-        |line: &String| line.trim().is_empty() || matches!(Loot::parse(line), Loot::Roll { .. });
-    if !later && rewards.iter().any(bad) {
-        let why = "A result is empty or names another roll. Add it by hand.";
-        list.state(root).reason = Some(why.into());
-        return;
-    }
     if list.add(root, rewards, at) {
         roll.replace = None;
         roll.results.clear();
@@ -1127,11 +1144,10 @@ fn tables(
     };
     let page = list.state(root).page;
     let target = roll_target(root, list, &roll);
-    let (key, times, wrong) = (roll.table, roll.times, roll.wrong);
-    let results = roll.results.into_iter().take(times as usize);
-    let results: Vec<_> = results.collect();
-    let table = catalogue.sources.table(&key);
-    let choose = kit::Button::secondary(list.id("change-table"), table_title(table, &key))
+    let (key, times, wrong) = (&roll.table, roll.times, &roll.wrong);
+    let Preview { results, problem } = preview(list, &roll);
+    let table = catalogue.sources.table(key);
+    let choose = kit::Button::secondary(list.id("change-table"), table_title(table, key))
         .name("Choose a different roll table")
         .icon_after(icons::DOWN)
         .fit()
@@ -1151,7 +1167,7 @@ fn tables(
         .then(|| kit::secondary_text("The loot changed. Review the roll as new loot."));
     let panel = kit::v_flex().gap(XS).child(top).children(changed);
     let Some(table) = table else {
-        return only(panel.child(kit::secondary_text(no_table(&key))));
+        return only(panel.child(kit::secondary_text(no_table(key))));
     };
     let panel = panel.child(kit::secondary_text(table.path.clone()));
     if let Some(why) = table.fault() {
@@ -1218,12 +1234,14 @@ fn tables(
             let id = list.id(&format!("preview:{at}"));
             let value = kit::secondary_text(value.to_string()).w(XXL + L);
             let line = linked(id, line, Some(catalogue), Label::Plain, cx);
-            panel = panel.child(kit::h_flex().gap(S).child(value).child(line).child(again));
+            panel = panel.child(kit::h_flex().gap(S).child(value).child(again).child(line));
         }
         let accept = kit::Button::secondary(list.id("accept"), take_now)
-            .blocked(blocked)
+            .blocked(blocked.or(problem))
             .on_click(take(false, cx));
-        panel = panel.child(kit::h_flex().child(accept));
+        panel = panel
+            .children(problem.map(kit::secondary_text))
+            .child(kit::h_flex().child(accept));
     }
     let shown = list.shown(page, table.rows.len());
     panel = panel
@@ -1309,9 +1327,9 @@ fn find_table(
     let panel = kit::v_flex().gap(XS).children(cancel).child(field);
     let panel = panel.children(none);
     let mut choices = kit::v_flex().gap(XS);
-    let labels = crate::timeline::checks::table_labels(rows.iter().copied());
-    for (at, (table, label)) in rows.into_iter().zip(labels).enumerate() {
+    for (at, table) in rows.into_iter().enumerate() {
         let key = table.key.clone();
+        let label = crate::timeline::checks::table_label(&catalogue.sources.tables, table);
         let label = format!("{label} · {}", table.dice);
         let button = kit::Button::quiet(list.id(&format!("choice:{key}")), label)
             .name(format!("Choose {key}"))

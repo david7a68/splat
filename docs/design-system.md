@@ -384,7 +384,7 @@ Read the part's doc comment and its callers. See
 | Scroll a passage under a fixed heading | [`scroll_column(…).fit().reading()`](../src/gui/kit/scroll.rs) keeps short text compact and gives long text a visible scroll thumb and the reader’s keys. On a canvas or grid the wheel also works in the gutter before the text | Set the maximum height and supply the heading and text. Leave `XS` clear before the text edge for the focus frame |
 | Measure text or an action | [`measure::width`](../src/gui/kit/measure.rs) uses the widest line when text includes a line break. [`Button::width`](../src/gui/kit/button.rs) and [`Link::width`](../src/gui/kit/link.rs) measure the configured control. `measure::wrapped_rows` counts rows at a proposed width | Supply the type and words as drawn, or which actions to show |
 | Change a value where the page shows it | [`Value`](../src/gui/kit/value.rs) underlines the value and gives it a press. [`MenuButton::value`](../src/gui/kit/menu.rs) opens its numbers under it | Say what the press does. `Stepper::in_layer` closes the layer on Enter and Escape. When nobody can change the value now, `Value::waits(why)` takes the line away and gives the reason as the hint. Say in the layer who holds the value |
-| Edit a required number | [`Stepper::review`](../src/gui/kit/stepper.rs) keeps incomplete input in the same field while the DM corrects it. A click that gives the field the keyboard selects the number | Give the accepted value and any rejected words. Use `on_escape` when the form owns Escape |
+| Edit a required number | [`Stepper::review`](../src/gui/kit/stepper.rs) keeps incomplete input in the same field while the DM corrects it. A click that gives the field the keyboard selects the number | Give the accepted value and any rejected words. Escape restores the value before closing a dialog. Use `on_escape` when the form owns Escape |
 | Suggest a completion | [`MenuButton::in_field`](../src/gui/kit/menu.rs) puts a menu of names inside a text field. Use [`Picker::in_field`](../src/gui/kit/picker.rs) for a list that grows with the campaign. The words in the field filter the list. Both leave a warning below the field in view | Which names fit and what a choice writes |
 | Edit a name at the head of a page | [`TextField::text_type`](../src/gui/kit/field.rs) gives the type its full line height | The name and type |
 | Keep a field clear of a new footer | [`TextField`](../src/gui/kit/field.rs) asks the scroll column to show the whole focused field above the footer and any window notice | Put the form in a scrolling pane |
@@ -522,7 +522,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Physical roll (`field`) | `field::roll(id, typed, label)`, `field::roll_label(typed, automatic)` | Keep the action beside the field. Enter and Use roll record the typed result. Only an empty field permits a new roll |
 | Editor (`field`) | `TextEditor::new(id, value).name(..).rows(n).mono().text_type(Type).fill().inset().read_only(..).focus(bool).caret(at).focus_typed().handle(&EditorHandle).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap. The selection follows the same field id and words as in a one-line field. Escape ends composition before the form can close. Choose `fill()` for a document or `inset()` to fill a card with `S` inside its edges. A press anywhere in its frame puts the caret in it. `focus(true)` puts the caret after the last word, or at `caret(Some(byte))`. Its words are `Body` by default and `Mono` with `mono()`. With `follow_links(from)`, Ctrl+click (Cmd on a Mac) follows a link in the words: a note opens beside, in Lookup, and a web link in the browser. A link that names nothing and a dice link do nothing. A plain press only places the caret. `on_note_link(f)` opens a note link the caller's way |
 | Editor handle | `EditorHandle::new(window, cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.selected(cx)`, `.select(range, cx)`, `.focus(window, cx)`, `.bounds_at(byte, cx)` | An editor state that the page keeps, to read and place the caret and to write at it. `show_words` keeps the field's Undo history. `bounds_at` places a layer at a character |
-| Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.of(note).well(px).change().signed().beside().blocked(Option<reason>).on_escape(f).in_layer().focus_selected(bool).amounts(bool)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
+| Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.of(note).well(px).change().signed().beside().blocked(Option<reason>).on_escape(f).in_layer().focus_selected(bool).amounts(bool)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. A rejected `review` value takes Escape before the dialog. See [Editable numbers](#editable-numbers) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).hint(words).blocked(..).focus_handle(&FocusHandle).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws a dash and reports a mixed state. Plain labels wrap beside the mark and the press target grows with them. A counted filter keeps the count on one line and cuts the label with a hint. A switch shown as a mark alone keeps the words in its hint. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `.fit(room, window)` for tabs that share one line with another control in a narrow list: the row, or a drop-down when `room` is too small, and whether that form fits, `.toggle(IconButton)` for a view toggle after the row, which is the last choice of the drop-down, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. With `on_rename`, F2 on the chosen tab or a double-click on a tab asks to rename it. With `menus`, a right-click, Shift+F10 or the Menu key opens the menu of the tab. When the choice changes, the keyboard goes to the segment that is chosen now, also when a narrow header draws the row as a drop-down. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. With the keyboard in no scope, they step the first row of the page, also when a menu or a picker replaces it. If a picker replaces the tabs, use `Segmented::in_menu` or register `tabs::menu_row` by count for a long list. A small exclusive choice gets no scope, because it heads nothing |
 | Menu (`menu`) | `MenuButton::confirm(button, item)` asks before an action without Undo. For other menus use `MenuButton::new(id, Button)`, `::more(menu_id, trigger_id, subject)`, `::more_labeled(menu_id, trigger_id, subject, label)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. When items need the app, build them when `is_open(window, cx)` is true. With `Button::fit`, the menu button can shorten its label to keep the arrow in view. `match_width` makes the menu at least as wide as its button. Escape closes a menu opened from a search without clearing the search. With a field warning, the button hint goes above the field for both focus and hover. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
@@ -927,8 +927,9 @@ layer. `Hosted` is the same list beside a field that the page owns.
 - A wrong number keeps its words in the well and says why: `Enter a whole number.`,
   `Enter a change other than zero.` or `Enter 1 to 20.` When an action needs confirmation, use
   `Stepper::review` to keep the rejected words with the proposal and block the action.
-- Escape restores the accepted number, unless the form takes Escape itself (`on_escape`). With nothing to
-  restore, Escape goes on to the panel or the page.
+- Escape restores the accepted number, unless the form takes Escape itself (`on_escape`). In a dialog,
+  Escape in a rejected `review` field restores the number first. A second Escape closes the dialog.
+  With nothing to restore, Escape goes on to the panel or the page.
 - Up and Down in the well step the value, as + and − do. The wheel and the touchpad always scroll: a
   scroll never changes a value.
 - At a limit, − or + is disabled. Its reason is an enclosing lock's, then a warning's, then the limit
@@ -3884,6 +3885,7 @@ headings and unread files. Enter resumes a paused fight, returns to the open one
 or shows the log of an ended fight. Ctrl+Enter starts the chosen Ready encounter, also from the search.
 Shift+F10 opens the row's menu. A blocked Start says why in the row and in the details.
 
+A Ready row shows the difficulty and XP. In a narrow list, put XP under the difficulty.
 A ready encounter that a plan links says where (`Planned in Sessions 4 and 7`), and the details link each
 session. While Splat cannot list the session folder, hide the plan labels, links and order. Show them
 again on the first successful scan, even when no note changed.
@@ -3998,9 +4000,10 @@ including Party. After Remove, adding the same character or NPC again blocks the
 Undo can restore a duplicate that the DM removed from a file that already had both rows.
 
 **Add participants** has three tabs. Creatures searches by name and details, with filters and three orders: Name
-(Best match while the DM searches), CR and Recent. Open CR and Type directly beside Filter. A result gives the size and type with its stats and says
+(Best match while the DM searches), CR and Recent. Open CR and Type directly beside Filter. Reserve the
+space for a filter count so Type stays in place when the DM chooses a CR. A result gives the size and type with its stats and says
 how many are already in the chosen roster or group. Mark the first match. Arrows move the mark. Show
-`Enter` on its Add button and the difficulty with the requested number of creatures (`After add · XP 450 · Low`).
+`Enter` in a fixed space after Add, as in loot suggestions. Show the difficulty with the requested number of creatures (`After add · XP 450 · Low`).
 For a search such as `6 goblin minion`, use six in the result, the stat block, the Add menu and the XP preview.
 Hover or focus on another Add button gives the same preview for that creature.
 
@@ -4166,7 +4169,9 @@ the field, in the picker and in the result. When a name repeats in the roster or
 number in that name and on Edit, as in `Cinder Wolf (row 6)`. When a row has several creatures, say
 `each of 3` so the DM knows that each carries the loot. Each line starts with a count of items or rolls.
 The field and any rejected count follow their line when another line moves or goes away.
-Ordinary words edit in place. An item name opens its entry in Lookup, and an explicit link keeps its own target.
+When the file replaces a reward in place, show its new count. Keep the keyboard in the
+description if the DM was editing it. Ordinary words edit in place. An item name opens its entry
+in Lookup, and an explicit link keeps its own target.
 A quantity above one is part of the words (`2× A pearl`).
 Undo and Redo of an addition, removal or replacement check only that owner’s list, including unfinished
 descriptions. They restore the exact links and quantities and keep other owners’ changes.
@@ -4177,7 +4182,10 @@ the key presses: `Add as text`, or `Add` of the chosen row. The first Escape clo
 words. The next one leaves the editor. A letter or Down opens the suggestions again. The field stays in the roster.
 Its hint explains where to edit a creature’s loot. The suggestions end with `Roll on a table…` for the
 campaign’s marked roll tables and `All items…` for a scrolling list with quantity and rarity. Both open in
-the place of the finder and of the stat block beside it (`EdgeColumn::spans`), so the roster does not move.
+the place of the finder and of the stat block beside it (`EdgeColumn::spans`) for encounter loot when
+there is room, so the roster does not move. In a creature row or a single column, keep the picker with
+its owner. Give the full item list half the roster height, with room for at least six choices. Keep
+quick suggestions to six items.
 In `All items…`, show a single selected rarity by name and several by count. When no item matches
 with the filter on, offer `Clear rarity` beside the result. Keep the search and quantity.
 In item suggestions, show the source once in the detail line. For items with the same name from one
@@ -4187,13 +4195,18 @@ Leave room for the added item’s name. Keep that detail in the names read
 aloud, the added line and the results of adding and removing it. Keep Add beside the name and detail.
 `Participants` brings both back.
 
-The list of tables starts with the keyboard in its search. A row says the last heading above the table, or
-the name of the file, and the dice. Two equal names add the file and the key (`table_labels`), which are in each hint. A table shows its file, dice and possible results. `Roll now` draws results that the DM can reroll one at a
-time. `Add to loot` takes them, and `Save rolls for play` keeps the roll itself as a line. A saved roll offers
-another table and a roll now, which replaces only that line. If the line goes away or changes, keep the results
-for review and offer `Add to loot`, even when another line has the same words. A
-lower count hides results and draws none again when it goes back up. A result that is empty or names another
-roll has to be added by hand. A missing or faulty table says why it cannot roll.
+The list of tables starts with the keyboard in its search. Search and suggestions match the key or
+the visible name (the last heading above the table, or the file name). A row gives that name and the dice.
+Tables with the same name in the campaign also show the file and key, even on separate pages or
+after a search. Each hint gives the file and key. A table shows its file, dice and possible results.
+`Roll now` draws results that the DM can reroll one at a time. Put each reroll die between its roll
+number and result. `Add to loot` takes the results, and `Save rolls for play` keeps the roll itself
+as a line. A saved roll offers another table and a roll now, which replaces only that line. If the line
+goes away or changes, keep the results for review and offer `Add to loot`, even when another line
+has the same words. A lower count hides results and draws none again when it goes back up.
+When the DM cannot add the visible results, give the reason beside the button. Update it on every
+reroll and count change. A result that is empty or names another roll has to be added by hand.
+A missing or faulty table says why it cannot roll.
 
 The draft keeps typed words, a quantity and rolled results for their own encounter. A roll holds neither Back
 nor Save. When Splat reloads a changed file, it clears that file’s pending rolls and says so.

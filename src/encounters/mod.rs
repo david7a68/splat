@@ -72,7 +72,7 @@ use plan::{GroupList, PlanKept, claimed_groups, group_list, plan_offer};
 use reading::{Basis, Reading};
 use snapshot::Snapshot;
 
-pub use crate::difficulty::{Rating, Word};
+pub use crate::difficulty::{Rating, Word, xp_words};
 pub use add_to::AddPlace;
 pub use changes::*;
 pub use check::{
@@ -94,7 +94,7 @@ pub use settings::*;
 pub use snapshot::load_for_bench;
 pub use snapshot::{Creature, Participant, Preview};
 pub use splat_session_records::encounters::PlanFight;
-pub use view::{Changing, Starting, SyncState};
+pub use view::{Changing, LootField, Starting, SyncState};
 
 const CAMPAIGN_READ: &str = "campaign-read";
 const STILL_READING: &str = "Still reading this campaign.";

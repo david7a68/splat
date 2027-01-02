@@ -568,6 +568,32 @@ fn encounter_drafts_layout() {
     let sizes = crate::gui::harness::layouts("encounter-drafts", Seed::Campaign, |shell| {
         ready(shell);
         shell.capture_layout("encounter-sides");
+        shell.press("ctrl-k");
+        shell.expect_index();
+        shell.settle();
+        let ready_row = shell.expect_unclipped("Select Shrine of Cinders");
+        let fact = |shell: &mut Shell, words: &[&str]| {
+            shell
+                .unique_text(|text, at| words.contains(&text) && ready_row.contains(&at.center()))
+                .unwrap_or_else(|| panic!("{words:?} missing from the Ready row beside Lookup"))
+                .1
+        };
+        let rating = fact(shell, &["Low"]);
+        let xp = fact(shell, &["400", "XP 400"]);
+        if shell.size().width <= px(1200.) {
+            assert!(
+                xp.top() >= rating.bottom(),
+                "a narrow row puts XP below the rating"
+            );
+        } else {
+            assert!(
+                xp.right() <= rating.left(),
+                "wider lists show XP beside the rating"
+            );
+        }
+        shell.expect_unclipped("Start fight for Shrine of Cinders");
+        shell.capture_layout("encounter-ready-lookup");
+        shell.click("Close Lookup");
         if shell.size().width >= px(1920.) {
             let left = shell.expect_text("12".into());
             let right = shell.expect_unclipped("id:prepared-creature:2");
@@ -676,6 +702,7 @@ fn encounter_drafts_layout() {
         }
         shell.expect_contains("Cinder Wolf");
         shell.expect_contains("Ember Cultist");
+        count_has_three_digits(shell, "How many");
         shell.capture_layout("encounter-draft-choices");
         shell.click("Another encounter");
         shell.type_text("New encounter");
@@ -5038,6 +5065,14 @@ fn the_loot_field_says_what_its_keys_do() {
     };
     shell.type_in(FIELD, "veil");
     let item = shell.target_starting(ITEM);
+    let labels = |shell: &mut Shell| {
+        let id = super::name_id(item.strip_prefix("id:").unwrap().to_owned());
+        [
+            shell.expect_unclipped(Query::under(id, "label:Add")).left(),
+            shell.expect_unclipped("label:Add as text").left(),
+        ]
+    };
+    let unmarked = labels(&mut shell);
     assert!(enter_on(&mut shell, "Add as text"), "Enter adds the words");
     assert!(!enter_on(&mut shell, &item));
     let creature = first_add(&mut shell);
@@ -5051,6 +5086,11 @@ fn the_loot_field_says_what_its_keys_do() {
     shell.click(FIELD);
     shell.press("down");
     assert!(enter_on(&mut shell, &item), "Enter adds the marked item");
+    assert_eq!(
+        labels(&mut shell),
+        unmarked,
+        "Enter moves without shifting either label"
+    );
     assert!(!enter_on(&mut shell, "Add as text"));
     shell.capture("loot-field-keys__01-marked__1200x1400");
     shell.press("escape");
@@ -5083,6 +5123,15 @@ fn the_loot_field_says_what_its_keys_do() {
     shell.click("Roll on a table for the encounter");
     shell.expect_focus("Find a roll table");
     shell.type_text("gem");
+    shell.expect_unclipped("Choose gems");
+    shell.expect_no_target("Choose hoard", "only the gems key matches");
+    assert!(
+        shell
+            .drawn_words()
+            .iter()
+            .any(|(words, _)| words == "Treasure · Treasure.md · gems · 1d4"),
+        "the other Treasure table still has the same name outside the search"
+    );
     shell.press("tab");
     shell.expect_focus("Clear table search");
     shell.press("enter");
@@ -5101,6 +5150,12 @@ fn the_loot_field_says_what_its_keys_do() {
         assert!(shown, "{table}: {drawn:?}");
     }
     shell.capture("loot-field-keys__03-tables__1200x1400");
+    shell.type_text("treASURE");
+    shell.expect_unclipped("Choose gems");
+    shell.expect_unclipped("Choose hoard");
+    shell.press("enter");
+    shell.expect_unclipped("Choose a different roll table");
+    shell.expect_words("Treasure.md");
 }
 
 /// In a wide window a list of loot has the room of the stat block, which comes back with the
@@ -5129,6 +5184,93 @@ fn a_list_of_loot_takes_the_place_of_the_stat_block() {
     let texts = shell.texts().into_iter();
     let said = texts.filter(|(words, at)| words == "Low" && heading.contains(&at.center()));
     assert_eq!(said.count(), 1, "the scale does not repeat the word");
+}
+
+/// Results from an earlier version of the table are still waiting for review.
+/// The current gems table always rerolls them to an ordinary reward.
+#[test]
+fn only_visible_roll_results_can_block_adding_loot() {
+    use splat_encounters_ui::loot_editor::{NO_SEPARATOR, Roll};
+    const NESTED: &str = "A result is empty or names another roll. Add it by hand.";
+    let mut shell = Shell::sized("held-loot-results", Seed::Loot, 1920., 1080.);
+    ready(&mut shell);
+    reads_done(&mut shell);
+    open_encounter(&mut shell, crate::fixtures::RUN);
+    let held = |shell: &mut Shell, key: &str, last: &str| {
+        let roll = Roll {
+            table: "gems".into(),
+            times: 2,
+            results: vec![(1, "A topaz".into()), (2, last.into())],
+            ..Roll::default()
+        };
+        shell.update_and_notify(|root| root.app.encounters.set_loot_roll(key, Some(roll)));
+        shell.settle();
+    };
+    let before = loot(&mut shell);
+    let encounter = shell.read_app(|app| app.encounters.open.title().unwrap().0.to_string());
+    shell.click("Roll on a table for the encounter");
+    held(&mut shell, &encounter, "Roll gems");
+    shell.capture_step("held-loot-results__nested");
+    shell.click("Add to loot");
+    assert_eq!(loot(&mut shell), before);
+    shell.expect_words(NESTED);
+    shell.click("Decrease loot rolls");
+    shell.expect_no_target("Reroll result 2", "only the first result is visible");
+    shell.expect_words("A topaz");
+    assert!(
+        !shell.shows_text(NESTED),
+        "the hidden roll no longer blocks Add"
+    );
+    shell.click("Increase loot rolls");
+    shell.expect_words(NESTED);
+    shell.replace_in("loot rolls", "0");
+    shell.expect_words("Enter 1 to 20.");
+    shell.expect_words(NESTED);
+    shell.press("escape");
+    shell.expect_unclipped("Reroll result 2");
+    shell.click("Reroll result 1");
+    shell.expect_words(NESTED);
+    shell.click("Reroll result 2");
+    shell.expect_unclipped("Reroll result 2");
+    assert!(
+        !shell.shows_text(NESTED),
+        "the reroll corrected the second result"
+    );
+    shell.click("Add to loot");
+    let now = loot(&mut shell);
+    assert_eq!(now.len(), before.len() + 2);
+    assert!(
+        now[before.len()..]
+            .iter()
+            .all(|line| line.ends_with(" gp)"))
+    );
+    shell.click("Undo add loot");
+    assert_eq!(loot(&mut shell), before);
+
+    shell.click("Back to participants");
+    let key = shell.roster_lines().pop().unwrap().key;
+    shell.click(&format!("id:roster-edit:{key}"));
+    shell.click_starting("More changes");
+    shell.click(&format!("id:loot-generate:{key}"));
+    let carried = shell.read_app(|app| app.encounters.loot(&key));
+    held(&mut shell, &key, "A ring; a pearl");
+    shell.scroll_into_view("Add to loot");
+    shell.capture_step("held-loot-results__separator");
+    shell.click("Add to loot");
+    shell.expect_words(NO_SEPARATOR);
+    assert_eq!(shell.read_app(|app| app.encounters.loot(&key)), carried);
+    shell.click("Reroll all");
+    shell.scroll_into_view("Add to loot");
+    assert!(
+        !shell.shows_text(NO_SEPARATOR),
+        "both results now fit the roster cell"
+    );
+    shell.click("Add to loot");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.loot(&key)).len(),
+        carried.len() + 2
+    );
+    assert_eq!(loot(&mut shell), before);
 }
 
 fn one_lantern_source(shell: &mut Shell) {
@@ -5540,6 +5682,23 @@ fn the_encounters_loot_list() {
     shell.expect_clipboard("0", "Undo keeps the rejection on the second line");
     shell.click(&format!("Remove the encounter loot line {}", at + 1));
     shell.type_in("Add loot to the encounter", "a painted token");
+    shell.replace_in("loot quantity", "5");
+    shell.press("enter ctrl-a backspace");
+    shell.expect_words("Enter a whole number.");
+    shell.click("Back to encounters");
+    open_encounter(&mut shell, crate::fixtures::RUN);
+    shell.click("loot quantity");
+    shell.expect_words("Enter a whole number.");
+    shell.press("escape");
+    shell.click("Add as text");
+    assert_eq!(loot(&mut shell).last().unwrap(), "5× a painted token");
+    shell.type_in("Add loot to the encounter", "a painted token");
+    shell.replace_in("loot quantity", "4");
+    shell.press("enter");
+    shell.click("Undo add loot");
+    shell.click("loot quantity");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("4", "Undo leaves the next pending quantity alone");
     shell.replace_in(&quantity, "many");
     shell.replace_in("loot quantity", "several");
     shell = shell.reopen("run-loot");
@@ -5632,12 +5791,40 @@ fn the_encounters_loot_list() {
     assert_eq!(loot(&mut shell), three[..1]);
     shell.press("ctrl-z ctrl-z");
     assert_eq!(loot(&mut shell), three);
+
+    // Keep the editor mounted. Only the last reward changes in the file.
+    let kept = "Quantity for the encounter loot line 2";
+    let replaced = "Quantity for the encounter loot line 3";
+    for count in [kept, replaced] {
+        shell.replace_in(count, "0");
+        shell.press("tab");
+    }
+    shell.click(replaced);
+    shell.press("ctrl-a ctrl-c tab");
+    shell.expect_clipboard("0", "the pearl has a rejected quantity before refresh");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let outside = saved.replace("A pearl ring", "5× silk scarves");
+    assert_ne!(outside, saved);
+    splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
+    shell.update_and_notify(|root| root.app.encounters.reload());
+    shell.settle();
+    let mut refreshed = three.clone();
+    refreshed[2] = "5× silk scarves".into();
+    assert_eq!(loot(&mut shell), refreshed);
+    shell.click(replaced);
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("5", "the scarves did not inherit the pearl’s rejection");
+    shell.click(kept);
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("0", "the unchanged line keeps its rejection");
+    shell.press("escape");
+
     let reward = "An amber key with a tiny map of the old tunnels";
     shell.type_in(field, reward);
     shell.click("Add as text");
     assert_eq!(loot(&mut shell).last().unwrap(), reward);
     shell.press("ctrl-z");
-    assert_eq!(loot(&mut shell), three);
+    assert_eq!(loot(&mut shell), refreshed);
     assert!(!shell.encounter_dirty());
     shell.click("All items for the encounter");
     shell.expect_unclipped("Back to participants");
@@ -5710,6 +5897,9 @@ fn loot_names_the_row_of_each_creature_with_the_same_name() {
         shell.expect_words(&format!("Items for {owner}"));
         shell.type_in(&format!("Add loot to {owner}"), "Veilglass");
         shell.click("Increase loot quantity");
+        shell.replace_in("loot quantity", "");
+        shell.expect_words("Enter a whole number.");
+        shell.press("escape");
         shell.click(&format!("Add Veilglass Lantern to {owner}"));
         shell.expect_contains(&format!("Added “2× Veilglass Lantern” to {owner}."));
         let added = shell.read_app(|app| app.encounters.loot(key));
@@ -6138,10 +6328,8 @@ fn browse_loot_sources() {
                 let bar = shell.expect_unclipped("Window results");
                 assert!(!bar.intersects(&items), "{bar:?} over loot items {items:?}");
             }
-            assert!(
-                shell.whole_rows("loot-suggest-item:") > 0,
-                "items in a creature row"
-            );
+            let creature_rows = shell.whole_rows("loot-suggest-item:");
+            assert!(creature_rows > 0, "items in a creature row");
             if shell.size().width == px(1200.) {
                 let before = loot(shell);
                 let held = shell.read_app(|app| app.encounters.loot(&key));
@@ -6196,10 +6384,16 @@ fn browse_loot_sources() {
             );
             shell.press("ctrl-z");
             assert_eq!(shell.read_app(|app| app.encounters.loot(&key)), held);
-            (rows, width)
+            (rows, width, creature_rows)
         },
     );
     assert!(visible.compact.1 < visible.desktop.1 && visible.desktop.1 <= visible.full_4k.1);
+    assert!(
+        visible.tall.2.min(visible.full_4k.2) >= 8
+            && visible.tall.2 > visible.desktop.2
+            && visible.full_4k.2 > visible.desktop.2,
+        "a taller roster shows more items for the same creature: {visible:?}"
+    );
     let visible = visible.map(|v| v.0);
     assert!(
         visible.minimum > 0
@@ -6217,6 +6411,17 @@ fn browse_loot_sources() {
         shell.click_through(&["Choose gems", "Roll now"]);
         shell.scroll_into_view("Add to loot");
         shell.capture_step("loot-sources__00-preview");
+        let die = shell.expect_unclipped("Reroll result 1");
+        let (_, gem) = shell
+            .unique_text(|words, at| {
+                words.ends_with(" gp)") && (die.top()..die.bottom()).contains(&at.center().y)
+            })
+            .expect("the gem beside its reroll button");
+        let gap = gem.left() - die.right();
+        assert!(
+            gap >= px(0.) && gap <= crate::gui::theme::L,
+            "keep the die {die:?} directly before its result {gem:?}"
+        );
         shell.click_through(&["Clear roll", "All items for the encounter"]);
         restore_item(
             shell,
@@ -7781,8 +7986,15 @@ fn creature_finder_layout() {
         } else {
             shell.expect_no_target(title, "results wait for a press");
         }
+        let first_label = |shell: &mut Shell| {
+            shell
+                .expect_unclipped(Query::child("encounter-results", "row-0", "label:Add"))
+                .left()
+        };
+        let marked = first_label(shell);
         shell.press("down");
         shell.expect_contains("After add · XP 475");
+        let unmarked = first_label(shell);
         if let Some(origin) = origin {
             assert_eq!(
                 shell
@@ -7831,6 +8043,7 @@ fn creature_finder_layout() {
             );
         }
         {
+            let type_button = shell.expect_unclipped("Filter by Type");
             shell.click("Filter by CR");
             shell.expect_unclipped("Filter CR 1");
             shell.expect_unclipped("Fits the party");
@@ -7843,6 +8056,11 @@ fn creature_finder_layout() {
             shell.click("Filter CR 1");
             shell.press("escape");
             shell.expect_unclipped("Remove filter CR 1");
+            assert_eq!(
+                (unmarked, shell.expect_unclipped("Filter by Type")),
+                (marked, type_button),
+                "moving the mark and counting CR must keep the Add label and Type button in place"
+            );
             shell.click("Filter by Type");
             shell.expect_words("Catalogue counts ignore search and filters.");
             shell.expect_unclipped("Filter Type: Fey");
@@ -7853,6 +8071,11 @@ fn creature_finder_layout() {
             shell.expect_unclipped("Add Goblin Boss");
             shell.expect_no_target("Add Goblin Minion", "CR excludes the minion");
             shell.click("Clear filters");
+            assert_eq!(
+                shell.expect_unclipped("Filter by Type"),
+                type_button,
+                "clearing CR and Type moved Type"
+            );
             shell.expect_unclipped("Add Goblin Minion");
             // The button stands lower than in the Library, so the menu has less room.
             shell.click("Filter creatures");
@@ -8952,6 +9175,17 @@ fn list_formats_roster() {
     });
 }
 
+pub(crate) fn count_has_three_digits(shell: &mut Shell, field: &str) {
+    let room = shell.expect_unclipped(&format!("{field} words")).size.width;
+    let need = shell.read_window(|window, _| {
+        crate::gui::kit::measure::digit_width(window, crate::gui::theme::Type::Body) * 3.
+    });
+    assert!(
+        room >= need,
+        "{field} clips 101 in {room:?}, needs {need:?}"
+    );
+}
+
 /// A built-in creature joins the chosen draft from either reader, without writing a note.
 #[test]
 fn a_creature_joins_an_encounter_from_where_it_is_read() {
@@ -9005,6 +9239,15 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
     shell.click(Query::menu(ASK));
     shell.expect_focus("Add to Shrine of Cinders");
     shell.replace_in("How many", "3");
+    shell.press("enter ctrl-a backspace");
+    shell.expect_words("Enter a whole number.");
+    shell.press("escape");
+    shell.expect_focus("How many");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard(
+        "3",
+        "Escape restores the dialog count and leaves the choice open",
+    );
     shell.capture("creature-to-encounter__01-ask-in-lookup__1200x800");
     shell.click("Add to Shrine of Cinders");
     assert_eq!(counts(&mut shell, SHRINE), [3]);
@@ -9122,7 +9365,14 @@ fn a_creature_joins_an_encounter_from_where_it_is_read() {
 
 #[test]
 fn start_with_three_and_add_one_more_in_setup() {
-    for (width, height) in [(960, 640), (1200, 800), (1920, 1080)] {
+    for (width, height) in [
+        (960, 640),
+        (960, 1080),
+        (1200, 800),
+        (1920, 1080),
+        (1920, 2160),
+        (3840, 2160),
+    ] {
         let mut shell = Shell::sized(
             "creature-count",
             Seed::Campaign,
@@ -9137,6 +9387,11 @@ fn start_with_three_and_add_one_more_in_setup() {
         assert_eq!(shell.lookup_entry_name().as_deref(), Some("Aboleth"));
         let aboleth = shell.read_app(|app| app.lookup.current_id().unwrap());
         shell.replace_in("How many to fight", "3");
+        shell.press("enter ctrl-a backspace");
+        shell.expect_words("Enter a whole number.");
+        shell.press("escape");
+        shell.expect_unclipped("Start a fight with 3 × Aboleth");
+        count_has_three_digits(&mut shell, "How many to fight");
         shell.capture(&format!("creature-count__01-reader__{width}x{height}"));
         shell.click("Start a fight with 3 × Aboleth");
         assert_eq!(shell.page(), Page::Run);

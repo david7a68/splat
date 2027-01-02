@@ -26,6 +26,14 @@ const TABS: &str = "encounters-sections";
 const XP: Pixels = px(64.0);
 const RATING: Pixels = px(88.0);
 
+/// The heading and its rows use the same space. A narrow Ready row puts XP under the rating.
+#[derive(Clone, Copy, PartialEq)]
+enum Figures {
+    Separate,
+    Stacked,
+    XpOnly,
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) search: String,
@@ -786,10 +794,16 @@ fn ledger_body(
     } else {
         size.width(width, cx)
     };
-    let compact = wide < PANEL_MIN_WIDTH + RATING + XP;
+    let figures = if wide >= PANEL_MIN_WIDTH + RATING + XP {
+        Figures::Separate
+    } else if section == Section::Ready {
+        Figures::Stacked
+    } else {
+        Figures::XpOnly
+    };
     let entity = cx.entity();
     let draw = move |at: usize, _: &mut Window, app: &mut gpui::App| {
-        entity.update(app, |root, cx| line(root, at, compact, cx))
+        entity.update(app, |root, cx| line(root, at, figures, cx))
     };
     let name = "Encounters, groups and fights";
     let rows = keys.measured("encounters-ledger", name, root, &list, draw, cx);
@@ -1046,19 +1060,20 @@ fn search(words: &str, keys: &kit::Keys<SplatRoot>, cx: &mut Context<SplatRoot>)
     div().pb(M).child(keys.field(field, cx))
 }
 
-fn column_names(section: Section, compact: bool) -> Div {
+fn column_names(section: Section, figures: Figures) -> Div {
     let label = |words| kit::text(Type::Label, colors().muted, words);
     let (first, last, buttons) = match section {
         Section::Groups => ("Group", "Members", 2.0),
         _ => ("Encounter", "Difficulty", 3.0),
     };
-    let last = (!compact).then(|| label(last).w(RATING).text_right());
+    let xp = (figures != Figures::Stacked).then(|| label("XP").w(XP).text_right());
+    let last = (figures != Figures::XpOnly).then(|| label(last).w(RATING).text_right());
     kit::h_flex()
         .px(S)
         .pb(XS)
         .gap(S)
         .child(label(first).flex_1())
-        .child(label("XP").w(XP).text_right())
+        .children(xp)
         .children(last)
         .child(div().w((kit::IconButton::SIZE + S) * buttons - S))
 }
@@ -1066,7 +1081,7 @@ fn column_names(section: Section, compact: bool) -> Div {
 fn line(
     root: &mut SplatRoot,
     at: usize,
-    compact: bool,
+    figures: Figures,
     cx: &mut Context<SplatRoot>,
 ) -> kit::list::Item {
     use kit::list::Item;
@@ -1086,7 +1101,7 @@ fn line(
             let things = ["ready encounters", "groups", "fights"][column.section as usize];
             return Item::heading(kit::NoMatches::new(SEARCH, things, words));
         }
-        Some(Line::Columns) => return Item::heading(column_names(column.section, compact)),
+        Some(Line::Columns) => return Item::heading(column_names(column.section, figures)),
         Some(Line::NewGroup) => {
             let new = new_button(root, "encounters-tab-group", true, cx);
             let new = new.name("Create a first group");
@@ -1109,11 +1124,10 @@ fn line(
             .blocked(blocked)
             .on_click(act(cx, action))
     };
-    let number = |words: Option<&str>, width| {
+    let number = |words: Option<&str>| {
         let words = words.unwrap_or("—").to_owned();
         kit::text(Type::Body, c.muted, words)
             .text_right()
-            .w(width)
             .flex_none()
     };
     let small = |words: &str| {
@@ -1210,14 +1224,27 @@ fn line(
             let facts = facts.children(planned.as_deref().map(small));
             let facts = facts.id(("ready-detail", at)).with_tooltip(full);
             content.push(facts.into_any_element());
-            content.push(number(xp.as_deref(), XP).into_any_element());
-            if !compact {
-                let rating = number(*difficulty, RATING).id(("ledger-rating", at));
-                content.push(match budgets {
-                    Some(budgets) => rating.with_tooltip(budgets.clone()).into_any_element(),
-                    None => rating.into_any_element(),
-                });
+            let rating = if figures == Figures::Stacked {
+                // A short rating leaves the roster the same room it has beside XP alone.
+                kit::v_flex()
+                    .min_w(XP)
+                    .max_w(RATING)
+                    .flex_none()
+                    .items_end()
+                    .child(number(*difficulty))
+                    .children(xp.map(|xp| {
+                        kit::secondary_text(crate::encounters::xp_words(xp)).text_right()
+                    }))
+            } else {
+                let xp = xp.map(crate::encounter_run::grouped_number);
+                content.push(number(xp.as_deref()).w(XP).into_any_element());
+                number(*difficulty).w(RATING)
             }
+            .id(("ledger-rating", at));
+            content.push(match budgets {
+                Some(budgets) => rating.with_tooltip(budgets.clone()).into_any_element(),
+                None => rating.into_any_element(),
+            });
             let words = format!("Start fight for {}", row.name);
             let start = ListAction::Run(path.to_owned());
             let id = format!("ready-start:{path}");
@@ -1242,9 +1269,9 @@ fn line(
             });
             let facts = facts.child(small(&row.creatures)).children(warning);
             content.push(facts.into_any_element());
-            content.push(number(xp.as_deref(), XP).into_any_element());
-            if !compact {
-                content.push(number(Some(members), RATING).into_any_element());
+            content.push(number(xp.as_deref()).w(XP).into_any_element());
+            if figures == Figures::Separate {
+                content.push(number(Some(members)).w(RATING).into_any_element());
             }
             let words = format!("Edit group {}", row.name);
             let edit = ListAction::OpenGroup(path.to_owned());

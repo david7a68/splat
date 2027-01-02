@@ -575,11 +575,15 @@ impl CombatSync {
             hit_dice, rejected, ..
         }) = &mut self.form
         {
-            hit_dice.remove(&class);
-            rejected.remove(&class);
             match amount {
-                Ok(spend) => drop(hit_dice.insert(class, (*spend).clamp(0, left))),
-                Err(words) => drop(rejected.insert(class, words.clone())),
+                Ok(spend) => {
+                    rejected.remove(&class);
+                    hit_dice.insert(class, (*spend).clamp(0, left));
+                }
+                Err(words) => {
+                    // Escape restores the last accepted amount for this class.
+                    rejected.insert(class, words.clone());
+                }
             }
         }
     }

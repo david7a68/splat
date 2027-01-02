@@ -200,9 +200,18 @@ impl Catalogue {
             .and_then(|old| Items::follow(old, &sources, generation))
             .unwrap_or_else(|| Arc::new(Items::new(&sources.items, generation)));
         let tables = before
-            .filter(|old| old.sources.tables.shares_keys(&sources.tables))
+            .filter(|old| old.sources.tables.shares_choices(&sources.tables))
             .map(|old| old.tables.clone())
-            .unwrap_or_else(|| NameList::new(sources.tables.keys()));
+            .unwrap_or_else(|| {
+                // Keep key order for suggestions and paging. A single-line query
+                // can match either the visible name or the key, never across them.
+                let names: Vec<_> = sources
+                    .tables
+                    .iter()
+                    .map(|table| format!("{}\n{}", table.name(), table.key))
+                    .collect();
+                NameList::new(names.iter().map(String::as_str))
+            });
         Self {
             generation,
             sources,
@@ -827,6 +836,25 @@ mod tests {
         let star = unchanged.item("Starstone").unwrap();
         assert_eq!(current.item(&star.link), Some(star));
         assert_eq!(made, 2, "only two item facts changed between requests");
+
+        // Keep the key and the open search while the heading changes.
+        let tables = |catalog: &Catalogue, mode, words: &str| {
+            search
+                .find(catalog, mode, words, &Filter::default())
+                .tables
+                .unwrap()
+        };
+        assert!(tables(&current, Mode::Tables, "Jewels").is_empty());
+        let index = ctx.get(crate::requests::LINK_INDEX).unwrap();
+        outside::create(dir.path().join(path), format!("## Jewels\n\n{good}")).unwrap();
+        let renamed = index.followed(&[path.to_owned()].into()).unwrap();
+        ctx.set(crate::requests::LINK_INDEX, Arc::new(renamed));
+        let renamed = catalogue(&ctx).unwrap();
+        assert_eq!(tables(&renamed, Mode::Tables, "Jewels").len(), 1);
+        assert_eq!(tables(&renamed, Mode::Quick, "jewel").len(), 1);
+        assert!(tables(&renamed, Mode::Tables, "Gem prices").is_empty());
+        assert_eq!(tables(&renamed, Mode::Quick, "Roll 2× gems").len(), 1);
+        assert_eq!(tables(&current, Mode::Tables, "Gem prices").len(), 1);
     }
 
     #[test]

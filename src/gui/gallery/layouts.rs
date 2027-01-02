@@ -5,7 +5,7 @@ use std::rc::Rc;
 use theme::{Density, READER_MEASURE, S};
 
 pub(super) struct Samples {
-    pub players: i64,
+    pub players: crate::design::PendingCount,
     notes: Vec<(String, String)>,
     query: String,
     matches: Vec<usize>,
@@ -26,7 +26,7 @@ impl Default for Samples {
             })
             .collect::<Vec<_>>();
         let mut samples = Self {
-            players: 4,
+            players: crate::design::PendingCount::new(4),
             matches: Vec::new(),
             index: Rc::default(),
             places: kit::ListPlaces::default(),

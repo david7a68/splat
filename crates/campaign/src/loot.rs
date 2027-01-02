@@ -244,12 +244,9 @@ impl Tables {
         })
     }
 
-    pub fn keys(&self) -> impl Iterator<Item = &str> {
-        self.keys.iter().map(String::as_str)
-    }
-
-    pub fn shares_keys(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.keys, &other.keys)
+    /// The names, keys and sources survive changes to dice and results.
+    pub fn shares_choices(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.choices, &other.choices)
     }
 
     pub fn len(&self) -> usize {
