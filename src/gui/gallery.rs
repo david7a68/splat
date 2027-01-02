@@ -570,7 +570,13 @@ fn controls<V: Host>(
             kit::h_flex()
                 .gap(S)
                 .child(kit::secondary_text("Sample code"))
-                .child(div().w(px(240.)).child(code)),
+                .child(
+                    div()
+                        .relative()
+                        .w(px(240.))
+                        .child(code)
+                        .child(kit::layer::keep_clear("g-picker")),
+                ),
         )
         .child(add);
     let rematch = {

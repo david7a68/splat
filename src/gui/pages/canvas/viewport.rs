@@ -527,11 +527,15 @@ impl State {
         }
     }
 
+    fn arrow_shift(&self, index: usize) -> Option<Point<Pixels>> {
+        let layout = self.layout.as_ref()?;
+        let view = Bounds::new(Point::default() - layout.origin(&self.scroll), layout.room);
+        layout.routes.get()?.reveal(index, view.inset(S))
+    }
+
     /// Move the board as little as needed to see a part of this arrow.
     fn show_arrow(&mut self, index: usize) {
-        let Some(layout) = &self.layout else { return };
-        let view = Bounds::new(Point::default() - self.scroll.offset(), layout.room);
-        if let Some(by) = arrows::out_of_view(layout, index, view.inset(S)) {
+        if let Some(by) = self.arrow_shift(index).filter(|by| *by != Point::default()) {
             self.pan(by);
         }
     }
@@ -1548,6 +1552,17 @@ struct Drawn<'a> {
     compact: bool,
 }
 
+impl Drawn<'_> {
+    fn narrow(&self) -> bool {
+        self.rect.size.width < px(160.)
+    }
+
+    fn inset(&self) -> Pixels {
+        let inset = if self.narrow() { XS } else { S };
+        inset.min(((self.rect.size.width - geometry::minimum()) / 2.).max(px(0.)))
+    }
+}
+
 /// Where a drawn card has its words.
 enum Words {
     Note(kit::markdown::CardHits),
@@ -1677,7 +1692,7 @@ fn header(
             cx.notify();
         }
     });
-    let small = drawn.rect.size.width < px(160.);
+    let small = drawn.narrow();
     let ty = if small { Type::Small } else { Type::Strong };
     let line = match still {
         true => kit::text::still_line(ty, c.text, words),
@@ -1695,6 +1710,11 @@ fn header(
         .rounded(theme::RADIUS_CONTROL)
         .hover(|style| style.bg(c.hover))
         .cursor_pointer()
+        .when(small, |handle| {
+            // Fit the ring in the card inset before taking space from the title.
+            let ring = theme::FOCUS_WIDTH;
+            handle.mx(-ring.min(drawn.inset())).px(ring)
+        })
         .children((!small).then(|| kit::icon(grip, Type::Body, c.muted)))
         .child(line.min_w_0().flex_1())
         .on_mouse_down(MouseButton::Left, press)
@@ -2424,6 +2444,7 @@ fn render_card(
     card: &Card,
     layout: &geometry::Layout,
     reveal: bool,
+    endpoint: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -2448,12 +2469,17 @@ fn render_card(
     let tint = card.color().map(theme::color);
     let mut frame = kit::placed(kit::v_flex(), rect)
         .id(named("card", id))
+        .children(
+            (!connecting && super::selected(root) == Some(id))
+                .then(|| kit::layer::keep_clear(super::controls::CARDS)),
+        )
         .overflow_hidden()
         .gap(XS)
         .bg(c.raised)
         .rounded(theme::RADIUS_LAYER)
         .border(theme::FOCUS_WIDTH)
-        .border_color(if drawn.chosen {
+        .when(endpoint && !drawn.chosen, |frame| frame.border_dashed())
+        .border_color(if drawn.chosen || endpoint {
             c.accent
         } else {
             tint.unwrap_or(c.hairline)
@@ -2492,7 +2518,7 @@ fn render_card(
     let (fields, above) = super::properties::render(root, id, kind.clone(), drawn.chosen, cx);
     let width = rect.size.width - (S + theme::FOCUS_WIDTH) * 2.;
     let height = rect.size.height - card_frame() - above;
-    drawn.compact = rect.size.width < px(160.) || height < least_words();
+    drawn.compact = drawn.narrow() || height < least_words();
     if drawn.compact && drawn.editing {
         super::cancel(root);
         drawn.editing = false;
@@ -2509,9 +2535,7 @@ fn render_card(
         frame = frame.on_click(card_click(root, &drawn, None, cx));
     }
     if drawn.compact {
-        let inset = if rect.size.width < px(160.) { XS } else { S };
-        let inset = inset
-            .min(((rect.size.width - theme::MIN_TARGET) / 2. - theme::FOCUS_WIDTH).max(px(0.)));
+        let inset = drawn.inset();
         frame = frame.px(inset).child(header);
         let mut room = rect.size.height - theme::FOCUS_WIDTH * 2. - Density::Read.control() - XS;
         let status = match drawn.note {
@@ -3048,7 +3072,28 @@ pub(super) fn render(
             .border_color(colors().accent)
             .bg(colors().accent.alpha(0.1))
     });
-    let (bar, below) = match arrows::bar(root, &visible.lines, &cards, &layout, view, window, cx) {
+    if !visible.lines.is_empty() || super::selected(root).is_some() {
+        super::controls::index_cards(root);
+    }
+    let mut menu_open = false;
+    let mut labels = Vec::new();
+    let mut targets = BTreeMap::<String, Vec<AnyElement>>::new();
+    if matches!(root.pages.canvas.mode, Mode::Browse) {
+        for (index, line) in visible.lines.iter().enumerate() {
+            let (from, _) = line.edge(super::board(root).unwrap()).direction();
+            let from = from.to_owned();
+            let (stop, label, open) = arrows::target(root, &visible, index, view, window, cx);
+            menu_open |= open;
+            targets.entry(from).or_default().push(stop);
+            labels.extend(label.filter(|_| moved != Some(line.index())));
+        }
+    }
+    let bar = if menu_open {
+        None
+    } else {
+        arrows::bar(root, &visible.lines, &cards, &layout, view, window, cx)
+    };
+    let (bar, below) = match bar {
         Some(arrows::Bar::Floating(bar, rect)) => (Some((bar, rect)), None),
         Some(arrows::Bar::Below(bar)) => (None, Some(bar)),
         None => (None, None),
@@ -3069,17 +3114,6 @@ pub(super) fn render(
     );
     taken.extend(dots);
     let (hot_ends, _) = ends(false, &taken);
-    let mut labels = Vec::new();
-    let mut targets = BTreeMap::<String, Vec<AnyElement>>::new();
-    if matches!(root.pages.canvas.mode, Mode::Browse) {
-        for (index, line) in visible.lines.iter().enumerate() {
-            let (from, _) = line.edge(super::board(root).unwrap()).direction();
-            let from = from.to_owned();
-            let (stop, label) = arrows::target(root, &visible, index, view, window, cx);
-            targets.entry(from).or_default().push(stop);
-            labels.extend(label.filter(|_| moved != Some(line.index())));
-        }
-    }
     let board = super::board(root).unwrap();
     let name = format!("Canvas {}", board.name());
     let empty = board.cards().is_empty() && matches!(root.pages.canvas.mode, Mode::Browse);
@@ -3171,12 +3205,15 @@ pub(super) fn render(
                 continue;
             }
             let reveal = reveal == Some(&card.id);
+            let endpoint = visible.endpoint(root.pages.canvas.tab().unwrap(), &card.id);
             plane = plane
-                .child(render_card(root, card, &layout, reveal, window, cx))
+                .child(render_card(
+                    root, card, &layout, reveal, endpoint, window, cx,
+                ))
                 .children(targets.remove(&card.id).into_iter().flatten());
         }
     }
-    let card = super::selected(root).and_then(|id| super::board(root)?.card(id));
+    let card = super::selected(root).and_then(|id| cards.iter().find(|card| card.id == id));
     let grips = card.and_then(|card| grips(root, &layout, card, (&cards, &visible), window, cx));
     let (edges, corners) = grips.unzip();
     plane = plane

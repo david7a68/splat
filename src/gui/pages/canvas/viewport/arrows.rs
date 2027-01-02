@@ -108,6 +108,49 @@ impl Route {
         points[16]
     }
 
+    /// The visible part nearest the middle. A long segment can cross the
+    /// entire window between two samples, even with both cards out of view.
+    fn anchor(&self, room: Rect) -> Option<P> {
+        if room.is_empty() {
+            return None;
+        }
+        let middle = self.points[8];
+        if room.contains(&middle) {
+            return Some(middle);
+        }
+        let nearest = self
+            .points
+            .iter()
+            .copied()
+            .filter(|p| room.contains(p))
+            .min_by(|a, b| {
+                (*a - middle)
+                    .magnitude()
+                    .total_cmp(&(*b - middle).magnitude())
+            });
+        nearest.or_else(|| {
+            self.points.windows(2).find_map(|pair| {
+                let (a, d) = (pair[0], pair[1] - pair[0]);
+                let (mut first, mut last) = (0_f32, 1_f32);
+                for (start, step, low, high) in [
+                    (a.x, d.x, room.left(), room.right()),
+                    (a.y, d.y, room.top(), room.bottom()),
+                ] {
+                    if step == Pixels::ZERO {
+                        if start < low || start > high {
+                            return None;
+                        }
+                        continue;
+                    }
+                    let (lo, hi) = ((low - start) / step, (high - start) / step);
+                    first = first.max(lo.min(hi));
+                    last = last.min(lo.max(hi));
+                }
+                (first <= last).then(|| a + d * ((first + last) / 2.))
+            })
+        })
+    }
+
     fn distance(&self, at: P) -> f64 {
         self.points
             .windows(2)
@@ -125,71 +168,112 @@ impl Route {
 
 // Partition the boxes once. An arrow may cross the view with both cards off screen.
 pub(super) struct Tree {
-    pub(super) bounds: Rect,
+    // File order gives reveal and Undo direct access to the very same paths as paint.
+    routes: Vec<Route>,
+    root: Region,
+}
+
+struct Region {
+    bounds: Rect,
     children: Children,
 }
 
 enum Children {
-    Pair(Box<[Tree; 2]>),
-    Routes(Vec<Route>),
+    Pair(Box<[Region; 2]>),
+    Routes(Vec<usize>),
 }
 
 impl Tree {
     pub(super) fn new(board: &Board, layout: &geometry::Layout, window: &Window) -> Self {
         let mut pairs = HashMap::<_, Vec<_>>::new();
-        for (i, e) in board.edges().iter().enumerate() {
+        let mut routes = Vec::with_capacity(board.edges().len());
+        for (edge, e) in board.edges().iter().enumerate() {
             let mut key = [&e.from, &e.to];
             key.sort();
-            let width = kit::measure::width(window, Type::Small, &e.label) + S * 2.;
-            pairs.entry(key).or_default().push((i, width));
+            pairs.entry(key).or_default().push(edge);
+            routes.push(Route {
+                edge,
+                lane: P::default(),
+                width: kit::measure::width(window, Type::Small, &e.label) + S * 2.,
+                controls: Default::default(),
+                points: Default::default(),
+                fits: false,
+                bounds: Default::default(),
+            });
         }
-        let mut routes = Vec::new();
         for pair in pairs.values() {
             let gap = theme::MIN_TARGET + XS;
-            let step = point(pair.iter().map(|p| p.1 + XS).max().unwrap().max(gap), gap);
-            for (n, &(edge, width)) in pair.iter().enumerate() {
-                let lane = step * (n as f32 - (pair.len() - 1) as f32 / 2.);
-                let mut route = Route {
-                    edge,
-                    lane,
-                    width,
-                    controls: Default::default(),
-                    points: Default::default(),
-                    fits: false,
-                    bounds: Default::default(),
-                };
-                route.shape(board, layout, None);
-                routes.push(route);
+            let step = point(
+                pair.iter()
+                    .map(|&i| routes[i].width + XS)
+                    .max()
+                    .unwrap()
+                    .max(gap),
+                gap,
+            );
+            for (n, &i) in pair.iter().enumerate() {
+                routes[i].lane = step * (n as f32 - (pair.len() - 1) as f32 / 2.);
+                routes[i].shape(board, layout, None);
             }
         }
-        Self::split(routes)
+        let root = Region::split(&routes, (0..routes.len()).collect());
+        Self { routes, root }
     }
 
-    fn split(mut routes: Vec<Route>) -> Self {
-        let bounds = routes
+    pub(super) fn bounds(&self) -> Rect {
+        self.root.bounds
+    }
+
+    fn visit(&self, view: Rect, see: &mut impl FnMut(&Route)) {
+        self.root.visit(view, &mut |index| see(&self.routes[index]));
+    }
+
+    /// No motion when a segment is already in sight, even on a very long line.
+    pub(super) fn reveal(&self, index: usize, room: Rect) -> Option<P> {
+        let route = self.routes.get(index)?;
+        if room.is_empty() {
+            return None;
+        }
+        if route.anchor(room).is_some() {
+            return Some(P::default());
+        }
+        route
+            .points
+            .into_iter()
+            .map(|p| p.clamp(&room.origin, &room.bottom_right()) - p)
+            .min_by(|a, b| a.magnitude().total_cmp(&b.magnitude()))
+    }
+}
+
+impl Region {
+    fn split(routes: &[Route], mut indices: Vec<usize>) -> Self {
+        let bounds = indices
             .iter()
-            .map(|r| r.bounds)
+            .map(|&i| routes[i].bounds)
             .reduce(|a, b| a.union(&b))
             .unwrap_or_default();
-        let children = if routes.len() <= 8 {
-            Children::Routes(routes)
+        let children = if indices.len() <= 8 {
+            Children::Routes(indices)
         } else {
-            let mid = routes.len() / 2;
-            routes.select_nth_unstable_by_key(mid, |r| {
-                let p = r.points[8];
+            let mid = indices.len() / 2;
+            indices.select_nth_unstable_by_key(mid, |&i| {
+                let p = routes[i].points[8];
                 if bounds.size.width > bounds.size.height {
                     p.x
                 } else {
                     p.y
                 }
             });
-            let right = routes.split_off(mid);
-            Children::Pair(Box::new([Self::split(routes), Self::split(right)]))
+            let right = indices.split_off(mid);
+            Children::Pair(Box::new([
+                Self::split(routes, indices),
+                Self::split(routes, right),
+            ]))
         };
         Self { bounds, children }
     }
 
-    fn visit(&self, view: Rect, see: &mut impl FnMut(&Route)) {
+    fn visit(&self, view: Rect, see: &mut impl FnMut(usize)) {
         if self.bounds.intersects(&view) {
             match &self.children {
                 Children::Pair(children) => {
@@ -197,7 +281,7 @@ impl Tree {
                         child.visit(view, see)
                     }
                 }
-                Children::Routes(routes) => routes.iter().for_each(see),
+                Children::Routes(indices) => indices.iter().copied().for_each(see),
             }
         }
     }
@@ -260,6 +344,17 @@ impl Line {
         } else {
             self.curve_target()
         }
+    }
+
+    /// Keep the menu and its bar together when the midpoint leaves the board.
+    fn actions_at(&self, view: Rect) -> Option<Rect> {
+        let room = view.inset(S);
+        let target = self.target();
+        if room.contains(&target.center()) {
+            return Some(target);
+        }
+        let anchor = self.route.anchor(room)?;
+        Some(Rect::centered_at(anchor, self.curve_target().size))
     }
 
     /// The Small line has XS padding on each side. The press target reserves S.
@@ -341,6 +436,21 @@ fn place_labels(
         let last = (room.bottom_right() - size.into()).max(&room.origin);
         // Place the words and their target together, before a hover reveals either handle.
         let handles = end_targets(&line.route, &ON_DOT, view, |_| false, None);
+        // Without a ring the painted head is the only indication of direction.
+        let heads = [0, 1].map(|i| {
+            (line.heads[i] && handles[i].is_none()).then(|| {
+                let tip = line.route.points[i * 16];
+                let [a, b] = wings(tip, line.route.controls[i]);
+                Rect::from_corners(tip.min(&a).min(&b), tip.max(&a).max(&b))
+                    .dilate(theme::FOCUS_WIDTH)
+            })
+        });
+        let clear_heads = |r: &Rect| {
+            !heads
+                .iter()
+                .flatten()
+                .any(|head| head.intersects(&line.words_at(*r)))
+        };
         let clear_ends = |r: &Rect| !handles.iter().flatten().any(|hit| hit.intersects(r));
         // A gap can be near either end of the curve. If no gap can hold the words,
         // keep them near the middle and clear of titles and other labels.
@@ -356,10 +466,16 @@ fn place_labels(
             let at = Rect::centered_at(point, size).origin;
             Rect::new(at.clamp(&room.origin, &last), size)
         };
-        let on_curve = || near.into_iter().chain(ends).map(place);
-        let nearby = || near.into_iter().chain(by).map(place);
+        let on_curve = || near.into_iter().chain(ends).map(place).filter(clear_heads);
+        let nearby = || near.into_iter().chain(by).map(place).filter(clear_heads);
         if let Some(at) = on_curve()
-            .chain(by.into_iter().take(2).chain(beside).map(place))
+            .chain(
+                by.into_iter()
+                    .take(2)
+                    .chain(beside)
+                    .map(place)
+                    .filter(clear_heads),
+            )
             .filter(clear_ends)
             .find(|r| free(&taken, *r))
             .or_else(|| {
@@ -511,6 +627,13 @@ fn stroke_lit(
     stroke(curve, offset, color.unwrap_or(accent), heads, window);
 }
 
+fn wings(tip: P, from: P) -> [P; 2] {
+    let d = tip - from;
+    let back = d * (f32::from(S) / (d.magnitude() as f32).max(0.01));
+    let wing = point(-back.y, back.x) * 0.6;
+    [tip - back + wing, tip - back - wing]
+}
+
 fn stroke_as(
     width: Pixels,
     [a, p, q, b]: [P; 4],
@@ -528,13 +651,10 @@ fn stroke_as(
         .zip(heads)
         .filter_map(|(end, head)| head.then_some(end))
     {
-        let d = at - from;
-        let back = d * (f32::from(S) / (d.magnitude() as f32).max(0.01));
-        let wing = point(-back.y, back.x) * 0.6;
-        let tip = at + offset;
-        path.move_to(tip - back + wing);
-        path.line_to(tip);
-        path.line_to(tip - back - wing);
+        let [left, right] = wings(at, from);
+        path.move_to(left + offset);
+        path.line_to(at + offset);
+        path.line_to(right + offset);
     }
     if let Ok(path) = path.build() {
         window.paint_path(path, tint);
@@ -1298,24 +1418,6 @@ pub(super) fn menu_item(
     kit::MenuItem::keyed(format!("arrow-{}", edge.id), words).on_click(open)
 }
 
-/// The least move of the board that brings a point of this arrow into `room`. `None`: one is there.
-pub(super) fn out_of_view(layout: &geometry::Layout, index: usize, room: Rect) -> Option<P> {
-    let tree = layout.routes.get()?;
-    let mut nearest: Option<P> = None;
-    tree.visit(tree.bounds, &mut |route| {
-        if route.edge == index {
-            let moves = route.points.map(|p| {
-                let p = p + layout.shift;
-                p.clamp(&room.origin, &room.bottom_right()) - p
-            });
-            nearest = moves
-                .into_iter()
-                .min_by(|a, b| a.magnitude().total_cmp(&b.magnitude()));
-        }
-    });
-    nearest.filter(|by| *by != P::default())
-}
-
 /// An arrow by its place in the layout that the DM saw.
 #[derive(Clone, Copy)]
 pub(super) struct Seen {
@@ -1385,6 +1487,14 @@ impl Seen {
 }
 
 impl Visible {
+    /// Trace one relationship even when another line shares its port.
+    pub(super) fn endpoint(&self, tab: &page::Tab, id: &str) -> bool {
+        self.hot
+            .map(|index| self.lines[index].edge(&tab.board))
+            .or_else(|| tab.board.edge(tab.arrow()?))
+            .is_some_and(|edge| edge.from == id || edge.to == id)
+    }
+
     /// Painted words win in draw order. Between two transparent margins,
     /// keep the label the pointer revealed on its way to the words.
     fn label_at(&self, at: P) -> Option<usize> {
@@ -1441,7 +1551,7 @@ pub(super) fn target(
     view: Rect,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, Option<AnyElement>) {
+) -> (AnyElement, Option<AnyElement>, bool) {
     let line = &arrows.lines[index];
     let board = page::board(root).unwrap();
     let revision = board.revision();
@@ -1463,17 +1573,10 @@ pub(super) fn target(
     if let Some(request) = asked {
         window.focus(&focus, cx);
         if let Focus::ArrowMenu(_, at) = request {
-            let anchor = at.map(|p| state.point(p)).unwrap_or_else(|| {
-                let room = view.inset(S);
-                let middle = rect.center();
-                line.route
-                    .points
-                    .iter()
-                    .copied()
-                    .filter(|p| room.contains(p))
-                    .min_by_key(|p| (*p - middle).magnitude() as u32)
-                    .unwrap_or_else(|| middle.clamp(&room.origin, &room.bottom_right()))
-            });
+            let anchor = at
+                .map(|p| state.point(p))
+                .or_else(|| line.actions_at(view).map(|r| r.center()))
+                .unwrap_or_else(|| rect.center().clamp(&view.origin, &view.bottom_right()));
             state.menu_at = anchor - rect.origin;
             kit::menu::open_popup(menu.clone(), window, cx);
         }
@@ -1481,6 +1584,7 @@ pub(super) fn target(
     let at = state.menu_at;
     let edge = arrows.lines[index].edge(page::board(root).unwrap());
     let open = open_menu(root, arrow, edge, menu, window, cx).map(|menu| menu.at(at));
+    let menu_open = open.is_some();
     let stop = focus.clone();
     let press = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
         // The menu is inside this stop. A key on one of its rows is for that row.
@@ -1507,7 +1611,7 @@ pub(super) fn target(
     let target = kit::named_target(target, gpui::Role::Button, name);
     let stop = kit::focus::tab_stop(target, &focus, kit::focus::Ring::Border, window, cx);
     let Some(words) = words else {
-        return (stop.into_any_element(), None);
+        return (stop.into_any_element(), None, menu_open);
     };
     let arrows = arrows.clone();
     let click = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
@@ -1527,7 +1631,11 @@ pub(super) fn target(
         .cursor_pointer()
         .on_any_mouse_down(click)
         .child(label_words(words, line.ink()));
-    (stop.into_any_element(), Some(label.into_any_element()))
+    (
+        stop.into_any_element(),
+        Some(label.into_any_element()),
+        menu_open,
+    )
 }
 
 pub(super) enum Bar {
@@ -1568,7 +1676,7 @@ pub(super) fn bar(
             };
             button.on_click(cx.listener(move |root, _, _, cx| arrow.act(root, action, cx)))
         });
-        (line.target(), (None, Vec::from(buttons)))
+        (line.actions_at(view)?, (None, Vec::from(buttons)))
     } else {
         let id = tab.selected()?;
         let card = tab.board.card(id).filter(|c| !c.is_group())?;
@@ -1655,7 +1763,7 @@ pub(super) fn bar(
     let best = spaced
         .into_iter()
         .filter(|r| {
-            selected.is_none()
+            selected.is_none_or(|line| !view.contains(&line.target().center()))
                 && !cards
                     .iter()
                     .any(|card| !card.is_group() && layout.rect(card).intersects(r))

@@ -9,7 +9,7 @@ use splat_content::matching::choices::ChoiceList;
 use std::collections::{HashMap, HashSet};
 
 pub(super) const TABS: &str = "campaign-canvas-tabs";
-const CARDS: &str = "canvas-cards";
+pub(super) const CARDS: &str = "canvas-cards";
 pub(super) const MOVE: &str = "canvas-move-end";
 pub(super) const SIDES: [Option<Side>; 5] = [
     None,
@@ -196,7 +196,7 @@ impl super::Tab {
     }
 }
 
-fn index_cards(root: &mut SplatRoot) {
+pub(super) fn index_cards(root: &mut SplatRoot) {
     if let Some(tab) = root.pages.canvas.tab() {
         root.pages.canvas.cards = tab.indexed(&root.app);
     }

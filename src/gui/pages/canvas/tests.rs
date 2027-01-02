@@ -346,6 +346,20 @@ fn canvas_layout() {
             hover(shell, midpoint);
             shell.capture_step("world-canvas__fit-links");
             shell.expect_contains("Goes home?");
+            let reach = shell.expect_unclipped("Canvas card Fallow Reach");
+            let tip = point(reach.left() - FOCUS_WIDTH, reach.center().y);
+            let head =
+                gpui::Bounds::centered_at(tip - point(S / 2., px(0.)), gpui::size(S, S * 2.));
+            let words = shell.expect_text("Goes home?".into());
+            assert!(
+                !words.intersects(&head),
+                "read the direction at Fit: {words:?} over {head:?}"
+            );
+            assert!(
+                shell
+                    .expect_unclipped("Mara Venn → Fallow Reach, Goes home?")
+                    .contains(&words.center())
+            );
             if shell.size().width >= px(1920.) {
                 short_arrow(shell, "Mara Venn → Fallow Reach", false);
                 shell.click_at(midpoint);
@@ -1584,6 +1598,17 @@ fn obsidian_canvas_layout() {
                     assert_eq!(selected(shell).as_deref(), Some("right"));
                     shell.expect_accessible_focus("Canvas item Clues 2");
                     clear_clue(shell, "right");
+                    let clue = shell.expect_unclipped("Canvas text right");
+                    shell.click("Find a card");
+                    shell.expect_unclipped("Clues 2");
+                    let menu = probe::layout::menu_bounds().expect("Find a card is open");
+                    assert_eq!(shell.expect_unclipped("Canvas text right"), clue);
+                    assert!(
+                        !menu.intersects(&clue),
+                        "compare the selected clue at {clue:?} with the list at {menu:?}"
+                    );
+                    shell.capture_step("world-canvas-obsidian__compare-right");
+                    shell.press("escape");
                 }
             }
             if shell.size().width == px(1200.) {
@@ -1918,6 +1943,13 @@ fn note_actions(shell: &mut Shell) {
                 assert_eq!(probe::focused().unwrap().0, shell.expect_unclipped(title));
                 if width == 140 {
                     clear(shell, name);
+                    let handle = shell.expect_unclipped(title);
+                    let words = shell.expect_text(Query::under("canvas-header-mara", name));
+                    assert!(
+                        words.left() >= handle.left() + FOCUS_WIDTH
+                            && words.right() <= handle.right() - FOCUS_WIDTH,
+                        "the compact title stays inside its ring: {words:?} in {handle:?}"
+                    );
                     if present {
                         shell.capture_step(if session {
                             "session-canvas__selected"
@@ -1928,6 +1960,22 @@ fn note_actions(shell: &mut Shell) {
                     shell.press("shift-f10 escape");
                     shell.expect_focus(title);
                     clear(shell, name);
+                    if session && present {
+                        let card = shell.expect_unclipped("Canvas card Mara Venn");
+                        let area = shell.expect_unclipped("Canvas area");
+                        shell.click("Find a card");
+                        shell.expect_unclipped("Find by name, type or file");
+                        let menu = probe::layout::menu_bounds().expect("the open card list");
+                        assert_eq!(shell.expect_unclipped("Canvas card Mara Venn"), card);
+                        assert!(
+                            !menu.intersects(&card)
+                                || area.right() - card.right()
+                                    < menu.size.width + S + SCROLL_BAR_WIDTH,
+                            "leave the selected card clear when the list fits beside it: {menu:?} {card:?} {area:?}"
+                        );
+                        shell.capture_step("session-canvas__compare-card");
+                        shell.press("escape");
+                    }
                     if session && !present {
                         // Drag the outer grips to the limits of the viewport. The card's
                         // inner bounds leave out its border and the parts of the grips outside it.
@@ -1949,6 +1997,11 @@ fn note_actions(shell: &mut Shell) {
                         for part in [0.5, 1.] {
                             shell.mouse(MouseInput::Move, from + shift * part, exact);
                         }
+                        assert!(
+                            (grips(shell) - corner).magnitude() <= 1.,
+                            "the grips follow the drag before release"
+                        );
+                        shell.capture_step("session-canvas__moving-corner");
                         shell.mouse(MouseInput::Up, from + shift, exact);
                         shell.press("shift-f10 escape");
                         shell.expect_focus(title);
@@ -2080,8 +2133,10 @@ fn a_session_draft_beside_the_canvas() {
     shell.key_down("right");
     let moved = shell.expect_unclipped("Card Mara Venn").left();
     assert_eq!(moved, left + px(32.));
-    // The card is not in the way of its own handle.
-    hover(&mut shell, side.origin + point(px(8.), px(8.)));
+    let moved_side = shell.expect_bounds("Resize the width of Mara Venn", "the moving edge");
+    assert_eq!(moved_side, side + point(px(32.), px(0.)));
+    // The inner part of the handle is over Mara. Fallow Reach covers the far side.
+    hover(&mut shell, moved_side.origin + point(XS * 0.5, px(8.)));
     assert_eq!(shell.cursor(), "ResizeLeftRight");
     assert_eq!(read(&mut shell, BOARD), original);
     shell.key_up("right");
@@ -4556,6 +4611,53 @@ fn selected_cards_move_and_leave_together() {
     outside.connect("quay", "vote", "Stays").unwrap();
     shell.focus_window_again();
     let original = read(&mut shell, BOARD);
+    // Two lines use the same side of the same card. Stays runs behind another card.
+    for zoom in ["Actual size", "Fit"] {
+        shell.click_starting(zoom);
+        for (line, other, label) in [
+            ("Old quay → The council vote, Stays", "Old quay", "stays"),
+            (
+                "The council vote → Fallow Reach, Visits",
+                "Fallow Reach",
+                "visits",
+            ),
+        ] {
+            let at = shell.expect_unclipped(line).center();
+            hover(&mut shell, at);
+            for state in ["hover", "selected"] {
+                if state == "selected" {
+                    shell.click(line);
+                    let away = shell.expect_unclipped("Card Mara Venn").center();
+                    hover(&mut shell, away);
+                    shell.expect_unclipped("Edit label");
+                }
+                let picture = shell.capture_pixels(&format!(
+                    "world-canvas__{label}-{}-{state}__1200x800",
+                    if zoom == "Fit" { "fit" } else { "actual" }
+                ));
+                for name in [
+                    "Old quay",
+                    "The council vote",
+                    "Fallow Reach",
+                    "The missing cargo",
+                ] {
+                    let card =
+                        shell.expect_bounds(&format!("Canvas card {name}"), "a visible border");
+                    let top = card.origin + point(card.size.width / 4., px(0.));
+                    let sample = gpui::Bounds::centered_at(top, gpui::size(S, S));
+                    let lit = shell.paints(&picture, sample, crate::gui::theme::colors().accent);
+                    assert_eq!(
+                        lit,
+                        name == other || name == "The council vote",
+                        "{zoom} {line} {state} at {name}"
+                    );
+                }
+            }
+            shell.press("escape");
+        }
+    }
+    shell.click_starting("Actual size");
+    assert_eq!(read(&mut shell, BOARD), original);
     let body = shell.expect_unclipped("Edit Mara Venn").center();
     shell.click_at(body);
     shell.expect_no_target("Canvas note text", "one click selects");
@@ -4621,7 +4723,33 @@ fn selected_cards_move_and_leave_together() {
         (16, 328)
     );
     let before_removal = read(&mut shell, BOARD);
-    shell.capture("world-canvas__selection__1200x800");
+    // Hover an unrelated arrow while the two cards are still selected.
+    let stays = shell.expect_unclipped("Old quay → The council vote, Stays");
+    hover(&mut shell, stays.center());
+    shell.expect_unclipped("Remove 2 cards");
+    let picture = shell.capture_pixels("world-canvas__selection__1200x800");
+    let accent = crate::gui::theme::colors().accent;
+    for (name, selected) in [
+        ("Mara Venn", true),
+        ("Fallow Reach", true),
+        ("The council vote", false),
+        ("Old quay", false),
+    ] {
+        // Sample a straight run of the top edge away from grips and arrow ports.
+        let card = shell.expect_unclipped(&format!("Canvas card {name}"));
+        let top = card.origin + point(card.size.width / 4., -FOCUS_WIDTH);
+        let lit = (0..24)
+            .filter(|&dx| {
+                shell.paints(
+                    &picture,
+                    gpui::Bounds::new(top + point(px(dx as f32), px(0.)), gpui::size(px(1.), S)),
+                    accent,
+                )
+            })
+            .count();
+        assert!(lit > 0, "{name} lost its outline");
+        assert_eq!(lit == 24, selected, "{name} has {lit} accent pixels");
+    }
     shell.press("delete delete");
     let rest = board(&mut shell);
     assert!(
@@ -5394,14 +5522,18 @@ fn the_pointer_moves_a_card_and_the_view() {
     let title = shell.expect_unclipped(&*card).center();
     let across = shell.expect_unclipped("Canvas area").size.width * 0.75;
     let body = shell.expect_unclipped(&*edit);
+    let grip = format!("Resize {name}");
+    let corner = shell.expect_unclipped(&grip);
     let delta = point(across, px(83.));
     let to = title + delta;
     shell.hold_and_move(title, to);
     assert_eq!(shell.expect_unclipped(&*edit), body + delta);
+    assert_eq!(shell.expect_unclipped(&grip), corner + delta);
     shell.capture("world-canvas__drag__1920x1080");
     shell.press("escape");
     shell.release(to);
     assert_eq!(shell.expect_unclipped(&*edit), body);
+    assert_eq!(shell.expect_unclipped(&grip), corner);
     assert_eq!(read(&mut shell, BOARD), original);
     shell.hold_and_move(title, to);
     shell.mouse(MouseInput::Move, to, Default::default());
@@ -6311,6 +6443,12 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     assert_eq!(quay(&mut shell), fit);
     shell.expect_unclipped("Canvas card Nell");
     shell.expect_unclipped("Canvas card Bridge toll");
+    let title = shell.expect_unclipped("Card Old quay");
+    let words = shell.expect_text(Query::under("canvas-header-quay", "Old quay"));
+    assert!(
+        words.left() >= title.left() + FOCUS_WIDTH && words.right() <= title.right() - FOCUS_WIDTH,
+        "the focus ring must leave the compact title clear: {words:?} in {title:?}"
+    );
     shell.capture("world-canvas__zoom__1200x800");
     shell.click("Add note");
     shell.press("escape");
@@ -6385,6 +6523,10 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     shell.expect_unclipped("Flood");
     shell.expect_unclipped("Low water");
     shell.capture("session-canvas__narrow-fit__1200x800");
+    let mara = shell.expect_unclipped("Card Mara Venn");
+    let nell = shell.expect_unclipped("Card Nell");
+    assert!(shell.drawn_in(mara).contains("Ma"), "Fit lost Mara’s name");
+    assert_eq!(shell.drawn_in(nell), "Nell");
     assert_eq!(
         shell.expect_unclipped("Card Old quay"),
         marker,
@@ -9266,9 +9408,22 @@ fn a_card_with_five_arrows_opens_the_menu_of_each() {
         shell.button_at(at, gpui::MouseButton::Right, Default::default());
         shell.click(Query::menu("Arrow to Bridge toll…"));
         shell.expect_unclipped(Query::menu("Remove arrow"));
+        let menu = probe::layout::menu_bounds().expect("the arrow menu");
+        shell.expect_no_target(
+            "Canvas actions",
+            "the menu already offers the arrow actions",
+        );
         shell.capture(&format!("world-canvas__arrow-in-view-menu__{size}"));
         shell.press("escape");
         shell.expect_accessible_focus(over);
+        let actions = shell.expect_unclipped("Canvas actions");
+        let source = shell.expect_bounds("Canvas card Mara Venn", "the visible end");
+        assert!(
+            (actions.center().x - source.center().x).abs() <= actions.size.width
+                && (actions.center().x - menu.left()).abs() <= actions.size.width,
+            "the actions and menu belong at the visible end: {actions:?}, {menu:?}, {source:?}"
+        );
+        shell.capture(&format!("world-canvas__arrow-in-view-actions__{size}"));
 
         // The colour and the heads, by key. The RGB colour has no tick.
         let owes = rows[0].1;
