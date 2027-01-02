@@ -100,10 +100,18 @@ fn file_parts(file: &FileClue, keep: Keep, whole_file: bool) -> String {
             }
         };
         if let Some((earlier, last)) = spans
-            && !hits.is_empty()
             && !(whole_file && filename)
         {
-            marked_name(&mut shown, name, hits, start, earlier, last);
+            // A common filename can be longer than the entire label. Only the
+            // folder marks are essential in that case. Keep the start if possible.
+            if hits.is_empty() {
+                if matches!(last, Span::Word) {
+                    shown.extend(name.chars().take(4));
+                }
+                shown.push('…');
+            } else {
+                marked_name(&mut shown, name, hits, start, earlier, last);
+            }
         } else {
             shown.push_str(name);
         }
@@ -162,6 +170,7 @@ mod tests {
             for (file, word) in files.iter().zip(required) {
                 let line = shorten(file, |s| s.chars().count() <= width)
                     .unwrap_or_else(|| panic!("{file} does not fit {width}"));
+                assert!(line.chars().count() <= width, "{line} exceeds {width}");
                 assert!(line.contains(word), "{file} lost {word} at {width}: {line}");
                 assert!(
                     seen.insert(line.clone()),
@@ -173,6 +182,17 @@ mod tests {
 
     #[test]
     fn the_parent_and_its_child_stay_distinct_at_each_cut() {
+        // Only the folders distinguish the two long files. The other two share their folders.
+        check(
+            &[
+                "Items/Treasures gathered from the shores of the distant Westport/Watch/A relic found beside the well on the long road from the old watchtower.md",
+                "Items/Treasures gathered from the shores of the distant Eastport/Watch/A relic found beside the well on the long road from the old watchtower.md",
+                "Items/Treasures gathered from the shores of the distant Westport/Watch/A.md",
+                "Items/Treasures gathered from the shores of the distant Eastport/Watch/B.md",
+            ],
+            20,
+            &["Westport", "Eastport", "A.md", "B.md"],
+        );
         check(
             &[
                 "Items/Treasures gathered from the shores of Westport/Glimmer.md",
