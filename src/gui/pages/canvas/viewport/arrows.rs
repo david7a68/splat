@@ -1,250 +1,15 @@
 //! Paint the routed arrows and act on the revision the DM saw.
-pub(super) use super::routes::Visible;
-use super::routes::{
-    DOT, Line, ON_DOT, PAST_DOT, Tree, curve, end, end_targets, inside, label_place, landing_dot,
-    side_at, title_box, unit, wings,
-};
 use super::*;
 use crate::canvas::Heads;
 use crate::gui::pages::canvas as page;
 use gpui::size;
-use std::collections::HashMap;
+pub(super) use splat_canvas_layout::routes::Visible;
+use splat_canvas_layout::routes::{
+    DOT, Line, ON_DOT, PAST_DOT, curve, end, end_targets, inside, label_place, landing_dot,
+    side_at, title_box, unit, wings,
+};
 type Rect = Bounds<Pixels>;
 type P = Point<Pixels>;
-
-impl Line {
-    fn seen(&self, revision: Revision) -> Seen {
-        let index = self.route.edge;
-        Seen { revision, index }
-    }
-}
-
-/// Index visible rectangles so a dense canvas never compares every arrow to every card.
-fn place_labels(
-    lines: &mut [Line],
-    board: &Board,
-    layout: &geometry::Layout,
-    cards: &[Card],
-    view: Rect,
-) {
-    if lines.iter().all(|line| line.edge(board).label.is_empty()) {
-        return;
-    }
-    let cells = |rect: Rect| {
-        let cell = |p: Pixels| (p / theme::MIN_TARGET).floor() as i32;
-        let xs = cell(rect.left())..=cell(rect.right());
-        (cell(rect.top())..=cell(rect.bottom())).flat_map(move |y| xs.clone().map(move |x| (x, y)))
-    };
-    let mut taken = HashMap::new();
-    let mut bodies = HashMap::new();
-    let reserve = |taken: &mut HashMap<_, Rect>, rect: Rect| {
-        let rect = rect.intersect(&view);
-        if !rect.is_empty() {
-            for cell in cells(rect) {
-                taken
-                    .entry(cell)
-                    .and_modify(|r| *r = r.union(&rect))
-                    .or_insert(rect);
-            }
-        }
-    };
-    let clear = |taken: &HashMap<_, Rect>, r: Rect| {
-        !cells(r).any(|cell| taken.get(&cell).is_some_and(|used| used.intersects(&r)))
-    };
-    for card in cards {
-        reserve(&mut taken, title_box(layout, card));
-        if !card.is_group() {
-            reserve(&mut bodies, layout.rect(card));
-        }
-    }
-    let free = |taken: &HashMap<_, Rect>, r| clear(taken, r) && clear(&bodies, r);
-    // A label can fit between two cards but leave no room for a handle, even at
-    // the very end of the curve. Keep other parallel labels in place.
-    let (to_move, fixed): (Vec<_>, Vec<_>) = lines
-        .iter_mut()
-        .filter(|line| !line.edge(board).label.is_empty() && line.label.intersects(&view))
-        .partition(|line| {
-            let margin = line.words().dilate(theme::MIN_TARGET / 2.);
-            !free(&taken, line.label)
-                || margin.contains(&line.route.points[0])
-                || margin.contains(&line.route.points[16])
-        });
-    if to_move.is_empty() {
-        return;
-    }
-    for line in fixed {
-        reserve(&mut taken, line.label);
-    }
-    let room = view.inset(theme::FOCUS_WIDTH);
-    for line in to_move {
-        let size = line.label.size;
-        let last = (room.bottom_right() - size.into()).max(&room.origin);
-        // Place the words and their target together, before a hover reveals either handle.
-        let handles = end_targets(&line.route, &ON_DOT, view, |_| false, None);
-        // Without a ring the painted head is the only indication of direction.
-        let heads = [0, 1].map(|i| {
-            (line.heads[i] && handles[i].is_none()).then(|| {
-                let tip = line.route.points[i * 16];
-                let [a, b] = wings(tip, line.route.controls[i]);
-                Rect::from_corners(tip.min(&a).min(&b), tip.max(&a).max(&b))
-                    .dilate(theme::FOCUS_WIDTH)
-            })
-        });
-        let clear_heads = |r: &Rect| {
-            !heads
-                .iter()
-                .flatten()
-                .any(|head| head.intersects(&line.words_at(*r)))
-        };
-        let clear_ends = |r: &Rect| !handles.iter().flatten().any(|hit| hit.intersects(r));
-        // A gap can be near either end of the curve. If no gap can hold the words,
-        // keep them near the middle and clear of titles and other labels.
-        let near = [8, 7, 9, 6, 10, 5, 11, 4, 12].map(|i| line.route.points[i]);
-        let ends = [3, 13, 2, 14, 1, 15].map(|i| line.route.points[i]);
-        let by = [-1., 1., -2., 2.].map(|n| near[0] + point(px(0.), (size.height + XS) * n));
-        // Keep a long label centred instead of sending its far end across the next card.
-        let beside = [-1., 1.]
-            .into_iter()
-            .filter(|_| size.width <= px(ARROW_GAP as f32))
-            .map(|n| near[0] + point(((size.width + theme::MIN_TARGET) / 2. + XS) * n, px(0.)));
-        let place = |point| {
-            let at = Rect::centered_at(point, size).origin;
-            Rect::new(at.clamp(&room.origin, &last), size)
-        };
-        let on_curve = || near.into_iter().chain(ends).map(place).filter(clear_heads);
-        let nearby = || near.into_iter().chain(by).map(place).filter(clear_heads);
-        if let Some(at) = on_curve()
-            .chain(
-                by.into_iter()
-                    .take(2)
-                    .chain(beside)
-                    .map(place)
-                    .filter(clear_heads),
-            )
-            .filter(clear_ends)
-            .find(|r| free(&taken, *r))
-            .or_else(|| {
-                // Keep the words in a gap if both rings can still show. Use the same
-                // test as the drag targets, including their transparent margins.
-                let gap = on_curve().find(|r| free(&taken, *r));
-                if let Some(at) = gap {
-                    let words = line.words_at(at);
-                    let with_words =
-                        end_targets(&line.route, &ON_DOT, view, |_| false, Some(words));
-                    if handles
-                        .iter()
-                        .zip(with_words)
-                        .all(|(before, after)| before.is_none() || after.is_some())
-                    {
-                        return gap;
-                    }
-                }
-                nearby()
-                    .filter(clear_ends)
-                    .find(|r| clear(&taken, *r))
-                    .or(gap)
-            })
-            // Keep titles clear even if a handle has to give way.
-            .or_else(|| nearby().find(|r| clear(&taken, *r)))
-        {
-            line.label = at;
-            reserve(&mut taken, at);
-        }
-    }
-}
-
-pub(super) fn visible(
-    root: &SplatRoot,
-    layout: &geometry::Layout,
-    view: Rect,
-    slide: Option<Slide>,
-    cards: &[Card],
-    mouse: P,
-    window: &Window,
-) -> Rc<Visible> {
-    let tab = root.pages.canvas.tab().unwrap();
-    let board = &tab.board;
-    let tree = layout
-        .routes
-        .get_or_init(|| Tree::new(board, layout, window));
-    let mut lines = Vec::new();
-    let room = view - layout.shift;
-    let query = slide.map_or(room, |s| {
-        room.union(&(room - point(px(s.dx as f32), px(s.dy as f32)) * layout.scale))
-    });
-    #[cfg(test)]
-    layout.arrow_checks.set(0);
-    tree.visit(query, &mut |cached| {
-        #[cfg(test)]
-        layout.arrow_checks.set(layout.arrow_checks.get() + 1);
-        if !cached.bounds.intersects(&query) {
-            return;
-        }
-        let mut route = cached.clone();
-        let edge = &board.edges()[route.edge];
-        if let Some(s) = slide
-            && [&edge.from, &edge.to]
-                .iter()
-                .any(|id| s.position(board.card(id).unwrap()).is_some())
-        {
-            route.shape(board, layout, slide);
-        }
-        if !route.bounds.intersects(&room) {
-            return;
-        }
-        for p in route.points.iter_mut().chain(&mut route.controls) {
-            *p += layout.shift;
-        }
-        let active = tab.arrow() == Some(&edge.id);
-        let lit = active || page::chosen(root, &edge.from) || page::chosen(root, &edge.to);
-        let show = !edge.label.is_empty() && (active || route.fits);
-        let width = route
-            .width
-            .min(view.size.width - S * 2.)
-            .max(theme::MIN_TARGET);
-        let label = Rect::centered_at(route.points[8], size(width, theme::MIN_TARGET));
-        let line = Line {
-            route,
-            label,
-            show,
-            color: edge.color().map(theme::color),
-            lit,
-            heads: edge.heads(),
-        };
-        lines.push(line);
-    });
-    lines.sort_unstable_by_key(|l| l.route.edge);
-    place_labels(&mut lines, board, layout, cards, view);
-    let revealed = layout
-        .hovered_arrow
-        .take()
-        .and_then(|edge| lines.binary_search_by_key(&edge, |l| l.route.edge).ok());
-    let mut arrows = Visible {
-        lines,
-        revealed,
-        hot: None,
-    };
-    let hover = view.contains(&mouse).then(|| arrows.hover(mouse)).flatten();
-    arrows.revealed = None;
-    if let Some(i) = hover {
-        let line = &mut arrows.lines[i];
-        if revealed == Some(i)
-            || (line.show && line.label.contains(&mouse))
-            || !cards
-                .iter()
-                .any(|c| !c.is_group() && layout.rect(c).contains(&mouse))
-        {
-            arrows.hot = Some(i);
-            line.lit = true;
-            line.show = !line.edge(board).label.is_empty();
-            if line.show && !line.route.fits {
-                layout.hovered_arrow.set(Some(line.route.edge));
-                arrows.revealed = Some(i);
-            }
-        }
-    }
-    Rc::new(arrows)
-}
 
 fn stroke(curve: [P; 4], offset: P, tint: gpui::Hsla, heads: [bool; 2], window: &mut Window) {
     stroke_as(theme::FOCUS_WIDTH, curve, offset, tint, heads, window);
@@ -461,7 +226,7 @@ pub(super) fn ends(
                     start,
                 },
             };
-            let arrow = line.seen(revision);
+            let arrow = Seen::of(line, revision);
             let press = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
                 let action = match event.button {
                     MouseButton::Left => Action::press(event),
@@ -577,7 +342,7 @@ pub(super) fn handles(
             let seen = arrows.clone();
             let click = cx.listener(move |root, event: &gpui::ClickEvent, _, cx| {
                 let at = root.pages.canvas.viewport().point(event.position());
-                if let Some(arrow) = seen.pressed(at, revision) {
+                if let Some(arrow) = Seen::pressed(&seen, at, revision) {
                     let edit = event.click_count() > 1;
                     arrow.act(root, if edit { Action::Edit } else { Action::Select }, cx);
                 }
@@ -585,7 +350,7 @@ pub(super) fn handles(
             let seen = arrows.clone();
             let menu = cx.listener(move |root, event: &gpui::MouseDownEvent, _, cx| {
                 let at = root.pages.canvas.viewport().point(event.position);
-                if let Some(arrow) = seen.pressed(at, revision) {
+                if let Some(arrow) = Seen::pressed(&seen, at, revision) {
                     arrow.act(root, Action::Menu(Some(event.position)), cx);
                 }
             });
@@ -728,26 +493,13 @@ impl Preview {
         preview
     }
 
-    /// From the fixed card to the moving end.
     fn curve(&self, mouse: P) -> [P; 4] {
-        let from = (self.from, self.side);
-        if let Some((rect, side)) = self.landing {
-            return curve(from, (rect, Some(side)), P::default());
-        }
-        let (start, dir) = end(self.from, self.side, Rect::new(mouse, Default::default()));
-        let mut stop = mouse;
-        if self.moved.is_some() {
-            // The dot is under the pointer, and the arrowhead points at it.
-            let by = mouse - start;
-            let length = by.magnitude() as f32;
-            stop = start + by * (1. - f32::from(DOT) / 2. / length.max(f32::from(DOT)));
-        }
-        [
-            start,
-            start + dir * f32::from(theme::MIN_TARGET),
-            start,
-            stop,
-        ]
+        routes::preview_curve(
+            (self.from, self.side),
+            self.landing,
+            self.moved.is_some(),
+            mouse,
+        )
     }
 }
 
@@ -954,6 +706,17 @@ pub(super) struct Seen {
 }
 
 impl Seen {
+    fn of(line: &Line, revision: Revision) -> Self {
+        Self {
+            revision,
+            index: line.index(),
+        }
+    }
+
+    pub(super) fn pressed(arrows: &Visible, at: P, revision: Revision) -> Option<Self> {
+        arrows.pressed(at).map(|line| Self::of(line, revision))
+    }
+
     pub(super) fn act(self, root: &mut SplatRoot, action: Action, cx: &mut Context<SplatRoot>) {
         let Some(board) = page::board(root).filter(|board| board.revision() == self.revision)
         else {
@@ -1014,64 +777,6 @@ impl Seen {
     }
 }
 
-impl Visible {
-    /// Trace one relationship even when another line shares its port.
-    pub(super) fn endpoint(&self, tab: &page::Tab, id: &str) -> bool {
-        self.hot
-            .map(|index| self.lines[index].edge(&tab.board))
-            .or_else(|| tab.board.edge(tab.arrow()?))
-            .is_some_and(|edge| edge.from == id || edge.to == id)
-    }
-
-    /// Painted words win in draw order. Between two transparent margins,
-    /// keep the label the pointer revealed on its way to the words.
-    fn label_at(&self, at: P) -> Option<usize> {
-        let mut margin = None;
-        for (i, line) in self.lines.iter().enumerate().rev() {
-            let revealed = self.revealed == Some(i);
-            if (line.show || revealed) && line.label.contains(&at) {
-                if line.words().contains(&at) {
-                    return Some(i);
-                }
-                if revealed || margin.is_none() {
-                    margin = Some(i);
-                }
-            }
-        }
-        margin
-    }
-
-    fn hit(&self, at: P) -> Option<usize> {
-        if let Some(i) = self.label_at(at) {
-            return Some(i);
-        }
-        self.lines
-            .iter()
-            .enumerate()
-            .filter_map(|(i, line)| {
-                let distance = line.route.distance(at);
-                (distance <= 6. || line.curve_target().contains(&at)).then_some((i, distance))
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
-    }
-
-    pub(super) fn pressed(&self, at: P, revision: Revision) -> Option<Seen> {
-        self.hit(at).map(|i| self.lines[i].seen(revision))
-    }
-
-    /// Only hover carries a revealed label across the gap. A real target there wins.
-    fn hover(&self, at: P) -> Option<usize> {
-        self.hit(at).or_else(|| {
-            self.revealed.filter(|&i| {
-                let line = &self.lines[i];
-                let middle = Rect::new(line.route.points[8], Default::default());
-                line.label.union(&middle).contains(&at)
-            })
-        })
-    }
-}
-
 pub(super) fn target(
     root: &mut SplatRoot,
     arrows: &Rc<Visible>,
@@ -1084,7 +789,7 @@ pub(super) fn target(
     let board = page::board(root).unwrap();
     let revision = board.revision();
     let edge = line.edge(board);
-    let arrow = line.seen(revision);
+    let arrow = Seen::of(line, revision);
     let id = &edge.id;
     let name = root.pages.canvas.tab().unwrap().arrow_name(&root.app, edge);
     let key = named("arrow", id);
@@ -1150,7 +855,7 @@ pub(super) fn target(
         };
         let at = root.pages.canvas.viewport().point(event.position);
         let chosen = arrows.label_at(at).unwrap_or(index);
-        arrows.lines[chosen].seen(revision).act(root, action, cx);
+        Seen::of(&arrows.lines[chosen], revision).act(root, action, cx);
     });
     let label = at()
         .id(named("edge-label", &id))
@@ -1193,7 +898,7 @@ pub(super) fn bar(
         .arrow()
         .and_then(|id| lines.iter().find(|l| l.edge(&tab.board).id == id));
     let (at, (slot, buttons)) = if let Some(line) = selected {
-        let arrow = line.seen(layout.revision);
+        let arrow = Seen::of(line, layout.revision);
         let buttons = ACTIONS.map(|(label, icon, action)| {
             let button = kit::IconButton::new(label, icon, label);
             let button = if matches!(action, Action::Follow) {
@@ -1312,26 +1017,14 @@ pub(super) fn bar(
 
 #[cfg(test)]
 mod tests {
-    use super::super::routes::{Route, on_curve};
     use super::*;
+    use splat_canvas_layout::routes::Route;
 
     const SIDES: [Side; 4] = [Side::Left, Side::Right, Side::Top, Side::Bottom];
 
     fn rect(x: i32, y: i32, width: i32, height: i32) -> Rect {
         let [x, y, width, height] = [x, y, width, height].map(|v| px(v as f32));
         Rect::new(point(x, y), size(width, height))
-    }
-
-    fn route(curve: [P; 4]) -> Route {
-        Route {
-            edge: 0,
-            lane: P::default(),
-            width: px(0.),
-            controls: [curve[1], curve[2]],
-            points: std::array::from_fn(|i| on_curve(curve, i as f32 / 16.)),
-            fits: false,
-            bounds: Rect::default(),
-        }
     }
 
     /// Two cards at every distance, on all their sides, on an open board and at its edges.
@@ -1364,7 +1057,7 @@ mod tests {
                     label: String::new(),
                 };
                 let curve = line.curve(P::default());
-                let route = route(curve);
+                let route = Route::for_test(curve);
                 let words = Rect::centered_at(route.points[8], size(px(30.), px(16.)));
                 for view in views {
                     let at = format!("{gap} {dy} {side:?} {other:?} {view:?}");

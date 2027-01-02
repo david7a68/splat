@@ -1,48 +1,48 @@
 //! Screen positions = file positions × zoom + plane shift + scroll offset.
 //! The grid stays in file coordinates when the DM pans or zooms.
 use super::{CARD_HEIGHT, CARD_WIDTH};
-use crate::canvas::{Board, Card, Edge, Frame};
-use crate::design::memo::Revision;
-use crate::gui::kit;
-use crate::gui::theme::{self, S, Type, TypeFace};
 use gpui::{Bounds, Pixels, Point, ScrollHandle, Size, point, px, size};
+use splat_canvas::{Board, Card, Edge, Frame};
+use splat_design::design::memo::Revision;
+use splat_gui_kit::gui::kit;
+use splat_gui_kit::gui::theme::{self, S, Type, TypeFace};
 use std::collections::HashMap;
 use std::rc::Rc;
 
 type Rect = Bounds<Pixels>;
 
-pub(super) fn minimum() -> Pixels {
+pub fn minimum() -> Pixels {
     theme::MIN_TARGET + theme::FOCUS_WIDTH * 2.
 }
 
 /// The height of the actions that float beside the selected cards.
-pub(super) fn bar() -> Pixels {
+pub fn bar() -> Pixels {
     kit::IconButton::SIZE + theme::HAIRLINE_WIDTH * 2.
 }
 
 #[derive(Clone)]
-pub(super) struct Layout {
+pub struct Layout {
     pub revision: Revision,
     pub extent: Size<Pixels>,
     pub scale: f32,
     pub room: Size<Pixels>,
     pub shift: Point<Pixels>,
-    pub routes: Rc<std::cell::OnceCell<super::routes::Tree>>,
+    pub(super) routes: Rc<std::cell::OnceCell<super::routes::Tree>>,
     /// Board edge whose short label the pointer revealed in this layout.
-    pub hovered_arrow: std::cell::Cell<Option<usize>>,
+    pub(super) hovered_arrow: std::cell::Cell<Option<usize>>,
     grid: Rc<Grid>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub examined: std::cell::Cell<usize>,
     /// The cards that the last snap looked at.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub snapped: std::cell::Cell<usize>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub arrow_checks: std::cell::Cell<usize>,
 }
 
 /// The room that some cards take in the file.
 #[derive(Clone, Copy, Default)]
-pub(in crate::gui::pages::canvas) struct Part {
+pub struct Part {
     spread: Rect,
     /// The furthest left and top edges. At a low zoom a card there keeps its minimum size.
     last: Point<Pixels>,
@@ -162,11 +162,11 @@ impl Layout {
             grid,
             revision: board.revision(),
             hovered_arrow: Default::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             examined: Default::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             snapped: Default::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             arrow_checks: Default::default(),
             room,
             scale,
@@ -251,6 +251,12 @@ impl Layout {
             }
             self.place(point(S, S), self.scale * shrink * 0.98, scroll);
         }
+    }
+
+    /// The move needed to show this arrow, or zero if it already crosses the view.
+    pub fn arrow_shift(&self, index: usize, scroll: &ScrollHandle) -> Option<Point<Pixels>> {
+        let view = Bounds::new(Point::default() - self.origin(scroll), self.room);
+        self.routes.get()?.reveal(index, view.inset(S))
     }
 
     pub fn rect(&self, card: &Card) -> Rect {
@@ -474,7 +480,7 @@ impl Layout {
         if slide.is_some() {
             order.dedup();
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.examined.set(order.len());
         let shown = |card: &Card| {
             let mut card = card.clone();

@@ -6772,7 +6772,10 @@ dependencies = [
 name = "splat-canvas-layout"
 version = "0.1.0"
 dependencies = [
+ "gpui",
  "splat-canvas",
+ "splat-design",
+ "splat-gui-kit",
 ]
 
 [[package]]

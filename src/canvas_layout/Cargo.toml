@@ -7,5 +7,11 @@ publish = false
 [lib]
 path = "lib.rs"
 
+[features]
+test-support = []
+
 [dependencies]
+gpui = "0.3.0"
+splat-design = { path = "../design" }
+splat-gui-kit = { path = "../gui_kit" }
 splat-canvas = { path = "../canvas" }

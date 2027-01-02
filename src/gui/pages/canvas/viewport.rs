@@ -1,7 +1,5 @@
 //! The scrolling plane of a canvas and its cards.
 mod arrows;
-mod geometry;
-mod routes;
 
 use super::{AutoPan, Mode, Placement, Site};
 use crate::canvas::{Board, Card, Clip, Content, Edge, Frame, Side};
@@ -19,9 +17,9 @@ use gpui::{
 use splat_canvas_layout::{
     ARROW_GAP, Axes, GAP, Slide,
     align::{self, Neighbours},
-    neighbour, resized,
+    geometry, neighbour, resized, routes,
 };
-pub(super) use splat_canvas_layout::{CARD_HEIGHT, CARD_MOST, CARD_WIDTH, PICKER};
+pub(super) use splat_canvas_layout::{CARD_HEIGHT, CARD_MOST, CARD_WIDTH, PICKER, Zoom};
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -119,15 +117,6 @@ impl Hand {
 enum Reveal {
     Jump(String),
     Added(String),
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Zoom {
-    Fit,
-    /// This part of the board, in the middle of the view.
-    Part(geometry::Part),
-    Actual,
-    By(f32),
 }
 
 enum Focus {
@@ -523,9 +512,7 @@ impl State {
     }
 
     fn arrow_shift(&self, index: usize) -> Option<Point<Pixels>> {
-        let layout = self.layout.as_ref()?;
-        let view = Bounds::new(Point::default() - layout.origin(&self.scroll), layout.room);
-        layout.routes.get()?.reveal(index, view.inset(S))
+        self.layout.as_ref()?.arrow_shift(index, &self.scroll)
     }
 
     /// Move the board as little as needed to see a part of this arrow.
@@ -851,7 +838,9 @@ impl Grip {
         }
         // An arrow that leaves the card keeps its own target.
         let edge = self.axes.0 == 0 || self.axes.1 == 0;
-        let arrow = edge.then(|| arrows.pressed(at, self.revision)).flatten();
+        let arrow = edge
+            .then(|| arrows::Seen::pressed(arrows, at, self.revision))
+            .flatten();
         arrow.map_or(Takes::Resize, Takes::Arrow)
     }
 
@@ -2493,7 +2482,7 @@ fn background(
         if !matches!(root.pages.canvas.mode, Mode::Browse) {
             return None;
         }
-        arrows.pressed(root.pages.canvas.viewport().point(at), revision)
+        arrows::Seen::pressed(&arrows, root.pages.canvas.viewport().point(at), revision)
     };
     let menu = kit::menu::is_open(&ADD_MENU.into(), window, cx).then(|| {
         let here = root.pages.canvas.tab().unwrap().view.menu_at;
@@ -2884,13 +2873,17 @@ pub(super) fn render(
         places.map(|frame| layout.frame(frame))
     });
     let copied: Vec<_> = copied.collect();
-    let visible = arrows::visible(
-        root,
+    let visible = routes::visible(
+        board,
         &layout,
         view,
         slide,
         &cards,
-        tab.view.point(window.mouse_position()),
+        routes::Highlights {
+            arrow: tab.arrow(),
+            cards: super::selection(root).map(super::Selection::cards),
+            mouse: tab.view.point(window.mouse_position()),
+        },
         window,
     );
     let pulling = pulling.filter(|(drag, _)| drag.revision == layout.revision);
@@ -3057,7 +3050,8 @@ pub(super) fn render(
                 continue;
             }
             let reveal = reveal == Some(&card.id);
-            let endpoint = visible.endpoint(root.pages.canvas.tab().unwrap(), &card.id);
+            let tab = root.pages.canvas.tab().unwrap();
+            let endpoint = visible.endpoint(&tab.board, tab.arrow(), &card.id);
             plane = plane
                 .child(render_card(
                     root, card, &layout, reveal, endpoint, window, cx,
