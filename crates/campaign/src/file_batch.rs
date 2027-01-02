@@ -248,8 +248,10 @@ pub fn read_for_removal(path: &Path, seen: &Print) -> Written<Vec<u8>> {
     Seen::Print(seen).check_change(path, None)
 }
 
-pub fn remove_seen(path: &Path, seen: &Print) -> Written<Vec<u8>> {
-    replace(path, Seen::Print(seen), None, None)
+/// Take back a file that Splat just made, while it holds what Splat wrote. It is gone for good,
+/// so the answer has no bytes for an Undo. To delete saved words, use `NoteDeletion`.
+pub fn remove_untouched_creation(path: &Path, written: &Print) -> Written {
+    replace(path, Seen::Print(written), None, None).map(drop)
 }
 
 /// A file in the Trash that can go back to its place.
@@ -605,6 +607,17 @@ impl NoteDeletion {
         self
     }
 
+    /// For Redo. A permanent deletion was approved for one attempt only, so the DM gives the
+    /// normal `command` again. `file` is its name on the page.
+    pub fn again(self, command: &str, file: impl std::fmt::Display) -> Result<Self, String> {
+        if self.needs_confirmation() {
+            return Err(format!(
+                "This disk has no Trash. Choose {command} again to confirm removal of {file}."
+            ));
+        }
+        Ok(self)
+    }
+
     pub fn delete(&self, path: &Path, seen: &Print) -> Result<DeletedNote, String> {
         self.delete_with(path, seen, Vec::new())
     }
@@ -713,6 +726,13 @@ impl DeletedNote {
 
     pub fn undo(&self) -> Result<(), String> {
         self.act.undo()?;
+        self.clear_trash();
+        Ok(())
+    }
+
+    /// The caller puts the bytes back: in a folder that moved, or with the time of the file.
+    pub fn undo_by<E>(&self, write: impl FnOnce(&[u8]) -> Result<(), E>) -> Result<(), E> {
+        write(self.act.files()[0].before.as_deref().expect("deleted file"))?;
         self.clear_trash();
         Ok(())
     }
@@ -1460,7 +1480,7 @@ mod tests {
             let why = replace_seen(&note, &seen, b"second").unwrap_err();
             assert!(why.words(&note).contains("is read only"));
             assert!(
-                remove_seen(&note, &seen)
+                remove_untouched_creation(&note, &seen)
                     .unwrap_err()
                     .words(&note)
                     .contains(&name)
@@ -1477,7 +1497,7 @@ mod tests {
         let run = dir.path().join("run.json");
         let seen = Print::of(b"A\r\n");
         fs::write(&run, "B\n").unwrap();
-        assert!(changed_on_disk(remove_seen(&run, &seen)));
+        assert!(changed_on_disk(remove_untouched_creation(&run, &seen)));
         fs::write(&run, "A\n").unwrap();
         assert!(changed_on_disk(remove_read(&run, b"A\r\n")));
         // An Undo looks at the words, and writes on the bytes of that look only.
@@ -1495,7 +1515,8 @@ mod tests {
             assert_eq!(fs::read(&run).unwrap(), b"A\r\n");
         }
         fs::write(&run, "A\n").unwrap();
-        assert_eq!(remove_seen(&run, &seen).unwrap(), b"A\n");
+        remove_untouched_creation(&run, &seen).unwrap();
+        assert!(!run.exists());
         let (new, other) = (dir.path().join("new.md"), dir.path().join("other.md"));
         create(&new, b"first").unwrap();
         fs::write(&other, "other words").unwrap();

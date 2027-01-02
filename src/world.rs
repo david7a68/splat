@@ -1591,9 +1591,9 @@ impl UnmakeError {
     }
 }
 
-fn removed_creation(path: &Path, removed: batch::Written<Vec<u8>>) -> Result<(), UnmakeError> {
+fn removed_creation(path: &Path, removed: batch::Written) -> Result<(), UnmakeError> {
     match removed {
-        Ok(_) => Ok(()),
+        Ok(()) => Ok(()),
         Err(reason) if matches!(reason, batch::Refusal::Changed) || reason.missing() => {
             Err(UnmakeError::Ended(reason.words(path)))
         }
@@ -1621,7 +1621,7 @@ pub fn unmake(campaign: &Campaign, made: &MadeNote) -> Result<(), UnmakeError> {
     }
     removed_creation(
         &file.path,
-        batch::remove_seen(&file.path, &batch::Print::of(file.after.as_bytes())),
+        batch::remove_untouched_creation(&file.path, &batch::Print::of(file.after.as_bytes())),
     )
 }
 

@@ -1030,7 +1030,9 @@ impl Encounters {
                 self.reveal = Some(Reveal::Run(path, EncounterSection::History));
                 Ok(())
             }
-            ListAction::Delete(target) => self.delete_run(&target, active),
+            ListAction::Delete(target) => self
+                .run_deletion(&target, active)
+                .and_then(|plan| self.delete_run(&target, &plan, active)),
             ListAction::KeepReady(id) => self.keep_ready(id, active),
             ListAction::Remove(shown) => shown
                 .deletion(active)
@@ -1043,15 +1045,32 @@ impl Encounters {
         }
     }
 
-    fn remove_run(&self, target: &RunTarget, active: &Campaign) -> Result<DeletedRun, String> {
+    fn removable_run(
+        &self,
+        target: &RunTarget,
+        active: &Campaign,
+    ) -> Result<&SavedRunInfo, String> {
         if self.is_open_file(target) {
             return Err("Close this fight before deleting its save.".into());
         }
-        DeletedRun::delete(self.checked_run(target, active)?)
+        self.checked_run(target, active)
     }
 
-    fn delete_run(&mut self, target: &RunTarget, active: &Campaign) -> Result<(), String> {
-        let deleted = self.remove_run(target, active)?;
+    pub fn run_deletion(
+        &self,
+        target: &RunTarget,
+        active: &Campaign,
+    ) -> Result<NoteDeletion, String> {
+        DeletedRun::plan(self.removable_run(target, active)?)
+    }
+
+    pub fn delete_run(
+        &mut self,
+        target: &RunTarget,
+        plan: &NoteDeletion,
+        active: &Campaign,
+    ) -> Result<(), String> {
+        let deleted = DeletedRun::delete(self.removable_run(target, active)?, plan)?;
         self.read_runs_again(active);
         let row = run_row_id(target);
         let target = target.clone();
@@ -1098,7 +1117,10 @@ impl Encounters {
             deleted.restore()?;
             *held = None;
         } else {
-            *held = Some(self.remove_run(target, &active)?);
+            let run = self.removable_run(target, &active)?;
+            let plan = DeletedRun::plan(run)?
+                .again(DELETE_FIGHT, splat_content::file_fault::shown(&run.path))?;
+            *held = Some(DeletedRun::delete(run, &plan)?);
         }
         self.read_runs_again(&active);
         Ok(())
@@ -1203,13 +1225,9 @@ impl Encounters {
             .as_deref()
             .expect("deleted note");
         let print = Print::of(original);
-        let plan = NoteDeletion::new(&file, print);
-        if plan.needs_confirmation() {
-            return Err(format!(
-                "This disk has no Trash. Choose Delete again to confirm removal of {path}."
-            ));
-        }
-        plan.delete(&file, &print)
+        NoteDeletion::new(&file, print)
+            .again("Delete", path)?
+            .delete(&file, &print)
     }
 
     /// Only this group comes back. The file gets its original bytes and the

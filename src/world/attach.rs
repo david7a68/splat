@@ -313,7 +313,10 @@ pub fn prepare(
 }
 
 pub fn unmake(made: &MadeImage) -> Result<(), super::UnmakeError> {
-    super::removed_creation(&made.path, batch::remove_seen(&made.path, &made.print))
+    super::removed_creation(
+        &made.path,
+        batch::remove_untouched_creation(&made.path, &made.print),
+    )
 }
 
 #[cfg(test)]

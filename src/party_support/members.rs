@@ -6,7 +6,7 @@ use crate::content::{self, Entry, formats};
 use crate::design::memo::{Changed, Revised, Revision};
 use crate::design::{Acts, Save};
 use serde_yaml_ng::{Mapping, Value};
-use splat_campaign::file_batch::{Print, Refusal, remove_seen, write};
+use splat_campaign::file_batch::{NoteDeletion, Print, Refusal, holds, write};
 use splat_content::combat::exhaustion_says_more;
 use splat_content::content::overrides::{condition_names, one_condition};
 use splat_content::recovery;
@@ -1043,27 +1043,46 @@ impl ByHand {
         Ok(root.join(relative))
     }
 
-    pub fn delete(&mut self, id: Uuid) {
-        let Some(member) = self.member(id).cloned() else {
-            return;
-        };
-        let relative = member.path;
-        let path = match self.deletion_path(&relative) {
+    /// The member as the DM saw it, while its file holds those words and no form needs it.
+    fn removable(&mut self, id: Uuid) -> Option<(Member, PathBuf)> {
+        let member = self.member(id)?.clone();
+        let path = match self.deletion_path(&member.path) {
             Ok(path) => path,
-            Err(reason) => return self.acts.refuse(reason),
+            Err(reason) => {
+                self.acts.refuse(reason);
+                return None;
+            }
         };
-        let name = member.facts.name;
         if self.form.as_ref().and_then(Draft::id) == Some(id) && !self.may_leave() {
-            return;
+            return None;
         }
         if self.member(id).is_none() {
+            let name = member.facts.name;
             let words = format!("The note of {name} changed. Check it before you delete it.");
-            return self.acts.refuse(words);
+            self.acts.refuse(words);
+            return None;
         }
-        let bytes = match remove_seen(&path, &Print::of(member.text.as_bytes())) {
-            Ok(bytes) => bytes,
-            Err(why) => return self.acts.refuse(why.words(&path)),
+        if let Err(why) = holds(&path, Some(member.text.as_bytes())) {
+            self.acts.refuse(why.words(&path));
+            return None;
+        }
+        Some((member, path))
+    }
+
+    pub fn deletion(&mut self, id: Uuid) -> Option<NoteDeletion> {
+        let (member, path) = self.removable(id)?;
+        Some(NoteDeletion::new(&path, Print::of(member.text.as_bytes())))
+    }
+
+    pub fn delete(&mut self, id: Uuid, plan: &NoteDeletion) {
+        let Some((member, path)) = self.removable(id) else {
+            return;
         };
+        let deleted = match plan.delete(&path, &Print::of(member.text.as_bytes())) {
+            Ok(deleted) => deleted,
+            Err(why) => return self.acts.refuse(why),
+        };
+        let (relative, name) = (member.path, member.facts.name);
         if self.form.as_ref().and_then(Draft::id) == Some(id) {
             self.form = None;
         }
@@ -1075,7 +1094,7 @@ impl ByHand {
             if hand.member(id).is_some() {
                 return Err(format!("Another note now holds {name}."));
             }
-            let written = write(&path, None, &bytes);
+            let written = deleted.undo_by(|bytes| write(&path, None, bytes));
             hand.reload();
             written.map_err(|why| why.words(&path))
         });

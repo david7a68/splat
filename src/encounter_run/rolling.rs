@@ -98,15 +98,18 @@ impl FirstUse {
     }
 }
 
-/// Costs and casts that still stand after a sheet update or the Undo limit removes their step.
+/// What still stands after a sheet update or the Undo limit removes its step.
 #[derive(Default)]
 pub(super) struct Committed {
+    /// A result that only the Log has.
+    pub in_log: bool,
     spells: BTreeSet<u64>,
     used: HashMap<Allowance, BTreeSet<(String, String)>>,
 }
 
 impl Committed {
     pub fn keep(&mut self, step: &mut super::Step) {
+        self.in_log |= step.only_in_log();
         self.spells.extend(step.spells.drain(..));
         for usage in step.used.drain(..) {
             let key = usage.key();
@@ -1393,6 +1396,8 @@ impl Run {
         let mut random = self.state.random.clone();
         let made = roll(&mut random)?;
         self.state.log.extend(lines(&made));
+        // No Undo takes the roll out of the Log, so this file stays.
+        self.prepared = None;
         self.state.random = random;
         self.natural = None;
         let id = super::ResultOrder::step(HasUndo::No("a roll stays in the log"));

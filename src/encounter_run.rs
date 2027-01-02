@@ -577,8 +577,11 @@ impl Run {
                 && rows.iter().zip(self.rows()).enumerate().all(same)
                 && self.state.order.iter().copied().eq(0..rows.len())
         };
+        let only_in_log = |step: &RunStep| step.applied() && step.only_in_log();
         !pending_forms
             && self.state.phase == Phase::Setup
+            && !self.committed.in_log
+            && !self.steps.iter().any(only_in_log)
             && self.prepared.as_ref().is_some_and(as_prepared)
             && self.spent_inspiration.is_empty()
             && !self.has_inputs()
@@ -693,13 +696,13 @@ impl Run {
     }
 
     pub fn remove_untouched_setup(&self, pending_forms: bool) -> Option<String> {
-        use splat_campaign::file_batch::{Refusal, remove_seen};
+        use splat_campaign::file_batch::{Refusal, remove_untouched_creation};
         if !self.untouched_setup(pending_forms) {
             return None;
         }
         let storage = self.storage.as_ref()?;
-        match remove_seen(&storage.path, storage.seen()?) {
-            Ok(_) | Err(Refusal::Changed | Refusal::Exists) => None,
+        match remove_untouched_creation(&storage.path, storage.seen()?) {
+            Ok(()) | Err(Refusal::Changed | Refusal::Exists) => None,
             Err(why) => Some(why.words(&storage.path)),
         }
     }
@@ -3394,6 +3397,7 @@ mod tests {
 
     #[test]
     fn a_deleted_run_comes_back_as_it_was() {
+        use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
         let dir = tempfile::tempdir().unwrap();
         let mut run = started();
         let campaign = stored(&mut run, dir.path());
@@ -3402,15 +3406,35 @@ mod tests {
         let time = || fs::metadata(&path).unwrap().modified().unwrap();
         let saved_at = time();
         let rows = || Run::list(dir.path(), campaign).unwrap().runs;
-        let deleted = DeletedRun::delete(&rows()[0]).unwrap();
-        assert!(rows().is_empty());
-        deleted.restore().unwrap();
-        assert_eq!((fs::read(&path).unwrap(), time()), (before, saved_at));
-        assert!(deleted.restore().is_err(), "a file now in its place stays");
+        let data = tempfile::tempdir().unwrap();
+        let trashed = data
+            .path()
+            .join("Trash/files")
+            .join(path.file_name().unwrap());
+        for trash in [true, false] {
+            set_test_trash(TestTrash {
+                data: trash.then(|| data.path().to_owned()),
+                top: None,
+            });
+            let row = &rows()[0];
+            let plan = DeletedRun::plan(row).unwrap();
+            assert_eq!(plan.needs_confirmation(), !trash);
+            if !trash {
+                assert!(DeletedRun::delete(row, &plan).is_err(), "no answer yet");
+            }
+            let deleted = DeletedRun::delete(row, &plan.confirmed()).unwrap();
+            assert!(rows().is_empty());
+            assert_eq!(fs::read(&trashed).ok(), trash.then(|| before.clone()));
+            deleted.restore().unwrap();
+            assert_eq!((&fs::read(&path).unwrap(), time()), (&before, saved_at));
+            assert!(!trashed.exists(), "Undo clears the Trash copy");
+            assert!(deleted.restore().is_err(), "a file now in its place stays");
+        }
         // The delete checks the file against the row that the list drew.
         let listed = rows();
+        let plan = DeletedRun::plan(&listed[0]).unwrap().confirmed();
         fs::write(&path, b"A synced line").unwrap();
-        assert!(DeletedRun::delete(&listed[0]).is_err());
+        assert!(DeletedRun::delete(&listed[0], &plan).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"A synced line");
     }
 
@@ -4802,6 +4826,10 @@ mod tests {
         );
         run.ad_hoc.hp.clear();
         assert!(run.untouched_setup(false));
+        run.roll_table(gems("gifts", Some(2), "A potion")).unwrap();
+        assert!(!run.untouched_setup(false), "the Log has the result");
+        run.undo();
+        assert!(run.untouched_setup(false));
         run.play(Command::Tag(0, "Red".into()));
         read_sheet(&mut run, 20, 9);
         assert!(run.steps.is_empty() && !run.untouched_setup(false));
@@ -4833,6 +4861,49 @@ mod tests {
             fs::write(&path, outside).unwrap();
             assert_eq!(run.remove_untouched_setup(false), None);
             assert_eq!(path.exists(), stays);
+        }
+    }
+
+    /// Each state of a roll on a table: the file goes only when no result stands.
+    #[test]
+    fn a_roll_keeps_the_file_of_a_setup_while_its_result_stands() {
+        // Steps that come back to where they were, as many as the Undo list holds.
+        let fill = |run: &mut Run| {
+            for at in 0..UNDO_LIMIT {
+                let words = ["Red", ""][at % 2].into();
+                run.play(Command::Tag(0, words));
+            }
+        };
+        let undo = |run: &mut Run| run.undo();
+        let redo = |run: &mut Run| {
+            run.undo();
+            run.redo();
+        };
+        let none = |_: &mut Run| {};
+        type Act<'a> = &'a dyn Fn(&mut Run);
+        let ways: [(&str, [Act<'_>; 2], bool); 6] = [
+            ("rolled", [&none, &none], true),
+            ("taken back", [&undo, &none], false),
+            ("put back", [&redo, &none], true),
+            ("out of the Undo list", [&none, &fill], true),
+            ("taken back, then other steps", [&undo, &fill], false),
+            ("put back, then out of the list", [&redo, &fill], true),
+        ];
+        for (way, acts, stands) in ways {
+            let dir = tempfile::tempdir().unwrap();
+            let mut run = run();
+            stored(&mut run, dir.path());
+            run.starting_hp(Vec::new(), &Carry::default());
+            run.roll_table(gems("gifts", Some(2), "A potion")).unwrap();
+            for act in acts {
+                act(&mut run);
+            }
+            run.save().unwrap();
+            let path = run.path().unwrap().to_owned();
+            assert_eq!(run.remove_untouched_setup(false), None);
+            assert_eq!(path.exists(), stands, "{way}");
+            let saved = fs::read_to_string(&path).unwrap_or_default();
+            assert_eq!(saved.contains("A potion"), stands, "{way}");
         }
     }
 

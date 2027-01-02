@@ -130,7 +130,8 @@ top of the inventory goes there.
    To leave an empty form, press Escape.
 3. Select **Save character** or press Ctrl+S. Splat saves the note in `Characters`.
 
-Select **Delete character** to remove the note. Undo in the Party footer puts it back. To remove
+Select **Delete character** to move the note to the system Trash. If the disk has no Trash, confirm
+**Delete for good**. Undo in the Party footer puts the note back. To remove
 a linked character, remove it from the D&D Beyond campaign, then select **Refresh party**.
 
 To bring in other players later, choose **Connect D&D Beyond**. If you are signed in,

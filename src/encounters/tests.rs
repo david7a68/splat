@@ -6795,6 +6795,7 @@ fn restored_fight_folder(mut desk: Desk, path: &Path, ended: &[u8]) {
 
 #[test]
 fn a_run_folder_that_goes_away_is_a_fault_and_not_an_empty_list() {
+    use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
     let mut desk = Desk::arena();
     let active = desk.active.clone();
     let folder = desk.paused().0.parent().unwrap().to_owned();
@@ -6814,8 +6815,16 @@ fn a_run_folder_that_goes_away_is_a_fault_and_not_an_empty_list() {
     fs::rename(&aside, &folder).unwrap();
     assert_eq!(count(&mut desk), 1);
     assert!(unread(&desk).is_none());
-    // A deleted run comes back.
+    // A deleted run goes to the Trash and comes back.
+    let data = tempfile::tempdir().unwrap();
+    let trash = || TestTrash {
+        data: Some(data.path().to_owned()),
+        top: None,
+    };
+    set_test_trash(trash());
     let run = desk.page.paused_run().unwrap().clone();
+    let trashed = data.path().join("Trash/files");
+    let trashed = trashed.join(run.path.file_name().unwrap());
     let kept = fs::read(&run.path).unwrap();
     desk.page
         .list_act(ListAction::Delete(run.target()), &active);
@@ -6823,15 +6832,30 @@ fn a_run_folder_that_goes_away_is_a_fault_and_not_an_empty_list() {
         (run.path.exists(), desk.page.saved_runs().paused().count()),
         (false, 0)
     );
+    assert_eq!(fs::read(&trashed).ok().as_ref(), Some(&kept));
     let undo = format!("Undo delete fight “{}”", run.encounter);
     assert_eq!(desk.undo(&undo), None);
     assert_eq!(fs::read(&run.path).unwrap(), kept);
+    assert!(!trashed.exists());
     assert_eq!(desk.page.saved_runs().paused().count(), 1);
     assert_eq!(desk.redo_ledger(), None);
     assert!(!run.path.exists());
+    assert_eq!(fs::read(&trashed).ok().as_ref(), Some(&kept), "Redo");
     assert_eq!(desk.page.saved_runs().paused().count(), 0);
     assert_eq!(desk.undo(&undo), None);
     assert_eq!(fs::read(&run.path).unwrap(), kept);
+    assert!(!trashed.exists());
+    // Redo cannot ask, so a disk without Trash keeps the fight.
+    set_test_trash(TestTrash::default());
+    assert!(
+        desk.redo_ledger()
+            .is_some_and(|why| why.contains("no Trash"))
+    );
+    assert_eq!(fs::read(&run.path).unwrap(), kept);
+    set_test_trash(trash());
+    desk.page
+        .list_act(ListAction::Delete(run.target()), &active);
+    assert_eq!(desk.undo(&undo), None);
     let copy = run.path.with_file_name("sync copy.json");
     fs::write(&copy, &kept).unwrap();
     assert!(desk.redo_ledger().is_some());

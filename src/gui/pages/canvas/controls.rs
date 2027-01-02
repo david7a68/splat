@@ -326,15 +326,20 @@ fn duplicate_canvas(root: &mut SplatRoot, name: &str) {
 
 /// The DM stays on the canvas that was `open`, unless it is the one that goes.
 fn remove_canvas(root: &mut SplatRoot, open: Option<String>) {
-    let state = &mut root.pages.canvas;
-    let removed = state.change(|board| board.remove()).is_some();
-    if let Some(open) = open.filter(|name| removed && state.names.contains(name)) {
-        state.load(open);
-    }
+    let Some(plan) = root.pages.canvas.change(|board| board.deletion()) else {
+        return;
+    };
+    root.delete_note(plan, move |root, plan| {
+        let state = &mut root.pages.canvas;
+        let removed = state.change(|board| board.remove(plan)).is_some();
+        if let Some(open) = open.filter(|name| removed && state.names.contains(name)) {
+            state.load(open);
+        }
+    });
 }
 
 fn removal_item() -> kit::MenuItem {
-    let item = kit::MenuItem::new("Remove canvas").detail("Keep all World notes");
+    let item = kit::MenuItem::new("Remove canvas").detail("Text cards go too. World notes stay.");
     item.removal().rule_before()
 }
 

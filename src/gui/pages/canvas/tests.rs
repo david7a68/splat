@@ -6561,10 +6561,8 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     shell.expect_unclipped("More actions for Night 1");
     shell.press("ctrl-shift-tab");
     shell.expect_unclipped("More actions for Low water");
-    Board::open(shell.campaign().place(), "Night 10")
-        .unwrap()
-        .remove()
-        .unwrap();
+    let gone = shell.campaign().path.join("Canvases/Night 10.canvas");
+    splat_campaign::file_batch::remove_read(&gone, &fs::read(&gone).unwrap()).unwrap();
     shell.click("Card Mara Venn");
     shell.press("ctrl-tab ctrl-tab");
     shell.expect_contains("Night 10.canvas");
@@ -7450,10 +7448,39 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.expect_unclipped("More actions for High water");
     assert!(!path.exists() && read(&mut shell, "Canvases/High water.canvas") == original);
     shell.press("ctrl-z");
+    let trashed = shell.home().join(".data/Trash/files/Low water.canvas");
     shell.choose_menu("More actions for Low water", "Remove canvas");
     assert!(!path.exists() && read(&mut shell, MARA) == note);
+    assert_eq!(
+        fs::read_to_string(&trashed).ok().as_ref(),
+        Some(&original),
+        "the words are in the Trash"
+    );
     shell.click_starting("Undo remove");
     assert_eq!(read(&mut shell, BOARD), original);
+    assert!(!trashed.exists(), "Undo clears the Trash copy");
+    // The board on screen is not the file that would go.
+    write_unseen(&mut shell, &outside);
+    shell.choose_menu("More actions for Low water", "Remove canvas");
+    shell.expect_contains("Low water.canvas changed on disk");
+    assert_eq!(read(&mut shell, BOARD), outside);
+    write(&mut shell, BOARD, &original);
+    shell.focus_window_again();
+    shell.without_trash(|shell| {
+        shell.choose_menu("More actions for Low water", "Remove canvas");
+        assert_eq!(read(shell, BOARD), original, "a question first");
+        shell.capture("world-canvas__remove-for-good__1200x800");
+        shell.click("Keep the file");
+        assert_eq!(read(shell, BOARD), original);
+        shell.choose_menu("More actions for Low water", "Remove canvas");
+        shell.click("Delete for good");
+        assert!(!path.exists() && !trashed.exists());
+        shell.click_starting("Undo remove");
+        assert_eq!(read(shell, BOARD), original);
+        shell.press("ctrl-shift-z");
+        shell.expect_contains("This disk has no Trash. Choose Remove canvas again");
+        assert_eq!(read(shell, BOARD), original);
+    });
     // Reuse the path, free it and put the original tab back, in both directions.
     shell.choose_menu("More actions for Low water", "Remove canvas");
     shell.type_in("New canvas", "Low water");

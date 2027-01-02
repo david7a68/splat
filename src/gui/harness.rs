@@ -299,6 +299,17 @@ impl Shell {
         Self::sized(name, seed, width, height)
     }
 
+    /// The disk has no Trash while `act` runs.
+    pub(crate) fn without_trash(&mut self, act: impl FnOnce(&mut Self)) {
+        use splat_campaign::file_batch::trash::{TestTrash, set_test_trash};
+        set_test_trash(TestTrash::default());
+        act(self);
+        set_test_trash(TestTrash {
+            data: Some(self.home().join(".data")),
+            top: None,
+        });
+    }
+
     pub(crate) fn sized(name: &str, seed: Seed, width: f32, height: f32) -> Self {
         Self::with_size(name, seed, size(px(width), px(height)))
     }

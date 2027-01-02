@@ -175,9 +175,7 @@ fn heading(root: &SplatRoot, draft: &Draft, alone: bool, cx: &Context<SplatRoot>
         kit::Button::quiet("party-hand-delete", "Delete character")
             .name(format!("Delete {}", draft.saved.name))
             .blocked(party.by_hand.delete_blocker(id))
-            .on_click(kit::clicked(cx, move |root| {
-                root.app.party.by_hand.delete(id)
-            }))
+            .on_click(kit::clicked(cx, move |root| super::delete_member(root, id)))
     });
     kit::h_flex()
         .gap(M)

@@ -301,7 +301,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let by_hand = &root.app.party.by_hand;
     let unsaved = by_hand.delete_blocker(id);
     let delete = move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
-        root.app.party.by_hand.delete(id);
+        super::delete_member(root, id);
         cx.notify();
     };
     let pin = placement::pin_command(root, id);

@@ -976,7 +976,8 @@ impl State {
         self.leave_discard();
         // Only the side that puts the card on the board needs the note.
         let mut notes = [None, placed];
-        let (mut act, mut links) = (wrote.act, wrote.links);
+        let (mut act, mut links, mut gone) = (wrote.act, wrote.links, wrote.gone);
+        let removal = gone.is_some();
         let renamed = links.as_ref().map(|links| links.report.words());
         let owner = renamed.as_ref().map(|_| beside.clone());
         let mut kept = act
@@ -1009,6 +1010,7 @@ impl State {
                     Some(_) => files
                         .swap_canvas_name(act, &mut links)
                         .map(|why| stays = why),
+                    None if removal => files.swap_removed_canvas(act, &mut gone),
                     None => files.swap_canvas(act),
                 });
                 if let Err(why) = swapped {

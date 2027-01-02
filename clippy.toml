@@ -15,12 +15,13 @@ disallowed-methods = [
     { path = "gpui::img", reason = "draw a picture file with `kit::markdown::picture` or `kit::portrait`: they read it again when it changes on disk, and say when Splat cannot read it", allow-invalid = true },
     # Campaign files (`AGENTS.md`, Data integrity): Splat replaces or removes a file only while it
     # holds the bytes Splat read. Every write or remove of a file in a campaign folder goes through
-    # `splat_campaign::file_batch` (`write`, `remove_read`, `remove_seen`, `trash_seen`, `discard`, `wav::repair_lengths`,
-    # `move_new`) or its list of Splat-owned files (`file_batch::owned`). A function outside a
-    # campaign folder (the config and cache folders, a test's fixtures) allows it with its reason.
+    # `splat_campaign::file_batch` (`write`, `NoteDeletion`, `remove_read`,
+    # `remove_untouched_creation`, `trash_seen`, `discard`, `wav::repair_lengths`, `move_new`) or its
+    # list of Splat-owned files (`file_batch::owned`). A function outside a campaign folder (the
+    # config and cache folders, a test's fixtures) allows it with its reason.
     { path = "std::fs::write", reason = "write a campaign file through `splat_campaign::file_batch::write` with the bytes Splat read, or a Splat-owned file through `file_batch::owned`" },
     { path = "std::fs::rename", reason = "move a campaign file through `splat_campaign::file_batch::move_new` (it never replaces a file); replace one through `file_batch::write`" },
-    { path = "std::fs::remove_file", reason = "remove a campaign file through `splat_campaign::file_batch` (`remove_read` or `remove_seen` for an act with Undo: each returns the removed bytes; `trash_seen` or `discard`, to the system Trash), or a Splat-owned file through `file_batch::owned`" },
+    { path = "std::fs::remove_file", reason = "delete a campaign file that holds saved words through `splat_campaign::file_batch::NoteDeletion` and `SplatRoot::delete_note`: to the system Trash, with a question when there is none, and with Undo. In `file_batch`, `trash_seen` and `discard` are for recordings and their texts, `remove_read` for a file with no words of its own (the old place of a move, an empty file), and `remove_untouched_creation` for a file that Splat just made. Remove a Splat-owned file through `file_batch::owned`" },
     { path = "std::fs::remove_dir_all", reason = "remove campaign files one by one through `splat_campaign::file_batch`, each against what Splat read" },
     { path = "std::fs::copy", reason = "write the copy through `splat_campaign::file_batch::write` with `None` as expected (a new file)" },
     { path = "std::fs::hard_link", reason = "Splat makes no second name for a campaign file" },
