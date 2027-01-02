@@ -4990,6 +4990,33 @@ impl ChoiceWrite {
         ContentEdits::write(vec![self.undone()?])
     }
 
+    /// Only this package row belongs to the choice. Keep its words for a refused Redo.
+    pub fn written_row(&self) -> Arc<str> {
+        Arc::from(self.row[1].as_str())
+    }
+
+    pub fn swap_current(
+        &mut self,
+        campaigns: &Campaigns,
+        chosen: Option<&PackageEntry>,
+        saved: &str,
+    ) -> Result<(), String> {
+        // The rows exchange places only after a successful write. Check a single
+        // entry when restoring its choice, never when removing the broken link.
+        if self.row[0] == saved
+            && let Some(entry) = chosen
+        {
+            let package = self.package.0.ok_or("This choice has no package ID.")?;
+            let (now, catalogue) = entry.checked(&self.campaign, campaigns.modules(), package)?;
+            if self.path != now.path {
+                return Err("The campaign file moved. Check the package choice again.".into());
+            }
+            return self.swap(now, &catalogue.package_names());
+        }
+        let now = CampaignDocument::read(&self.campaign, &self.path)?;
+        self.swap(now, &campaigns.package_names())
+    }
+
     /// Undo the act in the file as read now, or make it again after its Undo.
     pub fn swap(&mut self, now: CampaignDocument, names: &PackageNames) -> Result<(), String> {
         let edit = self.undone_in(now, names)?;
