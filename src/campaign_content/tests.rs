@@ -560,6 +560,33 @@ fn acts_with_a_package_that_splat_cannot_read(other: &str) {
         );
     }
     fs::rename(&named, &manifest).unwrap();
+    // A second manifest may have any filename. Saving a task by alias
+    // must agree with the catalogue even after the next reload.
+    if other != "Guide" {
+        let north = std::slice::from_ref(&northern);
+        let before = with_row("- [ ] Guide\n");
+        let after = with_row("- [x] Guide\n");
+        for path in ["Core.md", "Old/Core.md"] {
+            let extra = northern.path.join(path);
+            fs::create_dir_all(extra.parent().unwrap()).unwrap();
+            fs::write(&extra, &good).unwrap();
+            fs::write(&file, &before).unwrap();
+            let mut content = loaded_page(&active, north);
+            content.toggle_package(northern.id, true);
+            assert_eq!(read(), before, "{path}: wrote a disputed alias");
+            assert!(content.acts.refusal().unwrap().contains("Guide"));
+            fs::remove_file(extra).unwrap();
+            read_files(&mut content, &active, north);
+            content.toggle_package(northern.id, true);
+            assert_eq!(read(), after, "{path}");
+            read_files(&mut content, &active, north);
+            assert_eq!(
+                content.current().unwrap().chosen(northern.id),
+                Some(&Selection::All)
+            );
+        }
+        fs::write(&file, &original).unwrap();
+    }
     for kind in ["away", "broken", "two files"] {
         if other != "Guide" {
             // The only owner of the alias goes away. The history is still there, even if
