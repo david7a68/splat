@@ -118,15 +118,28 @@ fn unreadable(path: &Path) -> bool {
     }
 }
 
-/// `Package.md`, and the copies that a sync puts beside it.
+/// Recheck the files the catalogue found, plus new sync copies of Package.md.
+/// Only the paths come from the previous read. Always parse today's contents.
 fn package_files(root: &Path) -> Vec<Entry> {
+    let slot = super::folder_slot(root, None);
+    let prior = slot
+        .parsed
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let known = prior
+        .iter()
+        .flat_map(|folder| folder.package_paths.iter().cloned());
     let files = std::fs::read_dir(root).into_iter().flatten().flatten();
-    let notes = files.filter_map(|file| {
+    let copies = files.filter_map(|file| {
         let name = file.file_name().to_string_lossy().into_owned();
-        if !is_note_file(Path::new(&name)) || !name.to_lowercase().contains("package") {
-            return None;
-        }
-        let text = std::fs::read_to_string(file.path()).ok()?;
+        (is_note_file(Path::new(&name)) && name.to_lowercase().contains("package")).then_some(name)
+    });
+    let paths = known
+        .chain(copies)
+        .collect::<std::collections::BTreeSet<_>>();
+    let notes = paths.into_iter().filter_map(|name| {
+        let text = std::fs::read_to_string(root.join(&name)).ok()?;
         Entry::parse(&name, &text).ok()
     });
     notes.filter(|entry| entry.kind == "package").collect()
