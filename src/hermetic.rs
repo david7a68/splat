@@ -1,6 +1,12 @@
 //! The app's routes to per-user state and to values that differ between runs. Test builds use the
 //! `closed` variant, so a test cannot reach the user's files, a native dialog or the real clock.
 
+fn day_and_time(ms: i64, zone: jiff::tz::TimeZone) -> [String; 2] {
+    let at = jiff::Timestamp::from_millisecond(ms).unwrap_or_default();
+    let at = at.to_zoned_datetime(zone);
+    ["%Y-%m-%d", "%H:%M"].map(|format| at.strftime(format).to_string())
+}
+
 #[cfg(not(any(test, feature = "test-support")))]
 pub use open::*;
 
@@ -56,6 +62,11 @@ mod open {
 
     pub fn now_ms() -> i64 {
         jiff::Timestamp::now().as_millisecond()
+    }
+
+    /// The day and the time of day here.
+    pub fn local_time(ms: i64) -> [String; 2] {
+        super::day_and_time(ms, jiff::tz::TimeZone::system())
     }
 
     pub fn file_time(path: &Path) -> Option<u64> {
@@ -224,6 +235,10 @@ pub mod closed {
 
     pub fn now_ms() -> i64 {
         NOW.get() as i64 * 1000
+    }
+
+    pub fn local_time(ms: i64) -> [String; 2] {
+        super::day_and_time(ms, jiff::tz::TimeZone::UTC)
     }
 
     /// Move the clock only while this test reads the app. File times stay fixed.

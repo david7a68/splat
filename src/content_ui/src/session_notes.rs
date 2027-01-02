@@ -11,6 +11,7 @@ use splat::content::{
 };
 use splat_campaign::campaign::StorageFolder;
 pub use splat_campaign::campaign::{CampaignFiles, CampaignFolders};
+use splat_content::file_fault::FileFault;
 pub use splat_content::{properties_yaml, split_note};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -272,6 +273,29 @@ pub fn notes_in(folder: &Path, campaign: Option<CampaignFiles>) -> Vec<Note> {
         notes.extend(found.ok().and_then(note));
     });
     order_notes(folder, notes, &known_notes(folder))
+}
+
+/// The file of a session folder that claims the id, also when Splat cannot read its other fields.
+pub fn holder(folder: &Path, campaign: CampaignFiles, id: Uuid) -> Result<Option<PathBuf>, String> {
+    let (mut holder, mut fault) = (None, None);
+    let mut folders = CampaignFolders::new(Some(campaign));
+    let refused = each_note_path(folder, &mut folders, &mut |found| {
+        let read = found.and_then(|path| match fs::read_to_string(&path) {
+            Ok(text) => Ok((path, text)),
+            Err(why) => Err((path, why)),
+        });
+        match read {
+            Ok((path, text)) if splat::content::claimed_id(&text) == Some(id) => {
+                holder = Some(path)
+            }
+            Ok(_) => {}
+            Err((path, why)) => fault = Some(FileFault::read(&path, &why).message()),
+        }
+    });
+    match (holder, refused.or(fault)) {
+        (None, Some(why)) => Err(why),
+        (holder, _) => Ok(holder),
+    }
 }
 
 /// Newest first. The files that claim one session are one note, at the path that `known` gives

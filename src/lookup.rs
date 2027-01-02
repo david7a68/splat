@@ -14,7 +14,7 @@ use splat::content::{Entry, Reference, creature_filter, links::Inside};
 use splat_content::matching::choices::{ChoiceGroup, ChoiceList};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 use uuid::Uuid;
@@ -378,7 +378,7 @@ pub struct ContentIndex {
     pub campaign: Option<Campaign>,
     pub(crate) other_campaigns: Arc<splat::content::OtherCampaigns>,
     manifest: Option<Result<String, String>>,
-    pub(crate) timeline_folder: Option<PathBuf>,
+    pub timeline_folder: Option<PathBuf>,
     pub(crate) template_folder: crate::session_notes::FolderChoice,
     modules: Vec<Module>,
     pub items: imbl::Vector<Arc<Item>>,
@@ -1308,13 +1308,51 @@ impl ContentIndex {
         self.current_in(Folder::Campaign, path)
     }
 
-    fn current_in(&self, owner: Folder, path: &str) -> bool {
-        let root = match owner {
-            Folder::Builtin => return true,
+    fn root_of(&self, folder: Folder) -> Option<&PathBuf> {
+        match folder {
+            Folder::Builtin => None,
             Folder::Campaign => self.campaign.as_ref().map(|campaign| &campaign.path),
             Folder::Package(id) => self.modules.iter().find(|m| m.id == id).map(|m| &m.path),
+        }
+    }
+
+    /// The file on this disk that has the id.
+    pub fn path_with_id(&self, id: Uuid) -> Option<PathBuf> {
+        let item = &self.items[self.position(id)?];
+        Some(self.root_of(item.folder)?.join(&item.entry.path))
+    }
+
+    /// The file that claims the id now: in the open campaign, and in the package that has the file
+    /// `near`. Ask the index from `checked`, which is as new as the disk.
+    pub fn find_on_disk(&self, id: Uuid, near: &Path) -> Result<Option<PathBuf>, String> {
+        if let Some(path) = self.path_with_id(id) {
+            return Ok(Some(path));
+        }
+        let modules = self.modules.iter().filter(|m| near.starts_with(&m.path));
+        if let Some(module) = modules.max_by_key(|m| m.path.components().count()) {
+            let files = splat::content::read_folder(&module.path)?;
+            if let Some(path) = files.holder(id) {
+                return Ok(Some(module.path.join(path)));
+            }
+        }
+        let Some(campaign) = &self.campaign else {
+            return Ok(None);
         };
-        root.is_some_and(|root| {
+        // The index leaves out the campaign's own note and each note that it cannot read.
+        if let Some(path) = campaign.read_folder()?.holder(id) {
+            return Ok(Some(campaign.path.join(path)));
+        }
+        let Some(folder) = &self.timeline_folder else {
+            return Ok(None);
+        };
+        crate::session_notes::holder(folder, campaign.files_in(folder), id)
+    }
+
+    fn current_in(&self, owner: Folder, path: &str) -> bool {
+        if owner == Folder::Builtin {
+            return true;
+        }
+        self.root_of(owner).is_some_and(|root| {
             let file = root.join(path);
             world::Stamp::at(&file).is_some_and(|now| self.stamp_of(&file) == Some(now))
         })

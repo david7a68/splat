@@ -23,6 +23,48 @@ fn table(marker: &str, rows: &str) -> String {
     )
 }
 
+/// Each way a file can claim an id, and two files that claim none.
+#[test]
+fn a_folder_finds_each_file_that_claims_an_id() {
+    let id = Uuid::from_u128(7);
+    let entry = note("quay", "rule", "", "The quay.\n");
+    let own = Entry::parse("Quay.md", &entry).unwrap().id.to_string();
+    let entry = entry.replace(&own, &id.to_string());
+    let session = format!("---\nsession_id: {id}\nsession_number: 1\n---\n\nRain.\n");
+    for (way, text, claims) in [
+        ("an entry", entry.clone(), true),
+        (
+            "a damaged entry",
+            entry.replace("splat_kind: rule", "splat_kind: ["),
+            true,
+        ),
+        ("a session", session.clone(), true),
+        (
+            "a session from Windows",
+            session.replace('\n', "\r\n"),
+            true,
+        ),
+        ("with a byte order mark", format!("\u{feff}{session}"), true),
+        (
+            "a damaged session",
+            session.replace("number: 1", "number: ["),
+            true,
+        ),
+        (
+            "other properties",
+            "---\nmood: dark\n---\n\nRain.\n".into(),
+            false,
+        ),
+        ("no properties", format!("session_id: {id}\n"), false),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(temp.path().join("Other.md"), "The quay.\n").unwrap();
+        std::fs::write(temp.path().join("Quay.md"), text).unwrap();
+        let folder = read_folder(temp.path()).unwrap();
+        assert_eq!(folder.holder(id), claims.then_some("Quay.md"), "{way}");
+    }
+}
+
 #[test]
 fn damaged_frontmatter_with_splat_like_keys_is_reported() {
     let temp = tempfile::tempdir().unwrap();
