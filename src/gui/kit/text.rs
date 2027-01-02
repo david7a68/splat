@@ -309,16 +309,41 @@ pub fn path_line(ty: Type, color: Hsla, path: impl Into<SharedString>) -> Div {
 /// For equal names, give the shortest end of each path that tells them apart.
 /// Its first folder and the file name can both be needed.
 pub fn file_hint(color: Hsla, file: &str, detail: &str, name: Option<Div>) -> Div {
+    file_line(color, file, detail, name, None)
+}
+
+/// The hover hint must leave the other visible choices clear.
+pub fn file_choice(
+    color: Hsla,
+    file: &str,
+    detail: &str,
+    choices: &super::tooltip::ChoiceBounds,
+) -> Div {
+    file_line(color, file, detail, None, Some(choices))
+}
+
+fn file_line(
+    color: Hsla,
+    file: &str,
+    detail: &str,
+    name: Option<Div>,
+    choices: Option<&super::tooltip::ChoiceBounds>,
+) -> Div {
     let nested = file.trim_end_matches('/').contains('/');
     let words = match (detail, nested) {
         ("", _) => file.to_owned(),
         (_, true) => format!("{file} · {detail}"),
         (_, false) => format!("{detail} · {file}"),
     };
+    let start = if nested { 0 } else { words.len() - file.len() };
+    let file = start..start + file.len();
+    let words = SharedString::from(words);
+    let hint = choices.map(|choices| choices.hint(words.clone()));
+    let line = hinted_line(Type::Small, color, words, CutHint::File(file, hint));
     let line = if nested {
-        hinted_line(Type::Small, color, words.into(), CutHint::File(file.len()))
+        line
     } else {
-        path_line(Type::Small, color, words)
+        line.text_ellipsis_start()
     };
     let Some(name) = name else { return line };
     // A long chain of folders can use the space a short name leaves free.
@@ -328,6 +353,45 @@ pub fn file_hint(color: Hsla, file: &str, detail: &str, name: Option<Div>) -> Di
         (name.min_w_0(), line.flex_none().max_w_1_2())
     };
     super::h_flex().child(name).child(line.pl(S))
+}
+
+/// Keep whole facts next to the file. Only look for separators outside the file name.
+pub(super) fn file_with_facts(
+    words: &str,
+    file: std::ops::Range<usize>,
+    drawn: &str,
+    room: Pixels,
+    window: &gpui::Window,
+) -> Option<String> {
+    let path = &words[file.clone()];
+    let fits = |text: &str| super::measure::width(window, Type::Small, text) <= room;
+    if path.len() == words.len() || !fits(path) {
+        if path.trim_end_matches('/').contains('/') {
+            return short_file(path, drawn, room, window);
+        }
+        return None;
+    }
+    let mut shown = path.to_owned();
+    if file.start == 0 {
+        let after = &words[file.end..];
+        for (at, _) in after.match_indices(" · ") {
+            let more = format!("{path}{}…", &after[..at]);
+            if !fits(&more) {
+                break;
+            }
+            shown = more;
+        }
+    } else {
+        let before = &words[..file.start];
+        for (at, separator) in before.rmatch_indices(" · ") {
+            let more = format!("…{}{path}", &before[at + separator.len()..]);
+            if !fits(&more) {
+                break;
+            }
+            shown = more;
+        }
+    }
+    Some(shown)
 }
 
 /// Omit the folders between the two clues before shortening either clue.

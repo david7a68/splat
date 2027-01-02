@@ -927,20 +927,21 @@ fn controls<V: Host>(
     let levels = kit::MenuButton::new("g-level-list", choose)
         .item(kit::MenuItem::new("1").on_click(set))
         .in_field(level);
-    let lina = kit::list::with_actions(
+    let bounds = kit::tooltip::ChoiceBounds::default();
+    let lina = bounds.row(kit::list::with_actions(
         kit::list::two_lines(
             kit::body_text("Lina"),
-            kit::text::file_hint(
+            kit::text::file_choice(
                 theme::colors().muted,
                 "…/Northern coast/Guardhouse/Night watch/Lina.md",
                 "Level 5 · AC 16",
-                None,
+                &bounds,
             ),
         ),
         kit::Button::row_add("g-roster-add")
             .name("Add Lina to the roster")
             .on_click(press(cx, "Add Lina to the roster")),
-    );
+    ));
     let hp = kit::hp::readout(Some(11), Some(41)).temp(5, true);
     let hp = div().w(hp.width(window)).child(hp);
     let controls = v_flex()
